@@ -83,7 +83,7 @@ describe('macOS application menu', () => {
     expect('icon' in (submenu[0] ?? {})).toBe(false);
   });
 
-  it('includes Hold ⌘Q to Quit checkbox and distinguishes accelerator vs mouse click on Quit', () => {
+  it('includes Press ⌘Q Twice to Quit checkbox and distinguishes accelerator vs mouse click on Quit', () => {
     const messages = nativeMenuMessages('zh-CN');
     const onToggleWarnBeforeQuitting = vi.fn();
     const onQuit = vi.fn();
@@ -101,7 +101,7 @@ describe('macOS application menu', () => {
     });
 
     const appSubmenu = Array.isArray(template[0]?.submenu) ? template[0].submenu : [];
-    const warnItem = appSubmenu.find((item) => item.label === '长按 ⌘Q 退出');
+    const warnItem = appSubmenu.find((item) => item.label === '再按一次 ⌘Q 退出');
     expect(warnItem?.type).toBe('checkbox');
     expect(warnItem?.checked).toBe(true);
     warnItem?.click?.({ checked: false } as never, undefined, {} as never);

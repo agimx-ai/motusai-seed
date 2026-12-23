@@ -6,20 +6,58 @@ const WINDOW_WIDTH = 480;
 const WINDOW_HEIGHT = 136;
 const HIDE_FADE_MS = 200;
 
+export type Rect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export function computeQuitConfirmHudBounds(
+  anchorBounds: Rect | null,
+  workArea: Rect,
+  hudSize: { width: number; height: number } = { width: WINDOW_WIDTH, height: WINDOW_HEIGHT },
+): Rect {
+  const rawX = anchorBounds
+    ? Math.round(anchorBounds.x + (anchorBounds.width - hudSize.width) / 2)
+    : Math.round(workArea.x + (workArea.width - hudSize.width) / 2);
+  const rawY = anchorBounds
+    ? Math.round(anchorBounds.y + (anchorBounds.height - hudSize.height) / 2)
+    : Math.round(workArea.y + (workArea.height - hudSize.height) * 0.42);
+
+  const maxX = workArea.x + Math.max(0, workArea.width - hudSize.width);
+  const maxY = workArea.y + Math.max(0, workArea.height - hudSize.height);
+  const x = Math.max(workArea.x, Math.min(rawX, maxX));
+  const y = Math.max(workArea.y, Math.min(rawY, maxY));
+
+  return { x, y, width: hudSize.width, height: hudSize.height };
+}
+
 export class QuitConfirmHudWindow {
   private window: BrowserWindow | null = null;
+  private trackedAnchor: BrowserWindow | null = null;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   private showToken = 0;
   private lastState: QuitConfirmHudState | null = null;
+  private destroyed = false;
+
+  private readonly handleAnchorGeometryChanged = (): void => {
+    const win = this.window;
+    if (!win || win.isDestroyed() || !this.lastState?.visible) return;
+    this.positionWindow(win, this.resolveVisibleAnchor());
+  };
 
   constructor(private readonly getAnchorWindow: () => BrowserWindow | null) {}
 
   update(state: QuitConfirmHudState): void {
+    if (this.destroyed) return;
     this.lastState = { ...state };
     if (state.visible) {
       this.clearHideTimer();
       const win = this.window && !this.window.isDestroyed() ? this.window : this.createWindow();
-      this.positionWindow(win);
+      const anchor = this.resolveVisibleAnchor();
+      this.syncAnchorTracking(anchor);
+      this.positionWindow(win, anchor);
       this.pushAndReveal(win, state, ++this.showToken);
       return;
     }
@@ -34,6 +72,7 @@ export class QuitConfirmHudWindow {
     this.hideTimer = setTimeout(() => {
       this.hideTimer = null;
       if (this.window && !this.window.isDestroyed() && this.lastState && !this.lastState.visible) {
+        this.clearAnchorTracking();
         if (this.window.isVisible()) {
           this.window.hide();
         }
@@ -43,7 +82,9 @@ export class QuitConfirmHudWindow {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.clearHideTimer();
+    this.clearAnchorTracking();
     this.showToken += 1;
     this.lastState = null;
     if (this.window && !this.window.isDestroyed()) {
@@ -59,28 +100,54 @@ export class QuitConfirmHudWindow {
     }
   }
 
-  private positionWindow(win: BrowserWindow): void {
+  private resolveVisibleAnchor(): BrowserWindow | null {
     const anchor = this.getAnchorWindow();
-    const display =
-      anchor && !anchor.isDestroyed() && anchor.isVisible()
-        ? screen.getDisplayMatching(anchor.getBounds())
-        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const area = display.workArea;
-    const x = Math.round(area.x + (area.width - WINDOW_WIDTH) / 2);
-    const y = Math.round(area.y + (area.height - WINDOW_HEIGHT) * 0.42);
+    if (!anchor || anchor.isDestroyed() || !anchor.isVisible() || anchor.isMinimized()) {
+      return null;
+    }
+    return anchor;
+  }
+
+  private syncAnchorTracking(anchor: BrowserWindow | null): void {
+    if (this.trackedAnchor === anchor) return;
+    this.clearAnchorTracking();
+    if (!anchor || anchor.isDestroyed()) return;
+    anchor.on('move', this.handleAnchorGeometryChanged);
+    anchor.on('resize', this.handleAnchorGeometryChanged);
+    this.trackedAnchor = anchor;
+  }
+
+  private clearAnchorTracking(): void {
+    if (!this.trackedAnchor) return;
+    if (!this.trackedAnchor.isDestroyed()) {
+      this.trackedAnchor.off('move', this.handleAnchorGeometryChanged);
+      this.trackedAnchor.off('resize', this.handleAnchorGeometryChanged);
+    }
+    this.trackedAnchor = null;
+  }
+
+  private positionWindow(win: BrowserWindow, anchor: BrowserWindow | null): void {
+    const anchorBounds = anchor && !anchor.isDestroyed() ? anchor.getBounds() : null;
+    const display = anchorBounds
+      ? screen.getDisplayMatching(anchorBounds)
+      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const nextBounds = computeQuitConfirmHudBounds(anchorBounds, display.workArea);
     const current = win.getBounds();
-    if (current.x !== x || current.y !== y || current.width !== WINDOW_WIDTH || current.height !== WINDOW_HEIGHT) {
-      win.setBounds({ x, y, width: WINDOW_WIDTH, height: WINDOW_HEIGHT }, false);
+    if (
+      current.x !== nextBounds.x ||
+      current.y !== nextBounds.y ||
+      current.width !== nextBounds.width ||
+      current.height !== nextBounds.height
+    ) {
+      win.setBounds(nextBounds, false);
     }
   }
 
   private createWindow(): BrowserWindow {
     const area = screen.getPrimaryDisplay().workArea;
+    const initialBounds = computeQuitConfirmHudBounds(null, area);
     const win = new BrowserWindow({
-      width: WINDOW_WIDTH,
-      height: WINDOW_HEIGHT,
-      x: Math.round(area.x + (area.width - WINDOW_WIDTH) / 2),
-      y: Math.round(area.y + (area.height - WINDOW_HEIGHT) * 0.42),
+      ...initialBounds,
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
@@ -108,15 +175,16 @@ export class QuitConfirmHudWindow {
     if (process.platform === 'darwin') {
       // Preserve Dock icon and allow HUD over fullscreen spaces without stealing focus.
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-      win.setAlwaysOnTop(true, 'screen-saver');
+      win.setAlwaysOnTop(true, 'floating');
     } else {
-      win.setAlwaysOnTop(true, 'screen-saver');
+      win.setAlwaysOnTop(true, 'floating');
     }
     win.setIgnoreMouseEvents(true);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.on('closed', () => {
       this.clearHideTimer();
+      this.clearAnchorTracking();
       this.showToken += 1;
       if (this.window === win) this.window = null;
     });
@@ -135,11 +203,14 @@ export class QuitConfirmHudWindow {
     const sendStartedAt = Date.now();
     const deliver = () => {
       if (win.isDestroyed() || token !== this.showToken || !this.lastState?.visible) return;
+      const anchor = this.resolveVisibleAnchor();
+      this.syncAnchorTracking(anchor);
+      this.positionWindow(win, anchor);
       const latencyMs = Math.max(0, Date.now() - sendStartedAt);
-      const syncedState: QuitConfirmHudState =
-        state.phase === 'holding'
-          ? { ...state, elapsedMs: Math.min(state.holdDurationMs, state.elapsedMs + latencyMs) }
-          : state;
+      const syncedState: QuitConfirmHudState = {
+        ...state,
+        elapsedMs: Math.min(state.confirmWindowMs, state.elapsedMs + latencyMs),
+      };
       win.webContents.send('seed:quit-confirm:state', syncedState);
       if (!win.isVisible()) {
         win.showInactive();

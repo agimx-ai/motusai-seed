@@ -27,10 +27,9 @@ function stopRingAnimation(): void {
   }
 }
 
-function setRingProgress(progress: number, smoothReset = false): void {
+function setRingFraction(fraction: number): void {
   if (!ringEl) return;
-  ringEl.classList.toggle('is-resetting', smoothReset);
-  const clamped = Math.max(0, Math.min(1, progress));
+  const clamped = Math.max(0, Math.min(1, fraction));
   const offset = RING_CIRCUMFERENCE * (1 - clamped);
   ringEl.style.strokeDashoffset = `${offset.toFixed(3)}`;
 }
@@ -42,11 +41,10 @@ function applyCopy(state: QuitConfirmHudState): void {
 
   if (prefixEl && suffixEl) {
     if (isEn) {
-      prefixEl.textContent = state.mode === 'press-again' ? 'Press' : 'Hold';
-      suffixEl.textContent =
-        state.mode === 'press-again' ? `again to quit ${appName}` : `to quit ${appName}`;
+      prefixEl.textContent = 'Press';
+      suffixEl.textContent = `again to quit ${appName}`;
     } else {
-      prefixEl.textContent = state.mode === 'press-again' ? '再按一次' : '长按';
+      prefixEl.textContent = '再按一次';
       suffixEl.textContent = `退出 ${appName}`;
     }
   }
@@ -70,32 +68,33 @@ function applyState(state: QuitConfirmHudState): void {
 
   stopRingAnimation();
 
-  if (state.phase === 'holding' && state.visible) {
-    const duration = Math.max(150, state.holdDurationMs || 1000);
+  if (state.visible) {
+    const duration = Math.max(200, state.confirmWindowMs || 1500);
     const initialElapsed = Math.max(0, state.elapsedMs || 0);
     const syncedAt = performance.now();
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (reducedMotion) {
+      setRingFraction(1);
+      return;
+    }
 
     const tick = (now: number) => {
-      const progress = Math.min(1, (initialElapsed + (now - syncedAt)) / duration);
-      setRingProgress(progress, false);
-      if (progress < 1) {
+      const remaining = Math.max(0, 1 - (initialElapsed + (now - syncedAt)) / duration);
+      setRingFraction(remaining);
+      if (remaining > 0) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         rafId = 0;
       }
     };
 
-    setRingProgress(Math.min(1, initialElapsed / duration), false);
+    setRingFraction(Math.max(0, 1 - initialElapsed / duration));
     rafId = window.requestAnimationFrame(tick);
     return;
   }
 
-  if (state.phase === 'quitting') {
-    setRingProgress(1, false);
-    return;
-  }
-
-  setRingProgress(0, state.phase === 'hint');
+  setRingFraction(0);
 }
 
 const bridge = (window as unknown as { quitConfirmHud?: QuitConfirmBridge }).quitConfirmHud;

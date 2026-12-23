@@ -4,7 +4,7 @@
   "hide": "Hide {{appName}}",
   "hideOthers": "Hide Others",
   "showAll": "Show All",
-  "warnBeforeQuitting": "Hold ⌘Q to Quit",
+  "warnBeforeQuitting": "Press ⌘Q Twice to Quit",
   "quitApp": "Quit {{appName}}",
   "closeWindow": "Close Window",
   "edit": "Edit",

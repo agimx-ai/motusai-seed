@@ -127,10 +127,6 @@
         stroke-linecap: round;
       }
 
-      .ring-progress.is-resetting {
-        transition: stroke-dashoffset 180ms ease-out;
-      }
-
       .bloub {
         position: relative;
         width: 22px;
@@ -213,9 +209,6 @@
         .hud.is-visible {
           transform: none;
         }
-        .ring-progress.is-resetting {
-          transition: none;
-        }
       }
     </style>
   </head>
@@ -241,7 +234,7 @@
         </div>
         <div class="copy">
           <div class="line">
-            <span id="prefix">长按</span>
+            <span id="prefix">再按一次</span>
             <kbd class="kbd">⌘Q</kbd>
             <span id="suffix">退出 MotusAI 小黑</span>
           </div>

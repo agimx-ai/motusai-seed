@@ -12,7 +12,7 @@ import { nativeMenuMessages } from './i18n/native-menu'
 import { resolveSeedLocale } from './i18n/locale'
 import { textContextMenu } from './app/text-context-menu'
 import { buildMacApplicationMenuTemplate } from './app/application-menu'
-import { HoldToQuitController, isCommandQKeyDown, shouldCancelHoldOnInput } from './app/hold-to-quit'
+import { ConfirmQuitController, isCommandQKeyDown, isEscapeKeyDown } from './app/confirm-quit'
 import { QuitConfirmHudWindow } from './app/quit-confirm-hud'
 import { buildTrayMenuTemplate, resolveTrayIconAsset, type TrayIconAssetFileName } from './app/tray-menu'
 import { SeedRuntime } from './runtime'
@@ -60,7 +60,7 @@ let runtime: SeedRuntime | null = null
 let diagnostics: ObservationStore | null = null
 let languagePreference: SeedLanguagePreference = 'system'
 let warnBeforeQuitting = true
-let holdToQuit: HoldToQuitController | null = null
+let confirmQuit: ConfirmQuitController | null = null
 let quitConfirmHud: QuitConfirmHudWindow | null = null
 let shutdownComplete = false
 let shutdownPromise: Promise<void> | null = null
@@ -68,6 +68,7 @@ let pendingNavigation = seedDeepLinkFromArguments(process.argv) ?? seedAppNaviga
 let pendingOAuthCallback = process.argv.find((value) => value.startsWith(`${buildConfig.appId}:/oauth/callback`)) || ''
 
 function showMainWindow() {
+  if (quitting) return
   if ((!mainWindow || mainWindow.isDestroyed()) && app.isReady()) {
     mainWindow = createWindow()
     if (mainWindow) runtime?.attachMeetingMainWindow(mainWindow)
@@ -186,20 +187,23 @@ function createWindow() {
   })
   if (process.platform === 'darwin') {
     window.webContents.on('before-input-event', (event, input) => {
+      if (quitting) {
+        if (isCommandQKeyDown(input)) event.preventDefault()
+        return
+      }
       if (!warnBeforeQuitting) return
       if (isCommandQKeyDown(input)) {
         event.preventDefault()
-        ensureHoldToQuit()?.handlePress({ source: 'input', isAutoRepeat: input.isAutoRepeat })
+        ensureConfirmQuit()?.handleCommandQ({ isAutoRepeat: input.isAutoRepeat })
         return
       }
-      if (holdToQuit && holdToQuit.getState().phase === 'holding') {
-        const action = shouldCancelHoldOnInput(input)
-        if (action === 'release') holdToQuit.handleRelease()
-        else if (action === 'cancel') holdToQuit.cancel()
+      if (confirmQuit && confirmQuit.getState().phase === 'armed' && isEscapeKeyDown(input)) {
+        event.preventDefault()
+        confirmQuit.cancel()
       }
     })
-    window.on('blur', () => holdToQuit?.cancel())
-    window.on('hide', () => holdToQuit?.cancel())
+    window.on('blur', () => confirmQuit?.cancel())
+    window.on('hide', () => confirmQuit?.cancel())
   } else {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.control && input.shift && !input.alt && !input.meta && input.key.toLowerCase() === 'i') {
@@ -234,6 +238,7 @@ function createWindow() {
   const stateTracker = attachMainWindowStatePersistence(window, userDataDir, initialWindowState)
   flushMainWindowState = stateTracker.flush
   window.once('closed', () => {
+    if (mainWindow === window) mainWindow = null
     if (flushMainWindowState === stateTracker.flush) flushMainWindowState = null
   })
   const sendMaximizedState = () => {
@@ -307,24 +312,11 @@ function quitNow() {
   app.quit()
 }
 
-function readMacKeyRepeatDefaults(): { initialKeyRepeatTicks?: number; keyRepeatTicks?: number } {
-  if (process.platform !== 'darwin') return {}
-  try {
-    return {
-      initialKeyRepeatTicks: systemPreferences.getUserDefault('InitialKeyRepeat', 'integer'),
-      keyRepeatTicks: systemPreferences.getUserDefault('KeyRepeat', 'integer'),
-    }
-  } catch {
-    return {}
-  }
-}
-
-function ensureHoldToQuit(): HoldToQuitController | null {
-  if (process.platform !== 'darwin') return null
+function ensureConfirmQuit(): ConfirmQuitController | null {
+  if (process.platform !== 'darwin' || quitting) return null
   quitConfirmHud ??= new QuitConfirmHudWindow(() => mainWindow)
-  holdToQuit ??= new HoldToQuitController({
+  confirmQuit ??= new ConfirmQuitController({
     enabled: warnBeforeQuitting,
-    readMacKeyRepeatDefaults,
     onStateChange: (state) => {
       const appearance = runtime?.getAppearance() ?? {
         locale: resolveSeedLocale(languagePreference),
@@ -333,10 +325,8 @@ function ensureHoldToQuit(): HoldToQuitController | null {
       const messages = nativeMenuMessages(languagePreference)
       quitConfirmHud?.update({
         visible: state.visible,
-        phase: state.phase,
-        mode: state.mode,
-        holdDurationMs: state.holdDurationMs,
-        elapsedMs: state.startedAt ? Math.max(0, Date.now() - state.startedAt) : 0,
+        confirmWindowMs: state.confirmWindowMs,
+        elapsedMs: state.armedAt ? Math.max(0, Date.now() - state.armedAt) : 0,
         sequence: state.sequence,
         theme: appearance.theme,
         locale: appearance.locale,
@@ -346,12 +336,12 @@ function ensureHoldToQuit(): HoldToQuitController | null {
     },
     onConfirmQuit: () => quitNow(),
   })
-  return holdToQuit
+  return confirmQuit
 }
 
 function setWarnBeforeQuittingPreference(enabled: boolean) {
   warnBeforeQuitting = enabled
-  holdToQuit?.setEnabled(enabled)
+  confirmQuit?.setEnabled(enabled)
   createApplicationMenu()
 }
 
@@ -373,17 +363,19 @@ function createApplicationMenu() {
           typeof nativeImage.createMenuSymbol === 'function' ? nativeImage.createMenuSymbol(name) : undefined,
         warnBeforeQuitting,
         onToggleWarnBeforeQuitting: (enabled) => {
+          if (quitting) return
           setWarnBeforeQuittingPreference(enabled)
           void runtime?.setWarnBeforeQuitting(enabled).catch((error) => {
             console.error('Failed to persist warnBeforeQuitting preference', error)
           })
         },
         onQuit: ({ triggeredByAccelerator }) => {
+          if (quitting) return
           if (!triggeredByAccelerator || !warnBeforeQuitting) {
             quitNow()
             return
           }
-          ensureHoldToQuit()?.handlePress({ source: 'menu', isAutoRepeat: false })
+          ensureConfirmQuit()?.handleCommandQ({ isAutoRepeat: false })
         },
         onOpenShortcuts: () => handleNavigationRequest({ destination: 'shortcuts' }),
         onOpenActivity: () => handleNavigationRequest({ destination: 'activity' }),
@@ -527,14 +519,14 @@ function bootPrimaryInstance() {
 
   app.on('before-quit', (event) => {
     quitting = true
-    holdToQuit?.dispose()
-    holdToQuit = null
+    confirmQuit?.dispose()
+    confirmQuit = null
     quitConfirmHud?.destroy()
     quitConfirmHud = null
     if (shutdownComplete) return
     event.preventDefault()
     flushMainWindowState?.()
-    mainWindow?.hide()
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide()
     nativeTheme.off('updated', refreshTrayIcon)
     tray?.destroy()
     tray = null
@@ -542,14 +534,19 @@ function bootPrimaryInstance() {
       .catch((error) => console.error('Seed shutdown failed', error))
       .finally(async () => {
         try { await store.close() } catch (error) { console.error('Seed observation store close failed', error) }
+        confirmQuit?.dispose()
+        confirmQuit = null
+        quitConfirmHud?.destroy()
+        quitConfirmHud = null
         shutdownComplete = true
         app.quit()
       })
   })
 
   app.on('activate', () => {
+    if (quitting) return
     if (runtime?.isMeetingOverlayHandlingPointer()) return
-    if (!mainWindow) mainWindow = createWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createWindow()
     mainWindow.show()
     runtime?.handleMainWindowFocused()
   })
