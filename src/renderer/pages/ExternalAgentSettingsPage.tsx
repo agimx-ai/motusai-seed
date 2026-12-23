@@ -21,7 +21,7 @@ export function ExternalAgentSettingsPage({
   const { t } = useTranslation();
   const [externalStatus, setExternalStatus] = useState<ExternalWorkbenchAgentStatus | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
-  const [busyTarget, setBusyTarget] = useState<'codex' | 'antigravity' | null>(null);
+  const [busyTarget, setBusyTarget] = useState<'codex' | 'antigravity' | 'workbuddy' | null>(null);
 
   const load = useCallback(async () => {
     if (typeof window.motusSeed?.getExternalWorkbenchAgentStatus !== 'function') return;
@@ -61,6 +61,12 @@ export function ExternalAgentSettingsPage({
         ? t('agentSettings.externalAgent.antigravityUpdate')
         : t('agentSettings.externalAgent.antigravityReconfigure')
       : t('agentSettings.externalAgent.antigravitySetup');
+  const workbuddySetupLabel =
+    externalStatus?.workbuddyConfigured && externalStatus?.workbuddySkillInstalled
+      ? externalStatus.workbuddySkillUpdateAvailable
+        ? t('agentSettings.externalAgent.workbuddyUpdate')
+        : t('agentSettings.externalAgent.workbuddyReconfigure')
+      : t('agentSettings.externalAgent.workbuddySetup');
   const manualMcpJson = JSON.stringify(
     {
       mcpServers: {
@@ -106,6 +112,20 @@ export function ExternalAgentSettingsPage({
       const updated = await window.motusSeed.setupAntigravityWorkbench();
       setExternalStatus(updated);
       toast.success(t('agentSettings.externalAgent.antigravitySetupSuccess'));
+    } catch (reason) {
+      toast.error(userFacingErrorMessage(reason));
+    } finally {
+      setBusyTarget(null);
+    }
+  };
+
+  const handleSetupWorkbuddy = async () => {
+    if (typeof window.motusSeed?.setupWorkbuddyWorkbench !== 'function') return;
+    setBusyTarget('workbuddy');
+    try {
+      const updated = await window.motusSeed.setupWorkbuddyWorkbench();
+      setExternalStatus(updated);
+      toast.success(t('agentSettings.externalAgent.workbuddySetupSuccess'));
     } catch (reason) {
       toast.error(userFacingErrorMessage(reason));
     } finally {
@@ -183,6 +203,37 @@ export function ExternalAgentSettingsPage({
                     {antigravitySetupLabel}
                   </span>
                   {busyTarget === 'antigravity' && (
+                    <Loader2 size={13} className="animate-spin [grid-area:1/1]" aria-hidden="true" />
+                  )}
+                </span>
+              </Button>
+            }
+          />}
+          {workbenchMcpEnabled && <SettingsRow
+            title={t('agentSettings.externalAgent.workbuddyTitle')}
+            action={
+              <Button
+                size="sm"
+                variant={
+                  externalStatus?.workbuddyConfigured &&
+                  externalStatus?.workbuddySkillInstalled &&
+                  !externalStatus.workbuddySkillUpdateAvailable
+                    ? 'outline'
+                    : 'default'
+                }
+                disabled={busyTarget !== null}
+                aria-label={workbuddySetupLabel}
+                aria-busy={busyTarget === 'workbuddy' || undefined}
+                onClick={() => void handleSetupWorkbuddy()}
+              >
+                <span className="inline-grid place-items-center">
+                  <span
+                    className={`${busyTarget === 'workbuddy' ? 'invisible ' : ''}[grid-area:1/1]`}
+                    aria-hidden={busyTarget === 'workbuddy' || undefined}
+                  >
+                    {workbuddySetupLabel}
+                  </span>
+                  {busyTarget === 'workbuddy' && (
                     <Loader2 size={13} className="animate-spin [grid-area:1/1]" aria-hidden="true" />
                   )}
                 </span>

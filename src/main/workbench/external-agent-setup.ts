@@ -183,6 +183,79 @@ function antigravitySkillTargetPaths(homeDir: string): string[] {
   return [join(homeDir, '.agents', 'skills', WORKBENCH_SKILL_NAME)];
 }
 
+function workbuddySkillTargetPaths(homeDir: string): string[] {
+  return [join(homeDir, '.workbuddy', 'skills', WORKBENCH_SKILL_NAME)];
+}
+
+/**
+ * Checks whether `mcpServers.motusai_seed_workbench` is configured inside WorkBuddy's
+ * global `~/.workbuddy/mcp.json` with the expected Streamable HTTP URL.
+ * WorkBuddy serializes Streamable HTTP servers without `type` (only `sse` sets `type: 'sse'`),
+ * so we accept omitted `type` as well as explicit `http` / `streamable-http` / `streamableHttp`.
+ */
+export function isWorkbuddyConfigConfigured(jsonContent: string, mcpUrl = seedLocalWorkbenchMcpUrl): boolean {
+  if (!jsonContent.trim()) return false;
+  try {
+    const parsed: unknown = JSON.parse(jsonContent);
+    if (!isPlainObject(parsed)) return false;
+    const servers = parsed.mcpServers;
+    if (!isPlainObject(servers)) return false;
+    const entry = servers[CODEX_MCP_SERVER_KEY];
+    if (!isPlainObject(entry) || entry.disabled === true) return false;
+    const validType =
+      entry.type === undefined ||
+      entry.type === 'http' ||
+      entry.type === 'streamable-http' ||
+      entry.type === 'streamableHttp';
+    return validType && entry.url === mcpUrl;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Idempotently inserts or updates `mcpServers.motusai_seed_workbench` inside
+ * `~/.workbuddy/mcp.json` using WorkBuddy's strict JSON schema while preserving unrelated keys.
+ */
+export function mergeWorkbuddyMcpConfig(existingJson: string, mcpUrl = seedLocalWorkbenchMcpUrl): string {
+  const invalidMsg = 'WorkBuddy 配置文件 mcp.json 不是有效的 JSON 对象，请先检查修复后再重试。';
+  let root: Record<string, unknown> = {};
+  if (existingJson.trim()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existingJson);
+    } catch {
+      throw new Error(invalidMsg);
+    }
+    if (!isPlainObject(parsed)) {
+      throw new Error(invalidMsg);
+    }
+    root = { ...parsed };
+  }
+
+  let servers: Record<string, unknown> = {};
+  if (root.mcpServers !== undefined) {
+    if (!isPlainObject(root.mcpServers)) {
+      throw new Error(invalidMsg);
+    }
+    servers = { ...root.mcpServers };
+  }
+
+  const currentEntry = servers[CODEX_MCP_SERVER_KEY];
+  const nextEntry: Record<string, unknown> = {};
+  if (isPlainObject(currentEntry)) {
+    for (const [key, value] of Object.entries(currentEntry)) {
+      if (key === 'disabled' || key === 'type') continue;
+      nextEntry[key] = value;
+    }
+  }
+  nextEntry.url = mcpUrl;
+  servers[CODEX_MCP_SERVER_KEY] = nextEntry;
+  root.mcpServers = servers;
+
+  return `${JSON.stringify(root, null, 2)}\n`;
+}
+
 async function installSkillToPaths(bundledDir: string, installPaths: string[]): Promise<void> {
   if (!fs.existsSync(join(bundledDir, 'SKILL.md'))) {
     throw new Error(`未找到内置工作台开发 Skill 源文件：${bundledDir}`);
@@ -204,16 +277,21 @@ export async function getExternalAgentIntegrationStatus(options: {
   const mcpUrl = options.mcpUrl || seedLocalWorkbenchMcpUrl;
   const codexConfigPath = join(homeDir, '.codex', 'config.toml');
   const antigravityConfigPath = join(homeDir, '.gemini', 'config', 'mcp_config.json');
+  const workbuddyConfigPath = join(homeDir, '.workbuddy', 'mcp.json');
   const installPaths = skillTargetPaths(homeDir);
   const antigravityInstallPaths = antigravitySkillTargetPaths(homeDir);
+  const workbuddyInstallPaths = workbuddySkillTargetPaths(homeDir);
   const bundledDir = resolveBundledWorkbenchSkillDir(options.bundledSkillDir);
 
-  const [codexToml, antigravityJson, bundledSkillMd, ...installedSkillMds] = await Promise.all([
-    readFile(codexConfigPath, 'utf8').catch(() => ''),
-    readFile(antigravityConfigPath, 'utf8').catch(() => ''),
-    readFile(join(bundledDir, 'SKILL.md'), 'utf8').catch(() => ''),
-    ...installPaths.map((dir) => readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => '')),
-  ]);
+  const [codexToml, antigravityJson, workbuddyJson, workbuddySkillMd, bundledSkillMd, ...installedSkillMds] =
+    await Promise.all([
+      readFile(codexConfigPath, 'utf8').catch(() => ''),
+      readFile(antigravityConfigPath, 'utf8').catch(() => ''),
+      readFile(workbuddyConfigPath, 'utf8').catch(() => ''),
+      readFile(join(workbuddyInstallPaths[0]!, 'SKILL.md'), 'utf8').catch(() => ''),
+      readFile(join(bundledDir, 'SKILL.md'), 'utf8').catch(() => ''),
+      ...installPaths.map((dir) => readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => '')),
+    ]);
 
   const bundledSkillVersion = parseSkillVersion(bundledSkillMd) || WORKBENCH_SKILL_VERSION;
   const installedVersions = installedSkillMds.map((md) => parseSkillVersion(md));
@@ -227,6 +305,11 @@ export async function getExternalAgentIntegrationStatus(options: {
   const antigravitySkillVersion = antigravitySkillInstalled ? installedVersions[0] ?? null : null;
   const antigravitySkillUpdateAvailable =
     antigravitySkillInstalled && antigravitySkillVersion !== bundledSkillVersion;
+
+  const workbuddySkillInstalled = Boolean(workbuddySkillMd.trim());
+  const workbuddySkillVersion = workbuddySkillInstalled ? parseSkillVersion(workbuddySkillMd) : null;
+  const workbuddySkillUpdateAvailable =
+    workbuddySkillInstalled && workbuddySkillVersion !== bundledSkillVersion;
 
   return {
     enabled: options.enabled,
@@ -244,6 +327,12 @@ export async function getExternalAgentIntegrationStatus(options: {
     antigravitySkillUpdateAvailable,
     antigravityConfigPath,
     antigravitySkillInstallPaths: antigravityInstallPaths,
+    workbuddyConfigured: isWorkbuddyConfigConfigured(workbuddyJson, mcpUrl),
+    workbuddySkillInstalled,
+    workbuddySkillVersion,
+    workbuddySkillUpdateAvailable,
+    workbuddyConfigPath,
+    workbuddySkillInstallPaths: workbuddyInstallPaths,
   };
 }
 
@@ -312,6 +401,43 @@ export async function setupAntigravityWorkbenchIntegration(options?: {
   }
 
   await installSkillToPaths(bundledDir, antigravitySkillTargetPaths(homeDir));
+
+  return await getExternalAgentIntegrationStatus({
+    enabled: true,
+    homeDir,
+    bundledSkillDir: bundledDir,
+    mcpUrl,
+  });
+}
+
+/**
+ * Configures Tencent WorkBuddy in a single atomic user action:
+ * 1) writes `mcpServers.motusai_seed_workbench` into `~/.workbuddy/mcp.json`
+ * 2) installs/updates `seed-workbench-dev` skill into `~/.workbuddy/skills`
+ */
+export async function setupWorkbuddyWorkbenchIntegration(options?: {
+  homeDir?: string;
+  bundledSkillDir?: string;
+  mcpUrl?: string;
+}): Promise<ExternalWorkbenchAgentStatus> {
+  const homeDir = options?.homeDir || os.homedir();
+  const mcpUrl = options?.mcpUrl || seedLocalWorkbenchMcpUrl;
+  const configDir = join(homeDir, '.workbuddy');
+  const configPath = join(configDir, 'mcp.json');
+  const bundledDir = resolveBundledWorkbenchSkillDir(options?.bundledSkillDir);
+
+  if (!fs.existsSync(join(bundledDir, 'SKILL.md'))) {
+    throw new Error(`未找到内置工作台开发 Skill 源文件：${bundledDir}`);
+  }
+
+  await mkdir(configDir, { recursive: true });
+  const existingJson = await readFile(configPath, 'utf8').catch(() => '');
+  const nextJson = mergeWorkbuddyMcpConfig(existingJson, mcpUrl);
+  if (nextJson !== existingJson) {
+    await writeFile(configPath, nextJson, 'utf8');
+  }
+
+  await installSkillToPaths(bundledDir, workbuddySkillTargetPaths(homeDir));
 
   return await getExternalAgentIntegrationStatus({
     enabled: true,

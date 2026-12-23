@@ -31,6 +31,12 @@ describe('ExternalAgentSettingsPage', () => {
       antigravitySkillUpdateAvailable: false,
       antigravityConfigPath: '/tmp/.gemini/config/mcp_config.json',
       antigravitySkillInstallPaths: ['/tmp/.agents/skills/seed-workbench-dev'],
+      workbuddyConfigured: false,
+      workbuddySkillInstalled: false,
+      workbuddySkillVersion: null,
+      workbuddySkillUpdateAvailable: false,
+      workbuddyConfigPath: '/tmp/.workbuddy/mcp.json',
+      workbuddySkillInstallPaths: ['/tmp/.workbuddy/skills/seed-workbench-dev'],
     };
     const setupCodexWorkbench = vi.fn(async () => {
       await setupGate;
@@ -54,6 +60,19 @@ describe('ExternalAgentSettingsPage', () => {
       antigravitySkillInstalled: true,
       antigravitySkillVersion: '1.0.0',
     }));
+    const setupWorkbuddyWorkbench = vi.fn(async () => ({
+      ...baseStatus,
+      enabled: true,
+      codexConfigured: true,
+      skillInstalled: true,
+      skillVersion: '1.0.0',
+      antigravityConfigured: true,
+      antigravitySkillInstalled: true,
+      antigravitySkillVersion: '1.0.0',
+      workbuddyConfigured: true,
+      workbuddySkillInstalled: true,
+      workbuddySkillVersion: '1.0.0',
+    }));
     const getExternalWorkbenchAgentStatus = vi.fn(async () => baseStatus);
     const copyText = vi.fn(async () => {});
 
@@ -63,6 +82,7 @@ describe('ExternalAgentSettingsPage', () => {
       getExternalWorkbenchAgentStatus,
       setupCodexWorkbench,
       setupAntigravityWorkbench,
+      setupWorkbuddyWorkbench,
     });
     vi.stubGlobal('motusWindow', { copyText });
 
@@ -83,6 +103,7 @@ describe('ExternalAgentSettingsPage', () => {
     expect(page.getByText('允许编程工具连接工作台')).toBeTruthy();
     expect(page.queryByText('一键配置 Codex', { selector: 'strong' })).toBeNull();
     expect(page.queryByText('一键配置 Antigravity', { selector: 'strong' })).toBeNull();
+    expect(page.queryByText('一键配置 WorkBuddy', { selector: 'strong' })).toBeNull();
 
     const mcpSwitch = page.getByRole('switch', { name: '允许编程工具连接工作台' });
     expect(mcpSwitch.getAttribute('aria-checked')).toBe('false');
@@ -98,6 +119,7 @@ describe('ExternalAgentSettingsPage', () => {
     expect(page.getAllByText(/http:\/\/127\.0\.0\.1:43127\/mcp\/workbench/)).toHaveLength(1);
     expect(page.getByText('一键配置 Codex', { selector: 'strong' })).toBeTruthy();
     expect(page.getByText('一键配置 Antigravity', { selector: 'strong' })).toBeTruthy();
+    expect(page.getByText('一键配置 WorkBuddy', { selector: 'strong' })).toBeTruthy();
 
     expect(page.queryByRole('button', { name: '复制地址' })).toBeNull();
 
@@ -133,6 +155,11 @@ describe('ExternalAgentSettingsPage', () => {
     expect(setupAntigravityWorkbench).toHaveBeenCalledOnce();
     expect(await page.findAllByRole('button', { name: '重新配置' })).toHaveLength(2);
 
+    const workbuddyButton = page.getByRole('button', { name: '一键配置 WorkBuddy' }) as HTMLButtonElement;
+    await user.click(workbuddyButton);
+    expect(setupWorkbuddyWorkbench).toHaveBeenCalledOnce();
+    expect(await page.findAllByRole('button', { name: '重新配置' })).toHaveLength(3);
+
     page.rerender(
       <SeedI18nProvider>
         <ExternalAgentSettingsPage workbenchMcpEnabled={false} onWorkbenchMcpChange={onWorkbenchMcpChange} />
@@ -148,6 +175,7 @@ describe('ExternalAgentSettingsPage', () => {
       getExternalWorkbenchAgentStatus,
       setupCodexWorkbench,
       setupAntigravityWorkbench,
+      setupWorkbuddyWorkbench,
     });
     const enPage = render(
       <SeedI18nProvider>
@@ -163,6 +191,7 @@ describe('ExternalAgentSettingsPage', () => {
     expect(enPage.getByRole('switch', { name: 'Allow coding tools to connect to Workbench' }).getAttribute('aria-checked')).toBe('true');
     expect(enPage.getByRole('button', { name: 'Configure Codex' })).toBeTruthy();
     expect(enPage.getByRole('button', { name: 'Configure Antigravity' })).toBeTruthy();
+    expect(enPage.getByRole('button', { name: 'Configure WorkBuddy' })).toBeTruthy();
     expect(enPage.getByRole('button', { name: 'Copy JSON' })).toBeTruthy();
     expect(enPage.queryByRole('button', { name: 'Copy URL' })).toBeNull();
   });

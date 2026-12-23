@@ -766,6 +766,7 @@ export type SeedApi = {
   getExternalWorkbenchAgentStatus(): Promise<ExternalWorkbenchAgentStatus>;
   setupCodexWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
   setupAntigravityWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
+  setupWorkbuddyWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
   setAutoUpdatePlugins(enabled: boolean): Promise<boolean>;
   setPluginDevelopmentEnabled(enabled: boolean): Promise<boolean>;
   setSystemNotificationsEnabled(enabled: boolean): Promise<boolean>;
@@ -1181,6 +1182,12 @@ export type ExternalWorkbenchAgentStatus = {
   antigravitySkillUpdateAvailable: boolean;
   antigravityConfigPath: string;
   antigravitySkillInstallPaths: string[];
+  workbuddyConfigured: boolean;
+  workbuddySkillInstalled: boolean;
+  workbuddySkillVersion: string | null;
+  workbuddySkillUpdateAvailable: boolean;
+  workbuddyConfigPath: string;
+  workbuddySkillInstallPaths: string[];
 };
 
 export type SeedWindowEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll';
@@ -1246,6 +1253,7 @@ export const ipcChannels = {
   externalWorkbenchStatus: 'seed:workbench:external-agent-status',
   setupCodexWorkbench: 'seed:workbench:setup-codex',
   setupAntigravityWorkbench: 'seed:workbench:setup-antigravity',
+  setupWorkbuddyWorkbench: 'seed:workbench:setup-workbuddy',
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',

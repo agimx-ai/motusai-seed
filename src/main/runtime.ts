@@ -169,6 +169,7 @@ import {
   getExternalAgentIntegrationStatus,
   setupAntigravityWorkbenchIntegration,
   setupCodexWorkbenchIntegration,
+  setupWorkbuddyWorkbenchIntegration,
 } from './workbench/external-agent-setup';
 import type { WorkbenchPublishedBundle, WorkbenchSnapshot, WorkbenchRuntimeOperation } from '../shared/workbench';
 import {
@@ -2764,6 +2765,19 @@ export class SeedRuntime {
       'workbench.external_antigravity_setup',
       'allowed',
       '已一键写入 Antigravity MCP 配置并同步 seed-workbench-dev 开发规范 Skill。',
+    );
+    return status;
+  }
+
+  async setupWorkbuddyWorkbench() {
+    if (!this.store.workbenchMcpEnabled()) {
+      await this.setWorkbenchMcpEnabled(true);
+    }
+    const status = await setupWorkbuddyWorkbenchIntegration();
+    await this.store.auditSystem(
+      'workbench.external_workbuddy_setup',
+      'allowed',
+      '已一键写入 WorkBuddy MCP 配置并同步 seed-workbench-dev 开发规范 Skill。',
     );
     return status;
   }

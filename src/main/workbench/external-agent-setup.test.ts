@@ -9,11 +9,14 @@ import {
   getExternalAgentIntegrationStatus,
   isAntigravityConfigConfigured,
   isCodexConfigConfigured,
+  isWorkbuddyConfigConfigured,
   mergeAntigravityMcpConfig,
   mergeCodexConfigToml,
+  mergeWorkbuddyMcpConfig,
   parseSkillVersion,
   setupAntigravityWorkbenchIntegration,
   setupCodexWorkbenchIntegration,
+  setupWorkbuddyWorkbenchIntegration,
 } from './external-agent-setup';
 
 const REPO_SKILL_DIR = path.resolve(
@@ -239,5 +242,132 @@ describe('external-agent-setup', () => {
     });
     expect(staleStatus.antigravitySkillInstalled).toBe(true);
     expect(staleStatus.antigravitySkillUpdateAvailable).toBe(true);
+  });
+
+  it('merges WorkBuddy mcp.json idempotently, accepts omitted/http type, rejects sse/disabled/invalid JSON', () => {
+    const emptyMerged = mergeWorkbuddyMcpConfig('');
+    expect(JSON.parse(emptyMerged)).toEqual({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(isWorkbuddyConfigConfigured(emptyMerged)).toBe(true);
+
+    const explicitHttp = JSON.stringify({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          type: 'http',
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(isWorkbuddyConfigConfigured(explicitHttp)).toBe(true);
+
+    const sseEntry = JSON.stringify({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          type: 'sse',
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(isWorkbuddyConfigConfigured(sseEntry)).toBe(false);
+
+    const disabledEntry = JSON.stringify({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+          disabled: true,
+        },
+      },
+    });
+    expect(isWorkbuddyConfigConfigured(disabledEntry)).toBe(false);
+
+    const existing = JSON.stringify(
+      {
+        customTopLevel: 1,
+        mcpServers: {
+          other: { command: 'node', args: ['index.js'] },
+          [CODEX_MCP_SERVER_KEY]: {
+            type: 'sse',
+            disabled: true,
+            url: 'http://127.0.0.1:9999/old',
+            timeout: 60,
+          },
+        },
+      },
+      null,
+      2,
+    );
+    const updated = mergeWorkbuddyMcpConfig(existing);
+    expect(JSON.parse(updated)).toEqual({
+      customTopLevel: 1,
+      mcpServers: {
+        other: { command: 'node', args: ['index.js'] },
+        [CODEX_MCP_SERVER_KEY]: {
+          timeout: 60,
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(mergeWorkbuddyMcpConfig(updated)).toBe(updated);
+
+    expect(() => mergeWorkbuddyMcpConfig('{bad-json')).toThrow(/mcp\.json/);
+    expect(() => mergeWorkbuddyMcpConfig('[]')).toThrow(/mcp\.json/);
+    expect(() => mergeWorkbuddyMcpConfig('{"mcpServers": "bad"}')).toThrow(/mcp\.json/);
+  });
+
+  it('installs WorkBuddy config and ~/.workbuddy/skills package without touching .codex, .gemini, or .agents', async () => {
+    const homeDir = await makeHomeDir();
+
+    const before = await getExternalAgentIntegrationStatus({
+      enabled: false,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+    });
+    expect(before.workbuddyConfigured).toBe(false);
+    expect(before.workbuddySkillInstalled).toBe(false);
+
+    const after = await setupWorkbuddyWorkbenchIntegration({
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+    });
+    expect(after.enabled).toBe(true);
+    expect(after.workbuddyConfigured).toBe(true);
+    expect(after.workbuddySkillInstalled).toBe(true);
+    expect(after.workbuddySkillVersion).toBe(WORKBENCH_SKILL_VERSION);
+    expect(after.workbuddySkillUpdateAvailable).toBe(false);
+    expect(after.codexConfigured).toBe(false);
+    expect(after.antigravityConfigured).toBe(false);
+
+    const configPath = path.join(homeDir, '.workbuddy', 'mcp.json');
+    const writtenJson = await fs.readFile(configPath, 'utf8');
+    expect(isWorkbuddyConfigConfigured(writtenJson)).toBe(true);
+
+    const skillContent = await fs.readFile(
+      path.join(homeDir, '.workbuddy', 'skills', WORKBENCH_SKILL_NAME, 'SKILL.md'),
+      'utf8',
+    );
+    expect(skillContent).toContain('标准四步工作流');
+
+    await expect(fs.access(path.join(homeDir, '.codex'))).rejects.toThrow();
+    await expect(fs.access(path.join(homeDir, '.gemini'))).rejects.toThrow();
+    await expect(fs.access(path.join(homeDir, '.agents'))).rejects.toThrow();
+
+    const staleSkillPath = path.join(homeDir, '.workbuddy', 'skills', WORKBENCH_SKILL_NAME, 'SKILL.md');
+    await fs.writeFile(
+      staleSkillPath,
+      '---\nname: seed-workbench-dev\nversion: "0.9.0"\ndescription: old\n---\n',
+      'utf8',
+    );
+    const staleStatus = await getExternalAgentIntegrationStatus({
+      enabled: true,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+    });
+    expect(staleStatus.workbuddySkillInstalled).toBe(true);
+    expect(staleStatus.workbuddySkillUpdateAvailable).toBe(true);
   });
 });
