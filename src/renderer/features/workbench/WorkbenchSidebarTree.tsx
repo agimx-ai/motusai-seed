@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Check,
   ChevronDown,
   ChevronRight,
@@ -10,7 +11,6 @@ import {
   Loader2,
   Pencil,
   Pin,
-  Play,
   Radio,
   RotateCw,
   Square,
@@ -48,6 +48,17 @@ import { OverflowFadeLabel } from '../../components/OverflowFadeLabel';
 import { cx, type View } from '../../lib/display';
 import { isPointInSubmenuCone, type Point2D } from './submenu-safe-cone';
 import { workbenchSidebar, type WorkbenchAppBadge } from './workbench-sidebar-store';
+
+const CONTEXT_MENU_SURFACE_CLASS =
+  'rounded-[14px] p-1.5 text-popover-foreground outline-none backdrop-blur-[24px] backdrop-saturate-[1.85] dark:backdrop-saturate-[1.75] bg-[linear-gradient(180deg,rgba(255,255,255,0.88)_0%,rgba(250,252,255,0.80)_52%,rgba(255,255,255,0.86)_100%)] dark:bg-[linear-gradient(180deg,rgba(36,38,44,0.88)_0%,rgba(26,28,34,0.80)_55%,rgba(32,34,40,0.86)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.94),inset_0_0_0_1px_rgba(255,255,255,0.52),0_0_0_0.5px_rgba(15,23,42,0.11),0_14px_34px_-8px_rgba(15,23,42,0.16),0_4px_12px_-2px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16),inset_0_0_0_1px_rgba(255,255,255,0.07),0_0_0_0.5px_rgba(255,255,255,0.18),0_18px_42px_-8px_rgba(0,0,0,0.52),0_4px_14px_-2px_rgba(0,0,0,0.30)]';
+
+const CONTEXT_MENU_ITEM_CLASS =
+  'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left text-[13px] leading-5 whitespace-nowrap text-popover-foreground transition-colors outline-none select-none hover:bg-black/[0.055] focus-visible:bg-black/[0.055] dark:hover:bg-white/[0.10] dark:focus-visible:bg-white/[0.10]';
+
+const CONTEXT_MENU_DESTRUCTIVE_ITEM_CLASS =
+  'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left text-[13px] leading-5 whitespace-nowrap text-destructive transition-colors outline-none select-none hover:bg-destructive/10 focus-visible:bg-destructive/10';
+
+const CONTEXT_MENU_SEPARATOR_CLASS = 'mx-1.5 my-1 h-px bg-black/[0.08] dark:bg-white/[0.10]';
 
 const EMPTY_BADGES: Readonly<Record<string, WorkbenchAppBadge>> = {};
 
@@ -958,7 +969,7 @@ export function WorkbenchSidebarTree({
                 left: `${(menuPos ?? contextMenu).x}px`,
                 top: `${(menuPos ?? contextMenu).y}px`,
               }}
-              className="fixed z-[80] w-max max-w-[260px] rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+              className={cx('fixed z-[80] w-max max-w-[260px]', CONTEXT_MENU_SURFACE_CLASS)}
             >
               {contextApp && (() => {
                 const closeStaleMoveSubmenu = () => {
@@ -980,9 +991,9 @@ export function WorkbenchSidebarTree({
                         setContextMenu(null);
                         workbenchSidebar.dispatchAction({ type: 'reload', appId: targetId });
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                      className={CONTEXT_MENU_ITEM_CLASS}
                     >
-                      <RotateCw size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                      <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('workbench.header.reload', '重新加载')}</span>
                     </button>
                   ) : (
@@ -995,9 +1006,9 @@ export function WorkbenchSidebarTree({
                         setContextMenu(null);
                         onSelectApp(targetId);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                      className={CONTEXT_MENU_ITEM_CLASS}
                     >
-                      <Play size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                      <AppWindow size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('workbench.header.open', '打开')}</span>
                     </button>
                   )}
@@ -1011,9 +1022,9 @@ export function WorkbenchSidebarTree({
                         setContextMenu(null);
                         workbenchSidebar.dispatchAction({ type: 'stop', appId: targetId });
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none"
+                      className={CONTEXT_MENU_DESTRUCTIVE_ITEM_CLASS}
                     >
-                      <Square size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                      <Square size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('workbench.header.stop', '停止运行')}</span>
                     </button>
                   ) : isContextMounted ? (
@@ -1026,15 +1037,15 @@ export function WorkbenchSidebarTree({
                         setContextMenu(null);
                         workbenchSidebar.dispatchAction({ type: 'toggle-background-run', appId: targetId });
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                      className={CONTEXT_MENU_ITEM_CLASS}
                     >
-                      <Radio size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                      <Radio size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('workbench.header.enableBackgroundRun', '后台运行')}</span>
                     </button>
                   ) : null}
                   {(folders.length > 0 || contextApp.folderId) && (
                     <>
-                      <div className="my-1 h-px bg-border/80" role="separator" />
+                      <div className={CONTEXT_MENU_SEPARATOR_CLASS} role="separator" />
                       <button
                         ref={moveTriggerRef}
                         type="button"
@@ -1057,12 +1068,13 @@ export function WorkbenchSidebarTree({
                         }}
                         onClick={() => setMoveSubmenuOpen(true)}
                         className={cx(
-                          'flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none',
-                          moveSubmenuOpen && 'bg-muted',
+                          CONTEXT_MENU_ITEM_CLASS,
+                          'justify-between gap-3',
+                          moveSubmenuOpen && 'bg-black/[0.055] dark:bg-white/[0.10]',
                         )}
                       >
                         <span className="flex items-center gap-2">
-                          <FolderInput size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                          <FolderInput size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                           <span>{t('nav.moveToFolder', '移动到…')}</span>
                         </span>
                         <ChevronRight size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -1085,9 +1097,9 @@ export function WorkbenchSidebarTree({
                         onExpandFolder(targetId);
                         onStartNewSubfolder(targetId);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                      className={CONTEXT_MENU_ITEM_CLASS}
                     >
-                      <FolderPlus size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                      <FolderPlus size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('nav.folderNewSubfolder', '新建子文件夹')}</span>
                     </button>
                   )}
@@ -1099,9 +1111,9 @@ export function WorkbenchSidebarTree({
                       setContextMenu(null);
                       setRenamingFolderId(targetId);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                    className={CONTEXT_MENU_ITEM_CLASS}
                   >
-                    <Pencil size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                    <Pencil size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                     <span>{t('nav.folderRename', '重命名')}</span>
                   </button>
                   {contextFolder.parentId && (
@@ -1113,13 +1125,13 @@ export function WorkbenchSidebarTree({
                         setContextMenu(null);
                         onMoveFolderToRoot(targetId);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                      className={CONTEXT_MENU_ITEM_CLASS}
                     >
-                      <CornerUpLeft size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+                      <CornerUpLeft size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('nav.folderMoveToRoot', '移至根目录')}</span>
                     </button>
                   )}
-                  <div className="my-1 h-px bg-border/80" role="separator" />
+                  <div className={CONTEXT_MENU_SEPARATOR_CLASS} role="separator" />
                   <button
                     type="button"
                     role="menuitem"
@@ -1128,9 +1140,9 @@ export function WorkbenchSidebarTree({
                       setContextMenu(null);
                       onDeleteFolder(targetId);
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-destructive transition-colors hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none"
+                    className={CONTEXT_MENU_DESTRUCTIVE_ITEM_CLASS}
                   >
-                    <Trash2 size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                    <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                     <span>{t('nav.folderDelete', '删除文件夹')}</span>
                   </button>
                 </>
@@ -1147,7 +1159,10 @@ export function WorkbenchSidebarTree({
                   top: `${submenuPos?.top ?? (menuPos ?? contextMenu).y}px`,
                 }}
                 onMouseEnter={clearSubmenuCloseTimer}
-                className="fixed z-[81] max-h-[240px] w-max max-w-[260px] space-y-0.5 overflow-y-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+                className={cx(
+                  'fixed z-[81] max-h-[240px] w-max max-w-[260px] space-y-0.5 overflow-y-auto',
+                  CONTEXT_MENU_SURFACE_CLASS,
+                )}
               >
                 <button
                   type="button"
@@ -1157,7 +1172,7 @@ export function WorkbenchSidebarTree({
                     setContextMenu(null);
                     onMoveAppToFolder(targetId, null);
                   }}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                  className={cx(CONTEXT_MENU_ITEM_CLASS, 'justify-between gap-3')}
                 >
                   <span className="truncate">{t('nav.rootFolder', '根目录')}</span>
                   {!contextApp.folderId && !contextApp.pinned && (
@@ -1176,10 +1191,10 @@ export function WorkbenchSidebarTree({
                       onMoveAppToFolder(targetId, folder.id);
                     }}
                     style={{ paddingInlineStart: 10 + depth * 12 }}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg pr-2.5 py-1.5 text-left text-[12.5px] whitespace-nowrap text-foreground transition-colors hover:bg-muted focus-visible:outline-none"
+                    className={cx(CONTEXT_MENU_ITEM_CLASS, 'justify-between gap-3 pr-2.5')}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <Folder size={13} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <Folder size={14} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
                       <span className="truncate">{folder.name}</span>
                     </span>
                     {contextApp.folderId === folder.id && !contextApp.pinned && (
