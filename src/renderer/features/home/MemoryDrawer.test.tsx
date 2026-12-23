@@ -27,6 +27,9 @@ const TRANSLATIONS: Record<string, string> = {
   'home.memoryEmptyRecentTitle': '最近 7 天暂无重要印象',
   'home.memoryEmptyRecentHint': '聊完重要事项后，小黑会自动记住要点，7 天后自然淡忘。',
   'home.memoryLocked': '已锁定',
+  'home.memoryStaleFocus': '超过 14 天未提及',
+  'home.memoryKeepFocus': '仍在关注',
+  'home.memoryFocusKept': '已续期该关注项',
   'home.memoryExpiresInDays': '{{days}} 天后遗忘',
   'home.memoryExpiresSoon': '即将遗忘',
   'home.memoryQuickAdd': '补充',
@@ -251,5 +254,49 @@ describe('MemoryDrawer', () => {
       expect(screen.getByText('查询工作台数据')).toBeTruthy();
     });
     expect(screen.queryByText(/\[12-23/)).toBeNull();
+  });
+
+  it('shows stale temporary focus hint and lets user renew it in one click', async () => {
+    const oldIso = new Date(Date.now() - 20 * 86_400_000).toISOString();
+    const staleView: BuiltinAgentMemoryView = {
+      mode: 'manual',
+      revision: 5,
+      entries: [
+        {
+          id: '55555555-5555-4555-8555-555555555555',
+          revision: 1,
+          content: '近期重点跟进「精工机电」交付排期。',
+          category: 'preference',
+          layer: 'principle',
+          status: 'confirmed',
+          locked: false,
+          created_at: oldIso,
+          updated_at: oldIso,
+          source: { kind: 'observer', pattern_key: 'focus:精工机电' },
+        },
+      ],
+    };
+    (window as unknown as { motusSeed: Record<string, unknown> }).motusSeed = {
+      agentSettingsSnapshot: vi.fn(async () => ({ memory: staleView })),
+      agentUpsertMemory: upsertMock,
+      agentRemoveMemory: removeMock,
+      agentConfirmMemory: confirmMock,
+      agentRejectMemory: removeMock,
+    };
+
+    render(<MemoryDrawer open onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('超过 14 天未提及')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText('仍在关注'));
+    await waitFor(() => {
+      expect(upsertMock).toHaveBeenCalledWith({
+        id: '55555555-5555-4555-8555-555555555555',
+        expected_revision: 5,
+        content: '近期重点跟进「精工机电」交付排期。',
+      });
+    });
   });
 });

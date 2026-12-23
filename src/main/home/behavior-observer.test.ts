@@ -1,5 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  BehaviorObserver,
   buildStableSignalPatternKey,
   consolidateBehaviorObservations,
   type BehaviorEventRecord,
@@ -82,5 +86,31 @@ describe('consolidateBehaviorObservations', () => {
         signal_key: 'overdue_order',
       }),
     ).toBe('signal.resolved:provider:com.example.edge:overdue_order');
+  });
+
+  it('persists suppressed pattern keys across reloads so ignored suggestions do not resurface', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'seed-behavior-suppress-'));
+    try {
+      const file = join(dir, 'behavior.json');
+      const observer1 = new BehaviorObserver(file);
+      for (let i = 0; i < 3; i += 1) {
+        await observer1.record({
+          kind: 'signal.dismissed',
+          pattern_key: 'signal.dismissed:automation:weekly',
+          label: '周报提醒',
+        });
+      }
+      expect(await observer1.consolidate([])).toHaveLength(1);
+
+      await observer1.suppressPattern('signal.dismissed:automation:weekly', 30);
+      expect(await observer1.consolidate([])).toEqual([]);
+
+      // Reload from disk -> suppression persists
+      const observer2 = new BehaviorObserver(file);
+      expect(await observer2.consolidate([])).toEqual([]);
+      expect((await observer2.listSuppressedPatterns()).has('signal.dismissed:automation:weekly')).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

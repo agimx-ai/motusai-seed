@@ -287,11 +287,10 @@ export function registerIpc(runtime: SeedRuntime) {
     }),
   );
   handle(ipcChannels.agentRejectMemory, (_event, id, expectedRevision) =>
-    runtime.callBuiltinAgent({
-      type: 'memory.reject',
-      id: z.string().uuid().parse(id),
-      expected_revision: z.number().int().min(0).parse(expectedRevision),
-    }),
+    runtime.agentRejectMemory(
+      z.string().uuid().parse(id),
+      z.number().int().min(0).parse(expectedRevision),
+    ),
   );
   handle(ipcChannels.agentRemoveMemory, (_event, id, expectedRevision) =>
     runtime.callBuiltinAgent({

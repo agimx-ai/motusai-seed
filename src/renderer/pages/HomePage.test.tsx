@@ -605,4 +605,82 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       expect(mockFinish).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('supports two-stage Esc mute during finished speech and 0ms speech barge-in on Space keydown', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+    const mockSpeakStop = window.motusSeed.homePersonalSpeakStop as ReturnType<typeof vi.fn>;
+
+    mockRun.mockResolvedValue({ run_id: 'run-esc-speech', session_id: 'sess-esc-speech' });
+    mockPoll.mockResolvedValueOnce({
+      next_cursor: 1,
+      run: { status: 'completed' },
+      events: [
+        {
+          type: 'assistant.message',
+          payload: { text: '今天先盯华南新能源，回款和联调卡在一起了。', stop_reason: 'stop' },
+        },
+      ],
+    });
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    // Submit typed prompt -> click speaker button -> speech enters loading/active state
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    fireEvent.change(input, { target: { value: '先盯哪单' } });
+    fireEvent.submit(input.closest('form')!);
+
+    await waitFor(() => {
+      expect(screen.getByText(/今天先盯华南新能源/)).toBeTruthy();
+    });
+
+    // Start speaking via speaker button
+    fireEvent.click(screen.getByRole('button', { name: '朗读这条回复' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '停止朗读' })).toBeTruthy();
+    });
+
+    // 1st Esc stops speech ONLY while keeping the reply card readable
+    mockSpeakStop.mockClear();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(mockSpeakStop).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/今天先盯华南新能源/)).toBeTruthy();
+    expect(screen.queryByText('展开 3')).toBeNull();
+
+    // Start speaking again -> pressing Space down silences speech IMMEDIATELY (0ms, before 220ms hold)
+    fireEvent.click(screen.getByRole('button', { name: '朗读这条回复' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '停止朗读' })).toBeTruthy();
+    });
+    mockSpeakStop.mockClear();
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    expect(mockSpeakStop).toHaveBeenCalledTimes(1);
+    fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+
+    // Dismiss typing pill back to Today briefing stack
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+  });
 });

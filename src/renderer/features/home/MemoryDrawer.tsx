@@ -7,6 +7,7 @@ import type {
   BuiltinAgentMemoryLayer,
   BuiltinAgentMemoryView,
 } from '../../../shared/agent-runtime';
+import { isStaleTemporaryFocusMemory } from '../../../shared/home-memory-hygiene';
 import {
   LiquidGlassPopover,
   LiquidGlassSection,
@@ -296,6 +297,20 @@ export function MemoryDrawer({
     }
   };
 
+  const handleKeepFocus = async (entry: BuiltinAgentMemoryEntry) => {
+    try {
+      const next = await window.motusSeed.agentUpsertMemory({
+        id: entry.id,
+        expected_revision: memory.revision,
+        content: entry.content,
+      });
+      setMemory(next);
+      toast.success(t('home.memoryFocusKept'));
+    } catch {
+      await loadMemory();
+    }
+  };
+
   const handleEditKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>, entry: BuiltinAgentMemoryEntry) => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -493,6 +508,7 @@ export function MemoryDrawer({
                 <ul className="m-0 space-y-2 p-0">
                   {longTermEntries.map((entry) => {
                     const isEditing = editingId === entry.id;
+                    const isStaleFocus = !isEditing && isStaleTemporaryFocusMemory(entry, recentEntries);
                     return (
                       <li key={entry.id} className="list-none">
                         <LiquidGlassSection className="group p-2.5">
@@ -560,6 +576,20 @@ export function MemoryDrawer({
                                     <Lock size={9.5} />
                                     {t('home.memoryLocked')}
                                   </span>
+                                )}
+                                {isStaleFocus && (
+                                  <>
+                                    <span className="rounded-md bg-amber-500/10 px-1.5 py-0.5 text-amber-700 dark:text-amber-300">
+                                      {t('home.memoryStaleFocus')}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleKeepFocus(entry)}
+                                      className="rounded-md px-1.5 py-0.5 font-medium text-foreground/80 transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                                    >
+                                      {t('home.memoryKeepFocus')}
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </>

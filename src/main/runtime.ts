@@ -133,6 +133,7 @@ import {
   type HomeProviderResult,
 } from './home/home-aggregator';
 import { buildPersonalEpisodeDigest } from './home/personal-episode-digest';
+import { reflectRecurringFocuses } from './home/personal-memory-reflector';
 import {
   computeQuietHoursEndTime,
   isWithinQuietHours,
@@ -10487,7 +10488,9 @@ export class SeedRuntime {
   }
 
   private async maybeAutoConsolidateMemory(force = false): Promise<void> {
-    const cooldownMs = 6 * 60 * 60 * 1000;
+    // 0-token local reflection is inexpensive; 10-minute cooldown lets recurring focus insights
+    // surface organically within the same work session without repeated disk scans.
+    const cooldownMs = 10 * 60 * 1000;
     const nowMs = Date.now();
     if (!force && nowMs - this.lastAutoConsolidateAt < cooldownMs) return;
     this.lastAutoConsolidateAt = nowMs;
@@ -10576,6 +10579,7 @@ export class SeedRuntime {
           pattern_key: input.patternKey,
         },
       });
+      void this.maybeAutoConsolidateMemory();
     } catch {
       // Never fail user interaction if background recent memory persistence fails
     }
@@ -11234,6 +11238,28 @@ export class SeedRuntime {
     return { ok: true };
   }
 
+  async agentRejectMemory(
+    id: string,
+    expectedRevision: number,
+  ): Promise<import('../shared/agent-runtime').BuiltinAgentMemoryView> {
+    try {
+      const current = (await this.callBuiltinAgent({
+        type: 'memory.view',
+      })) as import('../shared/agent-runtime').BuiltinAgentMemoryView;
+      const target = current.entries.find((entry) => entry.id === id);
+      if (target?.source?.pattern_key) {
+        await this.behaviorObserver.suppressPattern(target.source.pattern_key).catch(() => undefined);
+      }
+    } catch {
+      // Best-effort suppression; proceed with rejection
+    }
+    return (await this.callBuiltinAgent({
+      type: 'memory.reject',
+      id,
+      expected_revision: expectedRevision,
+    })) as import('../shared/agent-runtime').BuiltinAgentMemoryView;
+  }
+
   async homeConsolidateMemory(): Promise<{
     proposed_count: number;
     memory: import('../shared/agent-runtime').BuiltinAgentMemoryView;
@@ -11241,7 +11267,18 @@ export class SeedRuntime {
     const current = (await this.callBuiltinAgent({
       type: 'memory.view',
     })) as import('../shared/agent-runtime').BuiltinAgentMemoryView;
-    const candidates = await this.behaviorObserver.consolidate(current.entries);
+    const [behaviorCandidates, recentEvents, suppressedPatterns] = await Promise.all([
+      this.behaviorObserver.consolidate(current.entries),
+      this.behaviorObserver.listRecent(),
+      this.behaviorObserver.listSuppressedPatterns(),
+    ]);
+    const focusCandidates = reflectRecurringFocuses({
+      entries: current.entries,
+      meetings: this.meetingManager.list(),
+      behaviorEvents: recentEvents,
+      suppressedPatterns,
+    });
+    const candidates = [...behaviorCandidates, ...focusCandidates];
     let latest = current;
     let proposedCount = 0;
     for (const candidate of candidates) {

@@ -303,6 +303,9 @@ export function HomePage({
     (asFollowUp = false) => {
       if (voice.state !== 'idle') return;
       speech.stop();
+      if (personal.running) {
+        personal.stop();
+      }
       if (!asFollowUp) {
         personal.reset();
       }
@@ -316,6 +319,9 @@ export function HomePage({
   const openTypingMode = useCallback(
     (asFollowUp = false) => {
       speech.stop();
+      if (personal.running) {
+        personal.stop();
+      }
       void voice.cancel();
       if (!asFollowUp) {
         personal.reset();
@@ -331,6 +337,11 @@ export function HomePage({
   const beginHoldOrTap = useCallback(
     (asFollowUp = false) => {
       if (pressActiveRef.current) return;
+      // Zero-latency voice barge-in: silence active TTS immediately on key/pointer down
+      // without waiting for the 220ms hold-vs-tap threshold.
+      if (speech.state !== 'idle') {
+        speech.stop();
+      }
       pressActiveRef.current = true;
       pressStartRef.current = Date.now();
       if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
@@ -340,7 +351,7 @@ export function HomePage({
         }
       }, HOLD_THRESHOLD_MS);
     },
-    [startVoiceMode],
+    [speech, startVoiceMode],
   );
 
   const endHoldOrTap = useCallback(
@@ -382,6 +393,13 @@ export function HomePage({
       if (drawersOpen || isShortcutRecordingActive()) return;
 
       if (event.key === 'Escape') {
+        // Two-stage Esc during finished voice playback:
+        // 1st Esc mutes speech while keeping the reply card readable; 2nd Esc returns to Home.
+        if (mode === 'reply' && !personal.running && speech.state !== 'idle') {
+          event.preventDefault();
+          speech.stop();
+          return;
+        }
         if (mode !== 'idle') {
           event.preventDefault();
           dismissToHome();
@@ -464,8 +482,10 @@ export function HomePage({
     memoryOpen,
     mode,
     openTypingMode,
+    personal.running,
     shortcutBindings.voiceInput,
     snapshot.platform,
+    speech,
     startVoiceMode,
     voice,
   ]);
@@ -519,6 +539,11 @@ export function HomePage({
       if (personal.pendingQuestion && personal.pendingQuestion.questions.length > 0) {
         return '小黑需要你做个决定 · 请在下方选择处理方式。';
       }
+      if (speech.state === 'speaking') {
+        return personal.running
+          ? '小黑边想边说 · 按住 Space 可随时插话。'
+          : '小黑正在播报 · 按住 Space 随时插话，按 Esc 静音。';
+      }
       return personal.running
         ? '稍等片刻 · 按 Esc 可随时返回。'
         : '已记在心里 · 按 Esc 返回。';
@@ -532,6 +557,7 @@ export function HomePage({
     personal.pendingApproval,
     personal.pendingQuestion,
     personal.running,
+    speech.state,
     t,
     voice.state,
   ]);
@@ -658,10 +684,10 @@ export function HomePage({
 
   const automationTooltip =
     runningAutomationCount > 0
-      ? `正在后台运行 ${runningAutomationCount} 项巡检任务`
+      ? `正在巡检 ${runningAutomationCount} 项提醒`
       : nextAutomationHint
-        ? `管理个人定时巡检与心跳任务 · 下次触发 ${nextAutomationHint}`
-        : '管理个人定时巡检与心跳任务';
+        ? `下次提醒 ${nextAutomationHint}`
+        : '提醒、早报与免打扰';
 
   const headerUtilityActions = (
     <>
@@ -678,19 +704,20 @@ export function HomePage({
             speech.setVoiceReplyEnabled(next);
             if (!next) speech.stop();
           }}
-          className={`relative inline-flex h-7 w-7 items-center justify-center rounded-[8px] transition-colors ${
+          className={`relative inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-xs transition-colors ${
             speech.state === 'speaking'
               ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
               : speech.voiceReplyEnabled
                 ? 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
-                : 'text-muted-foreground/55 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+                : 'text-muted-foreground/60 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
           }`}
         >
           {speech.voiceReplyEnabled ? (
-            <Volume2 size={14} strokeWidth={1.8} className={speech.state === 'speaking' ? 'animate-pulse' : ''} />
+            <Volume2 size={13.5} strokeWidth={1.8} className={speech.state === 'speaking' ? 'animate-pulse' : ''} />
           ) : (
-            <VolumeX size={14} strokeWidth={1.8} />
+            <VolumeX size={13.5} strokeWidth={1.8} />
           )}
+          <span>{speech.voiceReplyEnabled ? '播报' : '静音'}</span>
         </button>
       </Tooltip>
 
@@ -714,7 +741,7 @@ export function HomePage({
           }`}
         >
           <Clock3 size={13.5} strokeWidth={1.8} />
-          <span>定时任务</span>
+          <span>提醒与节奏</span>
           {runningAutomationCount > 0 && (
             <span
               aria-label="后台巡检运行中"
@@ -762,7 +789,9 @@ export function HomePage({
   );
 
   const isReplyMode = mode === 'reply';
-  const showBottomWhisper = mode === 'idle' || (isReplyMode && !personal.running && !awaitingDecision);
+  const isSpeakingAloud = isReplyMode && speech.state === 'speaking';
+  const showBottomWhisper =
+    mode === 'idle' || (isReplyMode && !awaitingDecision && (!personal.running || isSpeakingAloud));
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -955,7 +984,13 @@ export function HomePage({
         <kbd className="inline-flex items-center rounded-[5px] border border-border/80 bg-muted/70 px-1.5 py-[1.5px] font-mono text-[10.5px] text-muted-foreground">
           Space
         </kbd>
-        <span>{isReplyMode ? '语音追问 · 短按打字' : '说话 · 短按打字'}</span>
+        <span>
+          {isSpeakingAloud
+            ? '随时插话 · 短按打字'
+            : isReplyMode
+              ? '语音追问 · 短按打字'
+              : '说话 · 短按打字'}
+        </span>
       </button>
 
       {/* Persistent Personal Automations Liquid Glass Popover (croner) */}

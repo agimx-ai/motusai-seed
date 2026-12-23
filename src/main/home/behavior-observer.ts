@@ -68,6 +68,7 @@ const MAX_EVENTS = 500;
 const RETENTION_DAYS = 14;
 const CONSOLIDATION_WINDOW_DAYS = 7;
 const MIN_PATTERN_OCCURRENCES = 3;
+const DEFAULT_SUPPRESS_DAYS = 30;
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|credential|api[_-]?key|cookie|auth)/i;
 
@@ -116,6 +117,7 @@ export function consolidateBehaviorObservations(
   events: readonly BehaviorEventRecord[],
   existingEntries: readonly BuiltinAgentMemoryEntry[],
   now = new Date(),
+  suppressedPatterns?: ReadonlySet<string>,
 ): ProposedPrincipleCandidate[] {
   const cutoffMs = now.getTime() - CONSOLIDATION_WINDOW_DAYS * 86_400_000;
   const knownPatternKeys = new Set(
@@ -123,6 +125,9 @@ export function consolidateBehaviorObservations(
       .map((entry) => entry.source?.pattern_key)
       .filter((key): key is string => typeof key === 'string' && key.length > 0),
   );
+  if (suppressedPatterns) {
+    for (const key of suppressedPatterns) knownPatternKeys.add(key);
+  }
   const knownContents = new Set(
     existingEntries.map((entry) => entry.content.normalize('NFKC').toLowerCase().trim()),
   );
@@ -182,38 +187,97 @@ export function consolidateBehaviorObservations(
 }
 
 export class BehaviorObserver {
-  private loaded = false;
+  private loadPromise: Promise<void> | null = null;
   private events: BehaviorEventRecord[] = [];
+  private suppressedPatterns: Record<string, string> = {};
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly filePath: string) {}
 
   private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
-    try {
-      const raw = await readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as { events?: BehaviorEventRecord[] };
-      if (Array.isArray(parsed.events)) {
-        const cutoff = Date.now() - RETENTION_DAYS * 86_400_000;
-        this.events = parsed.events
-          .filter((item) => item && typeof item.pattern_key === 'string' && Date.parse(item.created_at) >= cutoff)
-          .slice(-MAX_EVENTS);
-      }
-    } catch {
-      this.events = [];
+    if (!this.loadPromise) {
+      this.loadPromise = (async () => {
+        try {
+          const raw = await readFile(this.filePath, 'utf8');
+          const parsed = JSON.parse(raw) as {
+            events?: BehaviorEventRecord[];
+            suppressed_patterns?: Record<string, string>;
+          };
+          const nowMs = Date.now();
+          if (Array.isArray(parsed.events)) {
+            const cutoff = nowMs - RETENTION_DAYS * 86_400_000;
+            this.events = parsed.events
+              .filter((item) => item && typeof item.pattern_key === 'string' && Date.parse(item.created_at) >= cutoff)
+              .slice(-MAX_EVENTS);
+          }
+          if (parsed.suppressed_patterns && typeof parsed.suppressed_patterns === 'object') {
+            const clean: Record<string, string> = {};
+            for (const [key, expiresIso] of Object.entries(parsed.suppressed_patterns)) {
+              if (typeof expiresIso === 'string' && Date.parse(expiresIso) > nowMs) {
+                clean[key] = expiresIso;
+              }
+            }
+            this.suppressedPatterns = clean;
+          }
+        } catch {
+          this.events = [];
+          this.suppressedPatterns = {};
+        }
+      })();
     }
+    await this.loadPromise;
   }
 
   private async persist(): Promise<void> {
     await mkdir(dirname(this.filePath), { recursive: true });
     const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
     try {
-      await writeFile(tmpPath, JSON.stringify({ version: 1, events: this.events }), 'utf8');
+      await writeFile(
+        tmpPath,
+        JSON.stringify({
+          version: 1,
+          events: this.events,
+          suppressed_patterns: this.suppressedPatterns,
+        }),
+        'utf8',
+      );
       await rename(tmpPath, this.filePath);
     } finally {
       await rm(tmpPath, { force: true }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Suppresses a previously ignored proposed memory pattern for `ttlDays` (default 30d)
+   * so clicking "忽略" genuinely stops the Personal Agent from re-proposing the same suggestion.
+   */
+  async suppressPattern(patternKey: string, ttlDays = DEFAULT_SUPPRESS_DAYS, now = new Date()): Promise<void> {
+    const cleanKey = patternKey.trim().slice(0, 160);
+    if (!cleanKey) return;
+    const run = async () => {
+      await this.ensureLoaded();
+      const nowMs = now.getTime();
+      const next: Record<string, string> = {};
+      for (const [k, exp] of Object.entries(this.suppressedPatterns)) {
+        if (Date.parse(exp) > nowMs) next[k] = exp;
+      }
+      next[cleanKey] = new Date(nowMs + Math.max(1, ttlDays) * 86_400_000).toISOString();
+      this.suppressedPatterns = next;
+      await this.persist();
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => undefined);
+    await next;
+  }
+
+  async listSuppressedPatterns(now = new Date()): Promise<Set<string>> {
+    await this.ensureLoaded();
+    const nowMs = now.getTime();
+    const active = new Set<string>();
+    for (const [k, exp] of Object.entries(this.suppressedPatterns)) {
+      if (Date.parse(exp) > nowMs) active.add(k);
+    }
+    return active;
   }
 
   async record(input: {
@@ -262,7 +326,10 @@ export class BehaviorObserver {
     existingEntries: readonly BuiltinAgentMemoryEntry[],
     now = new Date(),
   ): Promise<ProposedPrincipleCandidate[]> {
-    const recent = await this.listRecent();
-    return consolidateBehaviorObservations(recent, existingEntries, now);
+    const [recent, suppressed] = await Promise.all([
+      this.listRecent(),
+      this.listSuppressedPatterns(now),
+    ]);
+    return consolidateBehaviorObservations(recent, existingEntries, now, suppressed);
   }
 }

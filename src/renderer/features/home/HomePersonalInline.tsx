@@ -758,14 +758,34 @@ export function HomeInlineReplyCard({
               onClick={onToggleSpeech}
               title={speechState === 'idle' ? '朗读这条回复' : '停止朗读'}
               aria-label={speechState === 'idle' ? '朗读这条回复' : '停止朗读'}
-              className={`grid size-[26px] place-items-center rounded-lg transition-colors ${
-                speechState !== 'idle'
-                  ? 'bg-emerald-500/12 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              className={`inline-flex h-[26px] items-center justify-center gap-1 rounded-lg transition-colors ${
+                speechState === 'speaking'
+                  ? 'bg-emerald-500/12 px-2 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400'
+                  : speechState === 'loading'
+                    ? 'w-[26px] bg-emerald-500/12 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400'
+                    : 'w-[26px] text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
-              {speechState !== 'idle' ? (
-                <VolumeX size={13.5} className={speechState === 'loading' ? 'animate-pulse' : ''} />
+              {speechState === 'speaking' ? (
+                <>
+                  <span className="inline-flex h-3 items-end gap-[2px]" aria-hidden="true">
+                    <span
+                      className="h-full w-[2px] rounded-full bg-current"
+                      style={{ animation: 'homeVoiceWaveBar 0.55s ease-in-out infinite alternate' }}
+                    />
+                    <span
+                      className="h-full w-[2px] rounded-full bg-current"
+                      style={{ animation: 'homeVoiceWaveBar 0.45s 0.15s ease-in-out infinite alternate' }}
+                    />
+                    <span
+                      className="h-full w-[2px] rounded-full bg-current"
+                      style={{ animation: 'homeVoiceWaveBar 0.6s 0.25s ease-in-out infinite alternate' }}
+                    />
+                  </span>
+                  <span className="text-[11px] font-medium">静音</span>
+                </>
+              ) : speechState === 'loading' ? (
+                <VolumeX size={13.5} className="animate-pulse" />
               ) : (
                 <Volume2 size={13.5} />
               )}
