@@ -2368,6 +2368,8 @@ import {
 } from '@motus-ai/seed-sdk/workbench/tools';
 ```
 
+> 说明：`workbench.json` 清单中的工作台与文件夹数量上限**按组织独立计数**（单组织最多 `WORKBENCH_MAX_APPS_PER_ORG = 64` 个工作台、`WORKBENCH_MAX_FOLDERS_PER_ORG = 128` 个文件夹；未归属组织的个人空间单独计数），可通过 `@motus-ai/seed-sdk/workbench/contracts` 导出的 `countWorkbenchAppsInOrg`、`countWorkbenchFoldersInOrg`、`assertWorkbenchOrgAppQuota` 与 `assertWorkbenchOrgFolderQuota` 执行前置校验。`bootstrapWorkbench` 仅在 `workbench.json` 不存在时初始化空清单，不再因校验或解析失败静默覆盖已有清单。
+
 ---
 
 ## 🌐 Edge 统一数据与云函数客户端（`@motus-ai/seed-sdk/edge`）
@@ -2512,7 +2514,7 @@ import type { EdgeCommand } from '@motus-ai/seed-sdk/edge';
 | `@motus-ai/seed-sdk/tools` | 插件构建、开发同步、打包与工具类型 | 插件构建脚本 |
 | `@motus-ai/seed-sdk/theme.css` / `styles.css` | 主题变量 / 组件样式 | 独立页面预览 |
 | `@motus-ai/seed-sdk/workbench` | 工作台前端 SDK、桥接协议契约、UI 组件与文档常量 | 宿主 / 沙箱运行时 |
-| `@motus-ai/seed-sdk/workbench/contracts` | `WorkbenchAppMetaSchema`、`DataCatalogSchema`、`WorkbenchBridgeRequest`、`normalizeWorkbenchBadgePayload` 等契约、校验器与公共归一化函数 | 桌面端与 Web 端宿主 / 构建校验 |
+| `@motus-ai/seed-sdk/workbench/contracts` | `WorkbenchAppMetaSchema`、`WorkbenchManifestSchema`、`DataCatalogSchema`、`WorkbenchBridgeRequest`、`WORKBENCH_MAX_APPS_PER_ORG`、`WORKBENCH_MAX_FOLDERS_PER_ORG`、`assertWorkbenchOrgAppQuota`、`assertWorkbenchOrgFolderQuota`、`normalizeWorkbenchBadgePayload` 等契约、按组织配额校验器与公共归一化函数 | 桌面端与 Web 端宿主 / 构建校验 |
 | `@motus-ai/seed-sdk/workbench/ui` | 面向工作台微应用的复合 UI 与图表组件集 | 宿主 / 沙箱运行时 |
 | `@motus-ai/seed-sdk/workbench-sandbox/*` | 预构建的浏览器 ESM 工作台沙箱运行时（`workbench-sdk.js`、`workbench-ui.js`、`base.css`、`runtime-manifest.json` 等） | 桌面端与 Web 端宿主静态托管 |
 | `@motus-ai/seed-sdk/workbench/runtime-docs` | `WORKBENCH_AGENTS_MD`、`WORKBENCH_SDK_DTS`、`WORKBENCH_UI_DTS`、`WORKBENCH_UI_CATALOG_MD` 等只读契约生成常量 | 工作区初始化与校验 |

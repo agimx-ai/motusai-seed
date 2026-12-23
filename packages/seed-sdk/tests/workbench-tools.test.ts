@@ -8,11 +8,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DatasetDescriptorSchema,
   DatasetRelationSchema,
+  WORKBENCH_API_VERSION,
   WORKBENCH_COPILOT_MAX_INSTRUCTIONS_CHARS,
+  WORKBENCH_MAX_APPS_PER_ORG,
+  WORKBENCH_MAX_FOLDERS_PER_ORG,
   WORKBENCH_TEMPLATE_IDS,
   WorkbenchAppMetaSchema,
+  assertWorkbenchOrgAppQuota,
+  assertWorkbenchOrgFolderQuota,
+  countWorkbenchAppsInOrg,
+  countWorkbenchFoldersInOrg,
   normalizeWorkbenchCopilotConfig,
   type DataCatalog,
+  type WorkbenchManifestAppEntry,
+  type WorkbenchManifestFolderEntry,
 } from '../src/workbench/contracts.js';
 import {
   SEEDAPP_PREBUILT_BUNDLE_FILE,
@@ -20,7 +29,9 @@ import {
   generateWorkbenchAppFiles,
   inspectSeedAppArchive,
   packWorkbenchApp,
+  readWorkbenchManifest,
   verifyWorkbenchApp,
+  writeWorkbenchManifest,
   type FetchLike,
 } from '../src/workbench/tools.mjs';
 
@@ -1201,5 +1212,91 @@ export default function App() {
         fieldCount: 2,
       },
     ]);
+  });
+
+  it('enforces workbench app and folder quotas per organization instead of globally across orgs', async () => {
+    const root = await makeTempDir('seed-wb-org-quota-');
+    await bootstrapWorkbench({ rootDir: root });
+
+    const now = new Date().toISOString();
+    const makeApp = (index: number, organizationId?: string): WorkbenchManifestAppEntry => ({
+      id: `app-${organizationId ?? 'personal'}-${index}`,
+      name: `App ${index}`,
+      description: '',
+      icon: 'layout-grid',
+      pinned: false,
+      order: index,
+      updatedAt: now,
+      ...(organizationId ? { organizationId } : {}),
+    });
+    const makeFolder = (index: number, organizationId?: string): WorkbenchManifestFolderEntry => ({
+      id: `folder-${organizationId ?? 'personal'}-${index}`,
+      name: `Folder ${index}`,
+      order: index,
+      updatedAt: now,
+      ...(organizationId ? { organizationId } : {}),
+    });
+
+    const orgAApps = Array.from({ length: WORKBENCH_MAX_APPS_PER_ORG }, (_, idx) => makeApp(idx, 'org-a'));
+    const orgBApps = Array.from({ length: 26 }, (_, idx) => makeApp(idx, 'org-b'));
+    const personalApps = [makeApp(0)];
+    const allApps = [...orgAApps, ...orgBApps, ...personalApps];
+
+    const orgAFolders = Array.from({ length: WORKBENCH_MAX_FOLDERS_PER_ORG }, (_, idx) => makeFolder(idx, 'org-a'));
+    const orgBFolders = [makeFolder(0, 'org-b')];
+    const allFolders = [...orgAFolders, ...orgBFolders];
+
+    // Persisting >64 apps and >128 folders across multiple organizations succeeds cleanly.
+    await writeWorkbenchManifest(root, {
+      schemaVersion: 1,
+      workbenchApiVersion: WORKBENCH_API_VERSION,
+      apps: allApps,
+      folders: allFolders,
+    });
+    const reloaded = await readWorkbenchManifest(root);
+    expect(reloaded.apps).toHaveLength(WORKBENCH_MAX_APPS_PER_ORG + 27);
+    expect(reloaded.folders).toHaveLength(WORKBENCH_MAX_FOLDERS_PER_ORG + 1);
+    expect(countWorkbenchAppsInOrg(reloaded.apps, 'org-a')).toBe(WORKBENCH_MAX_APPS_PER_ORG);
+    expect(countWorkbenchAppsInOrg(reloaded.apps, 'org-b')).toBe(26);
+    expect(countWorkbenchAppsInOrg(reloaded.apps, null)).toBe(1);
+    expect(countWorkbenchFoldersInOrg(reloaded.folders ?? [], 'org-a')).toBe(WORKBENCH_MAX_FOLDERS_PER_ORG);
+    expect(countWorkbenchFoldersInOrg(reloaded.folders ?? [], 'org-b')).toBe(1);
+
+    // Org A is full -> adding a new app/folder in Org A fails with structured error,
+    // while overwriting an existing app in Org A or adding in Org B / personal space succeeds.
+    expect(() => assertWorkbenchOrgAppQuota(reloaded.apps, 'org-a')).toThrowError(
+      expect.objectContaining({
+        code: 'workbench_org_app_limit_reached',
+        organizationId: 'org-a',
+        currentCount: WORKBENCH_MAX_APPS_PER_ORG,
+        limit: WORKBENCH_MAX_APPS_PER_ORG,
+      }),
+    );
+    expect(() =>
+      assertWorkbenchOrgAppQuota(reloaded.apps, 'org-a', { replacingAppId: orgAApps[0]!.id }),
+    ).not.toThrow();
+    expect(() => assertWorkbenchOrgAppQuota(reloaded.apps, 'org-b')).not.toThrow();
+    expect(() => assertWorkbenchOrgAppQuota(reloaded.apps, null)).not.toThrow();
+
+    expect(() => assertWorkbenchOrgFolderQuota(reloaded.folders ?? [], 'org-a')).toThrowError(
+      expect.objectContaining({
+        code: 'workbench_org_folder_limit_reached',
+        organizationId: 'org-a',
+        currentCount: WORKBENCH_MAX_FOLDERS_PER_ORG,
+        limit: WORKBENCH_MAX_FOLDERS_PER_ORG,
+      }),
+    );
+    expect(() => assertWorkbenchOrgFolderQuota(reloaded.folders ?? [], 'org-b')).not.toThrow();
+    expect(() => assertWorkbenchOrgFolderQuota(reloaded.folders ?? [], null)).not.toThrow();
+  });
+
+  it('preserves an existing corrupted workbench.json instead of silently overwriting it during bootstrap', async () => {
+    const root = await makeTempDir('seed-wb-corrupt-');
+    const manifestPath = join(root, 'workbench.json');
+    const corruptedRaw = '{"schemaVersion": 1, "apps": [';
+    await writeFile(manifestPath, corruptedRaw, 'utf8');
+
+    await expect(bootstrapWorkbench({ rootDir: root })).rejects.toThrow();
+    expect(await readFile(manifestPath, 'utf8')).toBe(corruptedRaw);
   });
 });

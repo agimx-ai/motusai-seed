@@ -10,6 +10,10 @@ export const WORKBENCH_APP_ID_REGEX = /^[a-z][a-z0-9-]{1,47}$/;
 export const WORKBENCH_FOLDER_ID_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const WORKBENCH_DATASET_ID_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
 export const WORKBENCH_MAX_FOLDER_DEPTH = 5;
+export const WORKBENCH_MAX_APPS_PER_ORG = 64;
+export const WORKBENCH_MAX_FOLDERS_PER_ORG = 128;
+export const WORKBENCH_MAX_MANIFEST_APPS = 2_048;
+export const WORKBENCH_MAX_MANIFEST_FOLDERS = 4_096;
 
 export const CachePolicyKindSchema = z.enum(['no_store', 'ttl', 'allow_local']);
 export type CachePolicyKind = z.infer<typeof CachePolicyKindSchema>;
@@ -358,10 +362,124 @@ export const WorkbenchManifestSchema = z.object({
   schemaVersion: z.literal(1),
   workbenchApiVersion: z.literal(WORKBENCH_API_VERSION),
   activeAppId: z.string().optional(),
-  folders: z.array(WorkbenchManifestFolderEntrySchema).max(128).optional(),
-  apps: z.array(WorkbenchManifestAppEntrySchema).max(64),
+  folders: z.array(WorkbenchManifestFolderEntrySchema).max(WORKBENCH_MAX_MANIFEST_FOLDERS).optional(),
+  apps: z.array(WorkbenchManifestAppEntrySchema).max(WORKBENCH_MAX_MANIFEST_APPS),
 });
 export type WorkbenchManifest = z.infer<typeof WorkbenchManifestSchema>;
+
+export function normalizeWorkbenchOrgScope(organizationId?: string | null): string | null {
+  const trimmed = organizationId?.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function countWorkbenchAppsInOrg(
+  apps: ReadonlyArray<Pick<WorkbenchManifestAppEntry, 'organizationId'>>,
+  organizationId?: string | null,
+): number {
+  const targetOrg = normalizeWorkbenchOrgScope(organizationId);
+  let count = 0;
+  for (const app of apps) {
+    if (normalizeWorkbenchOrgScope(app.organizationId) === targetOrg) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function countWorkbenchFoldersInOrg(
+  folders: ReadonlyArray<Pick<WorkbenchManifestFolderEntry, 'organizationId'>>,
+  organizationId?: string | null,
+): number {
+  const targetOrg = normalizeWorkbenchOrgScope(organizationId);
+  let count = 0;
+  for (const folder of folders) {
+    if (normalizeWorkbenchOrgScope(folder.organizationId) === targetOrg) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function assertWorkbenchOrgAppQuota(
+  apps: ReadonlyArray<Pick<WorkbenchManifestAppEntry, 'id' | 'organizationId'>>,
+  organizationId?: string | null,
+  options?: { replacingAppId?: string },
+): void {
+  const targetOrg = normalizeWorkbenchOrgScope(organizationId);
+  if (
+    options?.replacingAppId &&
+    apps.some(
+      (item) =>
+        item.id === options.replacingAppId &&
+        normalizeWorkbenchOrgScope(item.organizationId) === targetOrg,
+    )
+  ) {
+    return;
+  }
+  const currentCount = countWorkbenchAppsInOrg(apps, targetOrg);
+  if (currentCount >= WORKBENCH_MAX_APPS_PER_ORG) {
+    const scopeLabel = targetOrg ? '当前组织' : '当前个人空间';
+    throw Object.assign(
+      new Error(
+        `${scopeLabel}的工作台数量已达上限（${currentCount} / ${WORKBENCH_MAX_APPS_PER_ORG}），请先删除不再使用的工作台后再试。`,
+      ),
+      {
+        code: 'workbench_org_app_limit_reached',
+        organizationId: targetOrg,
+        currentCount,
+        limit: WORKBENCH_MAX_APPS_PER_ORG,
+      },
+    );
+  }
+  if (apps.length >= WORKBENCH_MAX_MANIFEST_APPS) {
+    throw Object.assign(
+      new Error(
+        `本机工作台总数量已达安全上限（${apps.length} / ${WORKBENCH_MAX_MANIFEST_APPS}），请先清理不再使用的工作台后再试。`,
+      ),
+      {
+        code: 'workbench_manifest_app_limit_reached',
+        organizationId: targetOrg,
+        currentCount: apps.length,
+        limit: WORKBENCH_MAX_MANIFEST_APPS,
+      },
+    );
+  }
+}
+
+export function assertWorkbenchOrgFolderQuota(
+  folders: ReadonlyArray<Pick<WorkbenchManifestFolderEntry, 'organizationId'>>,
+  organizationId?: string | null,
+): void {
+  const targetOrg = normalizeWorkbenchOrgScope(organizationId);
+  const currentCount = countWorkbenchFoldersInOrg(folders, targetOrg);
+  if (currentCount >= WORKBENCH_MAX_FOLDERS_PER_ORG) {
+    const scopeLabel = targetOrg ? '当前组织' : '当前个人空间';
+    throw Object.assign(
+      new Error(
+        `${scopeLabel}的工作台文件夹数量已达上限（${currentCount} / ${WORKBENCH_MAX_FOLDERS_PER_ORG}），请先删除不再使用的文件夹后再试。`,
+      ),
+      {
+        code: 'workbench_org_folder_limit_reached',
+        organizationId: targetOrg,
+        currentCount,
+        limit: WORKBENCH_MAX_FOLDERS_PER_ORG,
+      },
+    );
+  }
+  if (folders.length >= WORKBENCH_MAX_MANIFEST_FOLDERS) {
+    throw Object.assign(
+      new Error(
+        `本机工作台文件夹总数量已达安全上限（${folders.length} / ${WORKBENCH_MAX_MANIFEST_FOLDERS}），请先清理不再使用的文件夹后再试。`,
+      ),
+      {
+        code: 'workbench_manifest_folder_limit_reached',
+        organizationId: targetOrg,
+        currentCount: folders.length,
+        limit: WORKBENCH_MAX_MANIFEST_FOLDERS,
+      },
+    );
+  }
+}
 
 export const SqliteColumnTypeSchema = z.enum(['text', 'integer', 'real', 'boolean', 'json']);
 export type SqliteColumnType = z.infer<typeof SqliteColumnTypeSchema>;

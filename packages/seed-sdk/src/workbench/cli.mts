@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { DataCatalogSchema, type WorkbenchTemplateId } from './contracts.js';
+import {
+  assertWorkbenchOrgAppQuota,
+  DataCatalogSchema,
+  type WorkbenchTemplateId,
+} from './contracts.js';
 import { formatDataCatalogMarkdown } from './runtime-docs.js';
 import { bootstrapWorkbench, readWorkbenchManifest, writeWorkbenchManifest } from './bootstrap.mjs';
 import { packWorkbenchApp } from './seedapp.mjs';
@@ -25,6 +29,8 @@ async function main() {
     if (!id) throw new Error('Usage: seed-workbench create <app-id> [name] [template]');
     await bootstrapWorkbench({ rootDir });
     const generated = generateWorkbenchAppFiles({ id, name, template });
+    const manifest = await readWorkbenchManifest(rootDir);
+    assertWorkbenchOrgAppQuota(manifest.apps, null, { replacingAppId: generated.meta.id });
     const appDir = join(rootDir, 'apps', generated.meta.id);
     await mkdir(appDir, { recursive: true });
     for (const [rel, content] of Object.entries(generated.files)) {
@@ -32,7 +38,6 @@ async function main() {
       await mkdir(dirname(dest), { recursive: true });
       await writeFile(dest, content, 'utf8');
     }
-    const manifest = await readWorkbenchManifest(rootDir);
     manifest.apps = [
       ...manifest.apps.filter((item) => item.id !== generated.meta.id),
       {

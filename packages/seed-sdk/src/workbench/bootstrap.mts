@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   WORKBENCH_API_VERSION,
@@ -49,7 +50,15 @@ export async function readWorkbenchManifest(rootDir: string): Promise<WorkbenchM
 
 export async function writeWorkbenchManifest(rootDir: string, manifest: WorkbenchManifest): Promise<void> {
   const validated = WorkbenchManifestSchema.parse(manifest);
-  await writeFile(join(rootDir, 'workbench.json'), `${JSON.stringify(validated, null, 2)}\n`, 'utf8');
+  const manifestPath = join(rootDir, 'workbench.json');
+  const tmpPath = join(rootDir, `workbench.json.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tmpPath, `${JSON.stringify(validated, null, 2)}\n`, 'utf8');
+    await rename(tmpPath, manifestPath);
+  } catch (error) {
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
@@ -85,13 +94,18 @@ export async function bootstrapWorkbench(options: BootstrapWorkbenchOptions): Pr
   let manifest: WorkbenchManifest;
   try {
     manifest = await readWorkbenchManifest(rootDir);
-  } catch {
-    manifest = {
-      schemaVersion: 1,
-      workbenchApiVersion: WORKBENCH_API_VERSION,
-      apps: [],
-    };
-    await writeWorkbenchManifest(rootDir, manifest);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT') {
+      manifest = {
+        schemaVersion: 1,
+        workbenchApiVersion: WORKBENCH_API_VERSION,
+        apps: [],
+      };
+      await writeWorkbenchManifest(rootDir, manifest);
+    } else {
+      throw error;
+    }
   }
 
   return {

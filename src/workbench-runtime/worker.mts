@@ -20,6 +20,9 @@ import {
   type VerifyWorkbenchAppOptions,
 } from '@motus-ai/seed-sdk/workbench/tools';
 import {
+  assertWorkbenchOrgAppQuota,
+  assertWorkbenchOrgFolderQuota,
+  normalizeWorkbenchOrgScope,
   WORKBENCH_APP_ID_REGEX,
   WORKBENCH_FOLDER_ID_REGEX,
   WORKBENCH_MAX_FOLDER_DEPTH,
@@ -451,6 +454,7 @@ async function compileAndCachePublished(appId: string): Promise<WorkbenchPublish
     allowLocalSqlite: true,
   });
   if (!verified.result.ok || !verified.artifacts) return null;
+  if (!fs.existsSync(join(appDir, 'App.tsx'))) return null;
   const bundle: WorkbenchPublishedBundle = {
     appId,
     bundleHash: verified.artifacts.bundleHash,
@@ -1432,16 +1436,50 @@ async function persistWorkbenchManifest(
   ensureDraftWorkbench.invalidate();
 }
 
+async function warmupScopedWorkbenchApps(rootDir: string, scopeOrgId: string | null): Promise<void> {
+  const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
+  if (!manifest) return;
+  const normalizedTarget = normalizeWorkbenchOrgScope(scopeOrgId);
+  const candidates = manifest.apps.filter(
+    (entry) => normalizeWorkbenchOrgScope(entry.organizationId) === normalizedTarget,
+  );
+  candidates.sort((a, b) => {
+    if (a.id === manifest.activeAppId) return -1;
+    if (b.id === manifest.activeAppId) return 1;
+    return 0;
+  });
+  for (const entry of candidates) {
+    if (normalizeWorkbenchOrgScope(activeScopeOrgId) !== normalizedTarget) {
+      break;
+    }
+    if (publishedBundles.has(entry.id)) continue;
+    await migrateLegacyAppGitIfNeeded(rootDir, entry.id).catch(() => undefined);
+    if (normalizeWorkbenchOrgScope(activeScopeOrgId) !== normalizedTarget) {
+      break;
+    }
+    await compileAndCachePublished(entry.id).catch(() => undefined);
+  }
+}
+
 async function startRuntime(config: WorkbenchRuntimeStartConfig): Promise<void> {
   startConfig = config;
   activeScopeOrgId = config.scopeOrgId?.trim() || null;
   await bootstrapWorkbench({ rootDir: config.rootDir });
   const manifest = await readWorkbenchManifest(config.rootDir);
-  for (const entry of manifest.apps) {
-    await migrateLegacyAppGitIfNeeded(config.rootDir, entry.id).catch(() => undefined);
-    await compileAndCachePublished(entry.id).catch(() => undefined);
+  const normalizedScope = normalizeWorkbenchOrgScope(activeScopeOrgId);
+  const activeEntry = manifest.activeAppId
+    ? manifest.apps.find(
+        (entry) =>
+          entry.id === manifest.activeAppId &&
+          normalizeWorkbenchOrgScope(entry.organizationId) === normalizedScope,
+      )
+    : undefined;
+  if (activeEntry) {
+    await migrateLegacyAppGitIfNeeded(config.rootDir, activeEntry.id).catch(() => undefined);
+    await compileAndCachePublished(activeEntry.id).catch(() => undefined);
   }
   emit({ type: 'ready' });
+  void warmupScopedWorkbenchApps(config.rootDir, activeScopeOrgId);
 }
 
 async function publishArtifacts(
@@ -1468,6 +1506,19 @@ async function publishArtifacts(
       { code: 'cross_org_app_id_conflict' },
     );
   }
+  const resolvedCloud = options.cloudBinding ?? sameOrgExisting?.cloud;
+  const resolvedTheme = resolvePublishedWorkbenchTheme({
+    mode: options.themeMode ?? 'preserve-local',
+    existingTheme: sameOrgExisting?.theme,
+    metaTheme: artifacts.meta.theme,
+  });
+  const organizationId =
+    options.organizationIdOverride?.trim() ||
+    sameOrgExisting?.organizationId ||
+    inferAppOrganizationId(artifacts.meta, resolvedCloud, activeScopeOrgId);
+  if (!sameOrgExisting) {
+    assertWorkbenchOrgAppQuota(manifest.apps, organizationId);
+  }
   // Atomically sync source files into apps/<appId> without touching legacy data.sqlite
   const appDir = join(rootDir, 'apps', appId);
   await mkdir(appDir, { recursive: true });
@@ -1484,16 +1535,6 @@ async function publishArtifacts(
     await writeFile(dest, content, 'utf8');
   }
 
-  const resolvedCloud = options.cloudBinding ?? sameOrgExisting?.cloud;
-  const resolvedTheme = resolvePublishedWorkbenchTheme({
-    mode: options.themeMode ?? 'preserve-local',
-    existingTheme: sameOrgExisting?.theme,
-    metaTheme: artifacts.meta.theme,
-  });
-  const organizationId =
-    options.organizationIdOverride?.trim() ||
-    sameOrgExisting?.organizationId ||
-    inferAppOrganizationId(artifacts.meta, resolvedCloud, activeScopeOrgId);
   const nextEntry = {
     id: artifacts.meta.id,
     name: artifacts.meta.name,
@@ -1574,7 +1615,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       return await buildSnapshot();
     case 'scope.set': {
       activeScopeOrgId = operation.organizationId?.trim() || null;
-      return await buildSnapshot();
+      const snapshot = await buildSnapshot();
+      void warmupScopedWorkbenchApps(rootDir, activeScopeOrgId);
+      return snapshot;
     }
     case 'bootstrap': {
       if (operation.catalog !== undefined) {
@@ -1590,6 +1633,7 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     }
     case 'app.create': {
       const currentManifest = await readWorkbenchManifest(rootDir);
+      assertWorkbenchOrgAppQuota(currentManifest.apps, activeScopeOrgId);
       const scopedAppId = resolveScopedAppIdForCreateOrImport(
         operation.id,
         currentManifest.apps,
@@ -1789,9 +1833,6 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       }
       const manifest = await readWorkbenchManifest(rootDir);
       const folders = [...(manifest.folders ?? [])];
-      if (folders.length >= 128) {
-        throw new Error('Maximum workbench folder limit reached.');
-      }
       const parentId = operation.parentId ?? null;
       if (parentId !== null) {
         if (!folders.some((folder) => folder.id === parentId)) {
@@ -1803,6 +1844,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           throw new Error(`Folder nesting cannot exceed ${WORKBENCH_MAX_FOLDER_DEPTH} levels.`);
         }
       }
+      const parentFolder = parentId ? folders.find((folder) => folder.id === parentId) : undefined;
+      const folderOrgId = parentFolder?.organizationId ?? activeScopeOrgId ?? undefined;
+      assertWorkbenchOrgFolderQuota(folders, folderOrgId);
       const folderId = operation.id?.trim() || `folder-${randomUUID().slice(0, 8)}`;
       if (!WORKBENCH_FOLDER_ID_REGEX.test(folderId)) {
         throw new Error('Invalid workbench folder id.');
@@ -1813,8 +1857,6 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const siblingOrder = folders
         .filter((folder) => (folder.parentId ?? null) === parentId)
         .reduce((max, folder) => Math.max(max, folder.order + 1), 0);
-      const parentFolder = parentId ? folders.find((folder) => folder.id === parentId) : undefined;
-      const folderOrgId = parentFolder?.organizationId ?? activeScopeOrgId ?? undefined;
       const folder: WorkbenchManifestFolderEntry = {
         id: folderId,
         name: trimmedName,
@@ -3191,6 +3233,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           (!item.cloud.providerPluginId || !targetProviderId || item.cloud.providerPluginId === targetProviderId) &&
           (!activeScopeOrgId || !item.organizationId || item.organizationId === activeScopeOrgId),
       );
+      if (!existingByCloud) {
+        const targetOrgId =
+          activeScopeOrgId ||
+          (targetProviderId ? parseOrgPluginInstanceId(targetProviderId)?.organizationId : undefined) ||
+          null;
+        assertWorkbenchOrgAppQuota(manifest.apps, targetOrgId);
+      }
       const rawSlug = detail.workbench.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       const candidateBase = rawSlug && /^[a-z]/.test(rawSlug) ? rawSlug.slice(0, 34) : `cloud-${detail.workbench.id.slice(0, 8)}`;
       let localAppId = existingByCloud?.id ?? candidateBase;
@@ -4323,6 +4372,9 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           'import',
           strategy,
         );
+        assertWorkbenchOrgAppQuota(currentManifest.apps, activeScopeOrgId, {
+          replacingAppId: targetAppId,
+        });
         emitSeedAppProgress({ operation: 'import', stage: 'preparing', percent: 35, appId: targetAppId });
         const stagingDir = join(rootDir, '.staging', targetAppId);
         await rm(stagingDir, { recursive: true, force: true });
