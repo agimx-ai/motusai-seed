@@ -112,6 +112,8 @@ describe('workbench-sandbox-host incremental mount diff', () => {
     expect(bootstrapJs).not.toContain('seed-workbench:viewport-sync');
     expect(bootstrapJs).not.toContain('seed-workbench:viewport-desync');
     expect(bootstrapJs).toContain('function serializeSandboxVisualMirror(');
+    expect(bootstrapJs).not.toContain('captureStaticWebSnapshot');
+    expect(bootstrapJs).not.toContain('seed-workbench:static-snapshot-request');
     expect(bootstrapJs).not.toContain('function restoreInspectScroll(');
     expect(bootstrapJs).not.toContain('seed-workbench:page-inspect-complete');
     expect(bootstrapJs).toContain('unhandledrejection');

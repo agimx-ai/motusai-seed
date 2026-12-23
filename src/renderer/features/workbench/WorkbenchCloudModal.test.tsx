@@ -46,8 +46,24 @@ function setupWorkbenchBridge(options?: {
     department_ids: string[];
     user_ids: string[];
   }>;
+  webSnapshots?: Array<{
+    id: string;
+    workbench_id: string;
+    title: string;
+    theme: 'light' | 'dark';
+    size_bytes: number;
+    access_mode: 'public' | 'passcode';
+    passcode: string | null;
+    expires_at: string | null;
+    expired: boolean;
+    created_at: string;
+    share_path: string;
+    share_url?: string;
+  }>;
   directory?: Record<string, unknown>;
 }) {
+  const snapshotStore = [...(options?.webSnapshots ?? [])];
+  let webSnapshotsEnabled = true;
   const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
     if (op.type === 'cloud.available') return { available: true };
     if (op.type === 'cloud.list') {
@@ -69,8 +85,6 @@ function setupWorkbenchBridge(options?: {
             fork_count: 0,
             share_count: 1,
             data_record_count: 0,
-            web_share_mode: 'public',
-            web_data_access: 'read',
             updated_at: '2026-11-30T00:00:00.000Z',
           },
         ],
@@ -102,6 +116,39 @@ function setupWorkbenchBridge(options?: {
     }
     if (op.type === 'cloud.channel_publications') {
       return { publications: options?.channelPublications ?? [] };
+    }
+    if (op.type === 'cloud.list_web_snapshots') {
+      return { enabled: webSnapshotsEnabled, snapshots: [...snapshotStore] };
+    }
+    if (op.type === 'cloud.set_web_snapshots_enabled') {
+      webSnapshotsEnabled = Boolean(op.enabled);
+      return { enabled: webSnapshotsEnabled };
+    }
+    if (op.type === 'cloud.create_web_snapshot') {
+      const created = {
+        id: 'snap_created1',
+        workbench_id: 'wb-123',
+        title: String(op.title ?? '渠道填报工作台'),
+        theme: (op.theme === 'dark' ? 'dark' : 'light') as 'light' | 'dark',
+        size_bytes: JSON.stringify(op.payload ?? {}).length,
+        access_mode: (op.accessMode === 'passcode' ? 'passcode' : 'public') as 'public' | 'passcode',
+        passcode: op.accessMode === 'passcode' ? String(op.passcode ?? 'AB12').toUpperCase() : null,
+        expires_at:
+          typeof op.expiresInDays === 'number'
+            ? new Date(Date.now() + op.expiresInDays * 24 * 60 * 60 * 1000).toISOString()
+            : null,
+        expired: false,
+        created_at: '2026-12-23T03:30:00.000Z',
+        share_path: '/s/snap_created1',
+        share_url: 'http://127.0.0.1:43281/s/snap_created1',
+      };
+      snapshotStore.unshift(created);
+      return { snapshot: created };
+    }
+    if (op.type === 'cloud.revoke_web_snapshot') {
+      const idx = snapshotStore.findIndex((s) => s.id === op.snapshotId);
+      if (idx >= 0) snapshotStore.splice(idx, 1);
+      return { ok: true, id: op.snapshotId };
     }
     if (op.type === 'cloud.update_channel_publication') {
       const nextPub = {
@@ -174,7 +221,25 @@ describe('WorkbenchCloudModal link copy', () => {
     vi.unstubAllGlobals();
   });
 
-  it('copies Seed client link and web link via window.motusWindow.copyText even when navigator.clipboard fails', async () => {
+  it('copies Seed client link and public snapshot link via window.motusWindow.copyText even when navigator.clipboard fails', async () => {
+    setupWorkbenchBridge({
+      webSnapshots: [
+        {
+          id: 'snap_public01',
+          workbench_id: 'wb-123',
+          title: '渠道填报工作台',
+          theme: 'light',
+          size_bytes: 120,
+          access_mode: 'public',
+          passcode: null,
+          expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          expired: false,
+          created_at: '2026-12-23T03:00:00.000Z',
+          share_path: '/s/snap_public01',
+          share_url: 'http://127.0.0.1:43281/s/snap_public01',
+        },
+      ],
+    });
     const copyText = vi.fn(async () => {});
     Object.defineProperty(window, 'motusWindow', {
       configurable: true,
@@ -202,9 +267,9 @@ describe('WorkbenchCloudModal link copy', () => {
 
     const copyClientBtn = await screen.findByRole('button', { name: '复制 Seed 客户端链接' });
     const copyWebBtn = await screen.findByRole('button', { name: '复制网页链接' });
-    const webLink = screen.getByRole('link', { name: 'http://127.0.0.1:43281/w/wb-123' });
+    const webLink = screen.getByRole('link', { name: '在浏览器中打开' });
 
-    expect(webLink.getAttribute('href')).toBe('http://127.0.0.1:43281/w/wb-123');
+    expect(webLink.getAttribute('href')).toBe('http://127.0.0.1:43281/s/snap_public01');
     expect(webLink.getAttribute('target')).toBe('_blank');
     expect(webLink.getAttribute('rel')).toBe('noopener noreferrer');
     expect(copyClientBtn.getAttribute('title')).toBeNull();
@@ -218,13 +283,31 @@ describe('WorkbenchCloudModal link copy', () => {
 
     fireEvent.click(copyWebBtn);
     await waitFor(() => {
-      expect(copyText).toHaveBeenCalledWith('http://127.0.0.1:43281/w/wb-123');
+      expect(copyText).toHaveBeenCalledWith('http://127.0.0.1:43281/s/snap_public01');
     });
-    expect(successSpy).toHaveBeenCalledWith('已复制网页链接，可在任意浏览器打开');
+    expect(successSpy).toHaveBeenCalledWith('已复制快照链接，无需登录即可打开');
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it('falls back to navigator.clipboard.writeText when motusWindow.copyText is unavailable', async () => {
+  it('falls back to navigator.clipboard.writeText and supports passcode copy and independent revoke', async () => {
+    const { workbenchCall } = setupWorkbenchBridge({
+      webSnapshots: [
+        {
+          id: 'snap_code001',
+          workbench_id: 'wb-123',
+          title: '渠道填报工作台',
+          theme: 'light',
+          size_bytes: 120,
+          access_mode: 'passcode',
+          passcode: 'K9M2',
+          expires_at: null,
+          expired: false,
+          created_at: '2026-12-23T03:00:00.000Z',
+          share_path: '/s/snap_code001',
+          share_url: 'http://127.0.0.1:43281/s/snap_code001',
+        },
+      ],
+    });
     Object.defineProperty(window, 'motusWindow', {
       configurable: true,
       value: undefined,
@@ -246,14 +329,121 @@ describe('WorkbenchCloudModal link copy', () => {
       />,
     );
 
-    const copyWebBtn = await screen.findByRole('button', { name: '复制网页链接' });
-    fireEvent.click(copyWebBtn);
+    const copyBtn = await screen.findByRole('button', { name: '复制链接和访问码' });
+    fireEvent.click(copyBtn);
 
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith('http://127.0.0.1:43281/w/wb-123');
+      expect(writeText).toHaveBeenCalledWith('渠道填报工作台\nhttp://127.0.0.1:43281/s/snap_code001\n访问码：K9M2');
     });
-    expect(successSpy).toHaveBeenCalledWith('已复制网页链接，可在任意浏览器打开');
+    expect(successSpy).toHaveBeenCalledWith('已复制快照链接和访问码');
+
+    const revokeBtn = screen.getByRole('button', { name: '撤销此快照' });
+    fireEvent.click(revokeBtn);
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.revoke_web_snapshot',
+        appId: SAMPLE_APP.id,
+        snapshotId: 'snap_code001',
+      });
+    });
+    expect(screen.queryByRole('button', { name: '撤销此快照' })).toBeNull();
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('defaults to off when no snapshots exist, expands on public selection, creates snapshot without hint text, and revokes all on off', async () => {
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+    const { workbenchCall } = setupWorkbenchBridge();
+    const copyText = vi.fn(async () => {});
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin', copyText },
+    });
+    const samplePayload = {
+      version: 1 as const,
+      captured_at: '2026-12-23T04:00:00.000Z',
+      bundle: {
+        bundle_js: 'export default function App() { return null; }',
+        app_css: '',
+        bundle_hash: 'snap-h1',
+      },
+      style: { theme: 'light' as const },
+      data: { collections: { orders: { rows: [{ id: 'o1' }], total: 1 } } },
+    };
+    const capture = vi.fn(async () => ({ payload: samplePayload, theme: 'light' as const }));
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+        onCaptureWebSnapshot={capture}
+      />,
+    );
+
+    // Wait for cloud state load — defaults to collapsed "关闭" row
+    await screen.findByText('网页访问');
+    expect(screen.queryByRole('button', { name: '生成页面快照' })).toBeNull();
+    expect(screen.queryByText(/冻结此时此刻的只读画面/)).toBeNull();
+
+    // Open the 网页访问 select (second combobox after 谁可查看) and switch to 公开访问
+    const webAccessSelect = screen.getByText('网页访问').parentElement!.parentElement!.querySelector('[role="combobox"]')!;
+    fireEvent.click(webAccessSelect);
+    fireEvent.click(await screen.findByRole('option', { name: '公开访问' }));
+
+    const createBtn = await screen.findByRole('button', { name: '生成页面快照' });
+    expect(screen.queryByText(/冻结此时此刻的只读画面/)).toBeNull();
+    fireEvent.click(createBtn);
+
+    await waitFor(() => {
+      expect(capture).toHaveBeenCalledWith(SAMPLE_APP.id);
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.create_web_snapshot',
+        appId: SAMPLE_APP.id,
+        payload: samplePayload,
+        title: SAMPLE_APP.name,
+        theme: 'light',
+        accessMode: 'public',
+        expiresInDays: 7,
+      });
+      expect(copyText).toHaveBeenCalledWith('http://127.0.0.1:43281/s/snap_created1');
+    });
+    expect(successSpy).toHaveBeenCalledWith('已生成公开快照并复制链接');
+
+    // Switch back to 关闭 — pauses web sharing while keeping snapshot history intact
+    fireEvent.click(webAccessSelect);
+    fireEvent.click(await screen.findByRole('option', { name: '关闭' }));
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.set_web_snapshots_enabled',
+        appId: SAMPLE_APP.id,
+        enabled: false,
+      });
+    });
+    expect(workbenchCall.mock.calls.some(([arg]) => (arg as { type?: string }).type === 'cloud.revoke_web_snapshot')).toBe(false);
+    expect(successSpy).toHaveBeenCalledWith('已关闭网页分享，历史快照已保留');
+    expect(screen.getByText('已暂停')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '撤销此快照' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '生成页面快照' })).toBeNull();
+
+    // Switch back to 公开访问 — resumes existing snapshots without recreating
+    fireEvent.click(webAccessSelect);
+    fireEvent.click(await screen.findByRole('option', { name: '公开访问' }));
+    await waitFor(() => {
+      expect(workbenchCall).toHaveBeenCalledWith({
+        type: 'cloud.set_web_snapshots_enabled',
+        appId: SAMPLE_APP.id,
+        enabled: true,
+      });
+    });
+    expect(successSpy).toHaveBeenCalledWith('已重新开启网页分享');
+    expect(screen.getByRole('link', { name: '在浏览器中打开' })).toBeTruthy();
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
   });
 
   it('replaces standalone Fork data-mode bar with plain-language copy menu choices', async () => {
@@ -586,8 +776,6 @@ describe('WorkbenchCloudModal link copy', () => {
               fork_count: 0,
               share_count: 1,
               data_record_count: 0,
-              web_share_mode: 'off',
-              web_data_access: 'read',
               updated_at: '2026-11-30T00:00:00.000Z',
             },
             {
@@ -606,8 +794,6 @@ describe('WorkbenchCloudModal link copy', () => {
               fork_count: 0,
               share_count: 0,
               data_record_count: 0,
-              web_share_mode: 'off',
-              web_data_access: 'read',
               updated_at: '2026-12-08T00:00:00.000Z',
             },
           ],
@@ -738,8 +924,6 @@ describe('WorkbenchCloudModal link copy', () => {
           fork_count: 0,
           share_count: 0,
           data_record_count: 0,
-          web_share_mode: 'off',
-          web_data_access: 'read',
           updated_at: '2026-12-08T14:26:00.000Z',
         });
         return {
@@ -893,7 +1077,12 @@ describe('WorkbenchCloudModal external publish channels', () => {
       });
     });
 
-    expect(workbenchCall.mock.calls.some(([arg]) => (arg as { type?: string }).type === 'cloud.web_share')).toBe(false);
+    expect(
+      workbenchCall.mock.calls.some(([arg]) => {
+        const type = (arg as { type?: string }).type;
+        return type === 'cloud.create_web_snapshot' || type === 'cloud.set_web_snapshots_enabled';
+      }),
+    ).toBe(false);
     expect(successSpy).toHaveBeenCalledWith('已更新钉钉可见范围（1 项）');
     expect(screen.queryByRole('combobox', { name: '企业微信访问权限' })).toBeNull();
   });
@@ -990,8 +1179,6 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
                 fork_count: 0,
                 share_count: 1,
                 data_record_count: 0,
-                web_share_mode: 'off',
-                web_data_access: 'read',
                 updated_at: '2026-12-11T00:00:00.000Z',
               },
             ],
@@ -1112,8 +1299,6 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
                 fork_count: 0,
                 share_count: 0,
                 data_record_count: 0,
-                web_share_mode: 'off',
-                web_data_access: 'read',
                 updated_at: '2026-12-11T00:00:00.000Z',
               },
             ],
@@ -1550,8 +1735,6 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
           fork_count: 0,
           share_count: 1,
           data_record_count: 0,
-          web_share_mode: 'off',
-          web_data_access: 'read',
           workmate_mode: 'cross_org',
           updated_at: '2026-11-30T00:00:00.000Z',
         },

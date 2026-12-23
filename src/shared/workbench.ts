@@ -14,6 +14,70 @@ import type { DiagnosticTraceContext } from './diagnostic-trace';
 
 export type WorkbenchBundleSource = 'published' | 'staging';
 
+export type WorkbenchWebSnapshotBinaryAsset = {
+  mime_type: string;
+  filename: string;
+  size: number;
+  data_base64: string;
+};
+
+export type WorkbenchWebSnapshotPayload = {
+  version: 1;
+  captured_at: string;
+  bundle: {
+    bundle_js: string;
+    app_css: string;
+    bundle_hash: string;
+  };
+  style: {
+    theme: 'light' | 'dark';
+    locale?: string;
+    base_css?: string;
+    theme_css?: string;
+    tokens?: Record<string, string>;
+    local_prefs?: Record<string, string>;
+  };
+  data: {
+    collections?: Record<
+      string,
+      {
+        kind?: 'managed_collection' | 'external_dataset';
+        rows: Array<Record<string, unknown>>;
+        total?: number | null;
+        truncated?: boolean;
+        fetched_at?: string;
+      }
+    >;
+    datasets?: Record<
+      string,
+      {
+        rows: Array<Record<string, unknown>>;
+        total?: number | null;
+        truncated?: boolean;
+        fetched_at?: string;
+        cache_policy?: { kind: 'no_store' | 'ttl' | 'allow_local'; ttl_seconds?: number };
+      }
+    >;
+    db_tables?: Record<string, Array<Record<string, unknown>>>;
+    kv?: Record<string, unknown>;
+    cloud_collections?: Record<
+      string,
+      {
+        space_id?: string;
+        revision?: number;
+        records: Array<Record<string, unknown>>;
+      }
+    >;
+    catalog?: unknown;
+    functions?: unknown;
+    current_user?: Record<string, unknown> | null;
+    org_directory?: Record<string, unknown> | null;
+    files?: Record<string, WorkbenchWebSnapshotBinaryAsset>;
+    dataset_assets?: Record<string, WorkbenchWebSnapshotBinaryAsset>;
+    rpc_cache?: Record<string, unknown>;
+  };
+};
+
 export type WorkbenchPublishedBundle = {
   appId: string;
   bundleHash: string;
@@ -221,10 +285,28 @@ export type WorkbenchRuntimeOperation =
       dataAccess: 'read' | 'read_write';
     }
   | {
-      type: 'cloud.web_share';
+      type: 'cloud.list_web_snapshots';
       appId: string;
-      webShareMode?: 'off' | 'org' | 'public';
-      webDataAccess?: 'read' | 'read_write';
+    }
+  | {
+      type: 'cloud.set_web_snapshots_enabled';
+      appId: string;
+      enabled: boolean;
+    }
+  | {
+      type: 'cloud.create_web_snapshot';
+      appId: string;
+      payload: WorkbenchWebSnapshotPayload;
+      title?: string;
+      theme?: 'light' | 'dark';
+      accessMode: 'public' | 'passcode';
+      passcode?: string;
+      expiresInDays?: number | null;
+    }
+  | {
+      type: 'cloud.revoke_web_snapshot';
+      appId: string;
+      snapshotId: string;
     }
   | {
       type: 'cloud.workmate_mode';

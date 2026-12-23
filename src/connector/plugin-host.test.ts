@@ -540,6 +540,10 @@ describe('class-only service lifecycle', () => {
       'ai_transcription_relay',
       'ai_web_search',
       'ai_web_read',
+      'list_web_snapshots',
+      'set_web_snapshots_enabled',
+      'create_web_snapshot',
+      'revoke_web_snapshot',
     ];
     const plugin = await fixture('edge-usage', undefined, [
       {

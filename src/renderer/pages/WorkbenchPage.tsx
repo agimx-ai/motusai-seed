@@ -28,6 +28,7 @@ import type {
   WorkbenchSeedAppProgressStage,
   WorkbenchSnapshot,
   WorkbenchVerifyPublishResponse,
+  WorkbenchWebSnapshotPayload,
 } from '../../shared/workbench';
 import { getLiquidGlassFloatingStyle } from '../components/LiquidGlass';
 import { WorkbenchCopilotAvatar } from '../features/workbench/WorkbenchAssistantIcon';
@@ -508,6 +509,26 @@ export function WorkbenchPage({
   const historyRequestSeqRef = useRef(0);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [cloudAnchor, setCloudAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
+  const webSnapshotCapturersRef = useRef(
+    new Map<string, () => Promise<{ payload: WorkbenchWebSnapshotPayload; theme: 'light' | 'dark' }>>(),
+  );
+  const handleRegisterWebSnapshotCapture = useCallback(
+    (
+      targetAppId: string,
+      capture: (() => Promise<{ payload: WorkbenchWebSnapshotPayload; theme: 'light' | 'dark' }>) | null,
+    ) => {
+      if (capture) webSnapshotCapturersRef.current.set(targetAppId, capture);
+      else webSnapshotCapturersRef.current.delete(targetAppId);
+    },
+    [],
+  );
+  const handleCaptureWebSnapshot = useCallback(async (targetAppId: string) => {
+    const capture = webSnapshotCapturersRef.current.get(targetAppId);
+    if (!capture) {
+      throw new Error(t('workbench.cloud.snapshotFrameNotReady', '当前工作台页面尚未就绪，请先打开页面后重试'));
+    }
+    return await capture();
+  }, [t]);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [propertiesMeta, setPropertiesMeta] = useState<WorkbenchAppMeta | null>(null);
   const [propertiesDatasetDisplayNames, setPropertiesDatasetDisplayNames] = useState<Record<string, string>>({});
@@ -3328,6 +3349,7 @@ export function WorkbenchPage({
                 }
               }}
               onCapabilityRpcState={handleCapabilityRpcState}
+              onRegisterWebSnapshotCapture={handleRegisterWebSnapshotCapture}
               onNavigateApp={onNavigateApp}
               onOpenAssistant={onOpenAssistant}
               onRuntimeError={(err) =>
@@ -3718,6 +3740,7 @@ export function WorkbenchPage({
         workmateEnabled={workmateEnabled}
         pendingAdoptedUpstreamCommitId={showHero ? null : effectivePendingAdoptedUpstreamCommitId}
         onAdoptedCommitPushed={() => setPendingAdoptedUpstreamCommitId(null)}
+        onCaptureWebSnapshot={handleCaptureWebSnapshot}
         onCloudChanged={async (openedAppId) => {
           setCreatingNew(false);
           workbenchSidebar.setCreatingNew(false);

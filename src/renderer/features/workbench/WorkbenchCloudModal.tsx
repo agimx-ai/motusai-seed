@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -11,6 +12,7 @@ import {
   CopyPlus,
   Eye,
   Globe,
+  KeyRound,
   LayoutGrid,
   Loader2,
   Lock,
@@ -41,6 +43,7 @@ import {
   Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
+import type { WorkbenchWebSnapshotPayload } from '../../../shared/workbench';
 import type { WorkbenchCloudProviderInfo } from '../../../shared/contracts';
 import type {
   WorkbenchWorkmateGovernance,
@@ -89,9 +92,6 @@ export type CloudWorkbenchSummary = {
   fork_count: number;
   share_count: number;
   data_record_count: number;
-  public_access?: 'none' | 'view_only' | 'collaborate';
-  web_share_mode?: 'off' | 'org' | 'public';
-  web_data_access?: 'read' | 'read_write';
   workmate_mode?: WorkmatePublishMode;
   access?: {
     role: 'owner' | 'shared';
@@ -113,8 +113,49 @@ type ShareRule = {
 };
 
 type ScopeMode = 'private' | 'org' | 'custom';
-type WebShareMode = 'off' | 'org' | 'public';
+type WebSnapshotAccessMode = 'public' | 'passcode';
+type WebSnapshotExpiryPreset = '7' | '30' | 'never';
 type WebDataAccess = 'read' | 'read_write';
+
+type WebSnapshotSummary = {
+  id: string;
+  workbench_id: string;
+  title: string;
+  theme: 'light' | 'dark';
+  size_bytes: number;
+  access_mode: WebSnapshotAccessMode;
+  passcode: string | null;
+  expires_at: string | null;
+  expired: boolean;
+  created_at: string;
+  share_path: string;
+  share_url?: string;
+};
+
+const SNAPSHOT_PASSCODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateLocalSnapshotPasscode(length = 4): string {
+  let out = '';
+  const values = new Uint32Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(values);
+    for (let i = 0; i < length; i += 1) {
+      out += SNAPSHOT_PASSCODE_CHARS[values[i]! % SNAPSHOT_PASSCODE_CHARS.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < length; i += 1) {
+    out += SNAPSHOT_PASSCODE_CHARS[Math.floor(Math.random() * SNAPSHOT_PASSCODE_CHARS.length)];
+  }
+  return out;
+}
+
+function formatSnapshotTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 type PublishChannelInfo = {
   id: string;
@@ -213,6 +254,9 @@ type WorkbenchCloudModalProps = {
   pendingAdoptedUpstreamCommitId?: string | null;
   onCloudChanged: (openedAppId?: string) => Promise<void>;
   onAdoptedCommitPushed?: () => void;
+  onCaptureWebSnapshot?: (
+    appId: string,
+  ) => Promise<{ payload: WorkbenchWebSnapshotPayload; theme: 'light' | 'dark' }>;
 };
 
 type SharePreset = 'preview_only' | 'collaborate' | 'collaborate_fork';
@@ -355,6 +399,7 @@ export function WorkbenchCloudModal({
   pendingAdoptedUpstreamCommitId,
   onCloudChanged,
   onAdoptedCommitPushed,
+  onCaptureWebSnapshot,
 }: WorkbenchCloudModalProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
@@ -393,9 +438,15 @@ export function WorkbenchCloudModal({
   const [channelPubs, setChannelPubs] = useState<Record<string, ChannelPublication>>({});
   const [savingChannelId, setSavingChannelId] = useState<string | null>(null);
 
-  const [webShareMode, setWebShareMode] = useState<WebShareMode>('off');
-  const [webDataAccess, setWebDataAccess] = useState<WebDataAccess>('read');
-  const [savingWebShare, setSavingWebShare] = useState(false);
+  const [webSnapshots, setWebSnapshots] = useState<WebSnapshotSummary[]>([]);
+  const [webSnapshotsEnabled, setWebSnapshotsEnabled] = useState(true);
+  const [snapshotAccessMode, setSnapshotAccessMode] = useState<'off' | WebSnapshotAccessMode>('off');
+  const [snapshotPasscode, setSnapshotPasscode] = useState<string>(() => generateLocalSnapshotPasscode(4));
+  const [snapshotExpiry, setSnapshotExpiry] = useState<WebSnapshotExpiryPreset>('7');
+  const [creatingSnapshot, setCreatingSnapshot] = useState(false);
+  const [closingSnapshots, setClosingSnapshots] = useState(false);
+  const [revokingSnapshotId, setRevokingSnapshotId] = useState<string | null>(null);
+  const [copiedSnapshotId, setCopiedSnapshotId] = useState<string | null>(null);
 
   const [workmateMode, setWorkmateMode] = useState<WorkmatePublishMode>('off');
   const [workmateShareCard, setWorkmateShareCard] = useState<WorkmateShareCard | null>(null);
@@ -411,7 +462,7 @@ export function WorkbenchCloudModal({
     workbenchId: string;
     kind: 'open' | 'fork';
   } | null>(null);
-  const [copiedTarget, setCopiedTarget] = useState<'client' | 'web' | 'workmate' | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<'client' | 'workmate' | null>(null);
   const [pasteTarget, setPasteTarget] = useState('');
   const [openingByLink, setOpeningByLink] = useState(false);
   const anySharedActionBusy = openingByLink || busyAction !== null;
@@ -615,20 +666,13 @@ export function WorkbenchCloudModal({
           setLocalStatusChecked(false);
           setRemoteHeadSeq(null);
           setScopeMode('private');
-          setWebShareMode('off');
-          setWebDataAccess('read');
+          setWebSnapshots([]);
+          setWebSnapshotsEnabled(true);
+          setSnapshotAccessMode('off');
           workbenchSidebar.setAppCloudDirty(currentApp.id, false);
           return;
         }
         setCloudMissing(false);
-        const derivedMode: WebShareMode =
-          currentOwned.web_share_mode ??
-          (currentOwned.public_access && currentOwned.public_access !== 'none' ? 'public' : 'off');
-        const derivedAccess: WebDataAccess =
-          currentOwned.web_data_access ??
-          (currentOwned.public_access === 'collaborate' ? 'read_write' : 'read');
-        setWebShareMode(derivedMode);
-        setWebDataAccess(derivedAccess);
         const derivedWorkmateMode: WorkmatePublishMode =
           currentOwned.workmate_mode === 'org' || currentOwned.workmate_mode === 'cross_org'
             ? currentOwned.workmate_mode
@@ -686,7 +730,7 @@ export function WorkbenchCloudModal({
           if (derivedWorkmateMode === 'off') setWorkmateShareCard(null);
         }
 
-        const [shareRes, localStatusRes, channelPubsRes] = await Promise.all([
+        const [shareRes, localStatusRes, channelPubsRes, snapshotsRes] = await Promise.all([
           window.motusSeed.workbenchCall<{ shares: ShareRule[] }>({
             type: 'cloud.shares',
             appId: currentApp.id,
@@ -703,8 +747,21 @@ export function WorkbenchCloudModal({
               appId: currentApp.id,
             })
             .catch(() => ({ publications: [] as ChannelPublication[] })),
+          window.motusSeed
+            .workbenchCall<{ enabled?: boolean; snapshots?: WebSnapshotSummary[] }>({
+              type: 'cloud.list_web_snapshots',
+              appId: currentApp.id,
+            })
+            .catch(() => ({ enabled: true, snapshots: [] as WebSnapshotSummary[] })),
         ]);
         if (reqSeq !== loadSeqRef.current) return;
+        const loadedSnapshots = Array.isArray(snapshotsRes?.snapshots) ? snapshotsRes.snapshots : [];
+        const loadedEnabled = snapshotsRes?.enabled !== false;
+        setWebSnapshots(loadedSnapshots);
+        setWebSnapshotsEnabled(loadedEnabled);
+        setSnapshotAccessMode(
+          loadedEnabled && loadedSnapshots.length > 0 ? loadedSnapshots[0]!.access_mode : 'off',
+        );
         const pubMap: Record<string, ChannelPublication> = {};
         for (const pub of Array.isArray(channelPubsRes?.publications) ? channelPubsRes.publications : []) {
           if (pub?.channel) {
@@ -750,8 +807,9 @@ export function WorkbenchCloudModal({
         setLocalStatusChecked(false);
         setRemoteHeadSeq(null);
         setScopeMode('private');
-        setWebShareMode('off');
-        setWebDataAccess('read');
+        setWebSnapshots([]);
+        setWebSnapshotsEnabled(true);
+        setSnapshotAccessMode('off');
       }
     } catch (error) {
       if (reqSeq !== loadSeqRef.current) return;
@@ -916,14 +974,27 @@ export function WorkbenchCloudModal({
 
   const buildClientShareLink = (workbenchId: string): string => `motusai-seed://workbench/${workbenchId}`;
 
-  const buildWebUrl = (workbenchId: string): string => {
-    if (activeApp?.cloud?.workbenchId === workbenchId && activeApp.cloud.webUrl && /^https?:\/\//i.test(activeApp.cloud.webUrl)) {
-      return activeApp.cloud.webUrl;
-    }
-    if (webOrigin && /^https?:\/\//i.test(webOrigin)) {
-      return `${webOrigin}/w/${encodeURIComponent(workbenchId)}`;
+  const resolveSnapshotUrl = (snap: WebSnapshotSummary): string => {
+    if (snap.share_url?.trim()) return snap.share_url.trim();
+    const base = webOrigin.replace(/\/+$/, '');
+    if (base && /^https?:\/\//i.test(base)) {
+      return `${base}${snap.share_path || `/s/${encodeURIComponent(snap.id)}`}`;
     }
     return '';
+  };
+
+  const formatSnapshotExpiryLabel = (snap: WebSnapshotSummary): string => {
+    if (snap.expired) return t('workbench.cloud.snapshotExpired', '已过期');
+    if (!snap.expires_at) return t('workbench.cloud.snapshotExpiryNever', '永久');
+    const diffMs = Date.parse(snap.expires_at) - Date.now();
+    if (!Number.isFinite(diffMs) || diffMs <= 0) {
+      return t('workbench.cloud.snapshotExpired', '已过期');
+    }
+    const days = Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+    return t('workbench.cloud.snapshotExpiresInDays', {
+      count: days,
+      defaultValue: `${days}天后过期`,
+    });
   };
 
   const handleCopyClientLink = async () => {
@@ -939,20 +1010,153 @@ export function WorkbenchCloudModal({
     }
   };
 
-  const handleCopyWebLink = async () => {
-    if (!activeApp?.cloud?.workbenchId) return;
-    const webUrl = buildWebUrl(activeApp.cloud.workbenchId);
-    if (!webUrl) {
-      toast.error(t('workbench.cloud.toastWebUrlNotReady', '网页链接尚未就绪，请点击刷新重试'));
+  const handleCopySnapshot = async (snap: WebSnapshotSummary, notify = true) => {
+    const url = resolveSnapshotUrl(snap);
+    if (!url) {
+      if (notify) {
+        toast.error(t('workbench.cloud.toastWebUrlNotReady', '网页链接尚未就绪，请点击刷新重试'));
+      }
       return;
     }
+    const copyText =
+      snap.access_mode === 'passcode' && snap.passcode
+        ? t('workbench.cloud.snapshotShareCopyWithCode', {
+            title: snap.title,
+            url,
+            passcode: snap.passcode,
+            defaultValue: `${snap.title}\n${url}\n访问码：${snap.passcode}`,
+          })
+        : url;
     try {
-      await copyTextToClipboard(webUrl);
-      setCopiedTarget('web');
-      toast.success(t('workbench.cloud.toastCopiedWebLink', '已复制网页链接，可在任意浏览器打开'));
-      setTimeout(() => setCopiedTarget(null), 1800);
+      await copyTextToClipboard(copyText);
+      setCopiedSnapshotId(snap.id);
+      if (notify) {
+        toast.success(
+          snap.access_mode === 'passcode' && snap.passcode
+            ? t('workbench.cloud.toastCopiedSnapshotWithCode', '已复制快照链接和访问码')
+            : t('workbench.cloud.toastCopiedSnapshotLink', '已复制快照链接，无需登录即可打开'),
+        );
+      }
+      setTimeout(() => {
+        setCopiedSnapshotId((current) => (current === snap.id ? null : current));
+      }, 1800);
     } catch {
-      toast.error(t('workbench.cloud.toastCopyFailed', '写入剪贴板失败'));
+      if (notify) {
+        toast.error(t('workbench.cloud.toastCopyFailed', '写入剪贴板失败'));
+      }
+    }
+  };
+
+  const handleCreateWebSnapshot = async () => {
+    if (!activeApp?.cloud || snapshotAccessMode === 'off') return;
+    if (!onCaptureWebSnapshot) {
+      toast.error(t('workbench.cloud.snapshotFrameNotReady', '当前工作台页面尚未就绪，请先打开页面后重试'));
+      return;
+    }
+    const normalizedPasscode = snapshotPasscode.trim().toUpperCase();
+    if (snapshotAccessMode === 'passcode' && !/^[A-Z0-9]{4,16}$/.test(normalizedPasscode)) {
+      toast.error(t('workbench.cloud.snapshotPasscodeInvalid', '访问码需为 4 到 16 位字母或数字'));
+      return;
+    }
+    setCreatingSnapshot(true);
+    try {
+      const captured = await onCaptureWebSnapshot(activeApp.id);
+      const expiresInDays =
+        snapshotExpiry === '7' ? 7 : snapshotExpiry === '30' ? 30 : null;
+      const res = await window.motusSeed.workbenchCall<{ snapshot: WebSnapshotSummary }>({
+        type: 'cloud.create_web_snapshot',
+        appId: activeApp.id,
+        payload: captured.payload,
+        title: activeApp.name,
+        theme: captured.theme,
+        accessMode: snapshotAccessMode,
+        ...(snapshotAccessMode === 'passcode' ? { passcode: normalizedPasscode } : {}),
+        expiresInDays,
+      });
+      const created = res?.snapshot;
+      if (created) {
+        setWebSnapshotsEnabled(true);
+        setWebSnapshots((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+        await handleCopySnapshot(created, false);
+        toast.success(
+          created.access_mode === 'passcode' && created.passcode
+            ? t('workbench.cloud.toastSnapshotCreatedWithCode', {
+                passcode: created.passcode,
+                defaultValue: `已生成快照并复制链接（访问码：${created.passcode}）`,
+              })
+            : t('workbench.cloud.toastSnapshotCreatedPublic', '已生成公开快照并复制链接'),
+        );
+      }
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setCreatingSnapshot(false);
+    }
+  };
+
+  const handleRevokeWebSnapshot = async (snapshotId: string) => {
+    if (!activeApp?.cloud) return;
+    setRevokingSnapshotId(snapshotId);
+    try {
+      await window.motusSeed.workbenchCall({
+        type: 'cloud.revoke_web_snapshot',
+        appId: activeApp.id,
+        snapshotId,
+      });
+      setWebSnapshots((prev) => prev.filter((item) => item.id !== snapshotId));
+      toast.success(t('workbench.cloud.toastSnapshotRevoked', '已撤销该快照链接'));
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setRevokingSnapshotId((current) => (current === snapshotId ? null : current));
+    }
+  };
+
+  const handleCloseWebSnapshots = async () => {
+    if (!activeApp?.cloud) return;
+    if (webSnapshots.length === 0 && webSnapshotsEnabled) {
+      setSnapshotAccessMode('off');
+      return;
+    }
+    setClosingSnapshots(true);
+    try {
+      await window.motusSeed.workbenchCall({
+        type: 'cloud.set_web_snapshots_enabled',
+        appId: activeApp.id,
+        enabled: false,
+      });
+      setWebSnapshotsEnabled(false);
+      setSnapshotAccessMode('off');
+      toast.success(t('workbench.cloud.toastWebSnapshotsClosed', '已关闭网页分享，历史快照已保留'));
+    } catch (error) {
+      toast.error(userFacingErrorMessage(error));
+    } finally {
+      setClosingSnapshots(false);
+    }
+  };
+
+  const handleResumeWebSnapshots = async (nextMode: WebSnapshotAccessMode) => {
+    if (!activeApp?.cloud) return;
+    setSnapshotAccessMode(nextMode);
+    if (nextMode === 'passcode' && !snapshotPasscode.trim()) {
+      setSnapshotPasscode(generateLocalSnapshotPasscode(4));
+    }
+    if (!webSnapshotsEnabled && webSnapshots.length > 0) {
+      setClosingSnapshots(true);
+      try {
+        await window.motusSeed.workbenchCall({
+          type: 'cloud.set_web_snapshots_enabled',
+          appId: activeApp.id,
+          enabled: true,
+        });
+        setWebSnapshotsEnabled(true);
+        toast.success(t('workbench.cloud.toastWebSnapshotsResumed', '已重新开启网页分享'));
+      } catch (error) {
+        setSnapshotAccessMode('off');
+        toast.error(userFacingErrorMessage(error));
+      } finally {
+        setClosingSnapshots(false);
+      }
     }
   };
 
@@ -1110,35 +1314,6 @@ export function WorkbenchCloudModal({
       toast.error(userFacingErrorMessage(error));
     } finally {
       setSavingShare(false);
-    }
-  };
-
-  const applyWebShareChange = async (next: {
-    mode: WebShareMode;
-    dataAccess: WebDataAccess;
-  }) => {
-    if (!activeApp?.cloud) return;
-    setSavingWebShare(true);
-    try {
-      await window.motusSeed.workbenchCall({
-        type: 'cloud.web_share',
-        appId: activeApp.id,
-        webShareMode: next.mode,
-        webDataAccess: next.dataAccess,
-      });
-      toast.success(
-        next.mode === 'off'
-          ? t('workbench.cloud.toastWebOff', '已关闭网页分享')
-          : next.mode === 'public'
-            ? t('workbench.cloud.toastWebPublic', '已开启公开网页分享（免登录）')
-            : t('workbench.cloud.toastWebOrg', '已开启企业内网页分享（需登录）'),
-      );
-      await onCloudChanged();
-      await loadCloudState();
-    } catch (error) {
-      toast.error(userFacingErrorMessage(error));
-    } finally {
-      setSavingWebShare(false);
     }
   };
 
@@ -2163,30 +2338,45 @@ export function WorkbenchCloudModal({
                   </div>
                 )}
 
-                {/* Section 2: 网页分享（任意浏览器直接访问，独立开关） */}
-                <div className="flex items-center gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
+                {/* Section 2: 网页分享（静态只读快照：公开 / 访问码，无需登录，可独立撤销） */}
+                <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
                   <span>{t('workbench.cloud.webShareSection', '网页分享')}</span>
-                  {webShareMode === 'public' && (
-                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                      {t('workbench.cloud.webPublicBadge', '公开免登录')}
+                  {webSnapshots.length > 0 && (
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {webSnapshotsEnabled
+                        ? t('workbench.cloud.snapshotCount', {
+                            count: webSnapshots.length,
+                            defaultValue: `${webSnapshots.length} 条快照`,
+                          })
+                        : t('workbench.cloud.snapshotCountPaused', {
+                            count: webSnapshots.length,
+                            defaultValue: `${webSnapshots.length} 条快照 · 已暂停`,
+                          })}
                     </span>
                   )}
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
-                  {/* Row 1: 网页访问开关 */}
+                  {/* Row 1: 网页访问（关闭 / 公开访问 / 凭访问码） */}
                   <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                     <div className="flex items-center gap-2 text-[12px] text-foreground">
-                      <Globe size={14} className="text-muted-foreground" />
+                      {snapshotAccessMode === 'passcode' ? (
+                        <KeyRound size={14} className="text-muted-foreground" />
+                      ) : (
+                        <Globe size={14} className="text-muted-foreground" />
+                      )}
                       <span>{t('workbench.cloud.webAccess', '网页访问')}</span>
                     </div>
                     <Select
-                      disabled={savingWebShare}
-                      value={webShareMode}
+                      disabled={creatingSnapshot || closingSnapshots}
+                      value={snapshotAccessMode}
                       onValueChange={(val) => {
-                        const nextMode = val as WebShareMode;
-                        setWebShareMode(nextMode);
-                        void applyWebShareChange({ mode: nextMode, dataAccess: webDataAccess });
+                        const nextMode = val as 'off' | WebSnapshotAccessMode;
+                        if (nextMode === 'off') {
+                          void handleCloseWebSnapshots();
+                          return;
+                        }
+                        void handleResumeWebSnapshots(nextMode);
                       }}
                     >
                       <SelectTrigger
@@ -2197,64 +2387,62 @@ export function WorkbenchCloudModal({
                       </SelectTrigger>
                       <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                         <SelectItem value="off">{t('workbench.cloud.webOff', '关闭')}</SelectItem>
-                        <SelectItem value="org">{t('workbench.cloud.webOrg', '企业内登录')}</SelectItem>
-                        <SelectItem value="public">{t('workbench.cloud.webPublic', '公开免登录')}</SelectItem>
+                        <SelectItem value="public">
+                          {t('workbench.cloud.snapshotAccessPublic', '公开访问')}
+                        </SelectItem>
+                        <SelectItem value="passcode">
+                          {t('workbench.cloud.snapshotAccessPasscode', '凭访问码')}
+                        </SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
-                  {/* Row 2 & 3: Enabled Web Share permissions & web link */}
-                  {webShareMode !== 'off' && (
+                  {snapshotAccessMode !== 'off' && (
                     <>
-                      <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-                        <div className="flex items-center gap-2 text-[12px] text-foreground">
-                          <ShieldCheck size={14} className="text-muted-foreground" />
-                          <span className="inline-flex items-center gap-1">
-                            <span>{t('workbench.cloud.webPermission', '网页权限')}</span>
-                            <Tooltip
-                              delayMs={150}
-                              content={
-                                <div className="space-y-1 text-left text-[11px] leading-relaxed">
-                                  <div>
-                                    <strong>{presetLabels.preview_only}</strong>：
-                                    {t('workbench.cloud.webViewOnlyDesc', '浏览器实时查看页面与数据，不可编辑')}
-                                  </div>
-                                  <div>
-                                    <strong>{presetLabels.collaborate}</strong>：
-                                    {t('workbench.cloud.webCollaborateDesc', '浏览器直接使用，支持多人实时填写与编辑')}
-                                  </div>
-                                  <div className="text-amber-600 dark:text-amber-400">
-                                    {webShareMode === 'public'
-                                      ? t(
-                                          'workbench.cloud.webPublicHint',
-                                          '公开免登录仅访问本工作台数据，无法查询企业内部数据库，也不支持匿名复制',
-                                        )
-                                      : t(
-                                          'workbench.cloud.webOrgHint',
-                                          '企业内网页登录后按员工权限查看数据；如需复制一份自己修改，请在 Seed 客户端打开',
-                                        )}
-                                  </div>
-                                </div>
-                              }
-                            >
-                              <span
-                                tabIndex={0}
-                                aria-label={t('workbench.cloud.webPermissionHelp', '网页权限说明')}
-                                className="grid h-4 w-4 shrink-0 cursor-help place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
-                              >
-                                <CircleHelp size={12} strokeWidth={1.8} aria-hidden="true" />
-                              </span>
-                            </Tooltip>
+                      {/* Optional Row: 访问码 */}
+                      {snapshotAccessMode === 'passcode' && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2">
+                          <span className="text-[12px] text-muted-foreground">
+                            {t('workbench.cloud.snapshotPasscodeLabel', '访问码')}
                           </span>
+                          <div className="flex items-center gap-1.5">
+                            <Input
+                              type="text"
+                              size="xs"
+                              disabled={creatingSnapshot || closingSnapshots}
+                              value={snapshotPasscode}
+                              maxLength={16}
+                              onChange={(e) =>
+                                setSnapshotPasscode(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
+                              }
+                              placeholder={t('workbench.cloud.snapshotPasscodePlaceholder', '4-16位字符')}
+                              aria-label={t('workbench.cloud.snapshotPasscodeLabel', '访问码')}
+                              className="h-7 w-24 text-center font-mono text-[12px] tracking-[0.18em] uppercase"
+                            />
+                            <Tooltip content={t('workbench.cloud.snapshotRefreshPasscode', '随机生成访问码')}>
+                              <button
+                                type="button"
+                                disabled={creatingSnapshot || closingSnapshots}
+                                onClick={() => setSnapshotPasscode(generateLocalSnapshotPasscode(4))}
+                                className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+                                aria-label={t('workbench.cloud.snapshotRefreshPasscode', '随机生成访问码')}
+                              >
+                                <RotateCw size={12.5} />
+                              </button>
+                            </Tooltip>
+                          </div>
                         </div>
+                      )}
+
+                      {/* Row 2: 有效期 */}
+                      <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                        <span className="text-[12px] text-foreground">
+                          {t('workbench.cloud.snapshotExpiry', '有效期')}
+                        </span>
                         <Select
-                          disabled={savingWebShare}
-                          value={webDataAccess}
-                          onValueChange={(val) => {
-                            const nextAccess = val as WebDataAccess;
-                            setWebDataAccess(nextAccess);
-                            void applyWebShareChange({ mode: webShareMode, dataAccess: nextAccess });
-                          }}
+                          disabled={creatingSnapshot || closingSnapshots}
+                          value={snapshotExpiry}
+                          onValueChange={(val) => setSnapshotExpiry(val as WebSnapshotExpiryPreset)}
                         >
                           <SelectTrigger
                             size="sm"
@@ -2263,55 +2451,142 @@ export function WorkbenchCloudModal({
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
-                            <SelectItem value="read">{presetLabels.preview_only}</SelectItem>
-                            <SelectItem value="read_write">{presetLabels.collaborate}</SelectItem>
+                            <SelectItem value="7">{t('workbench.cloud.snapshotExpiry7d', '7 天')}</SelectItem>
+                            <SelectItem value="30">{t('workbench.cloud.snapshotExpiry30d', '30 天')}</SelectItem>
+                            <SelectItem value="never">{t('workbench.cloud.snapshotExpiryNever', '永久')}</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
 
-                      {(() => {
-                        const webUrl = buildWebUrl(activeApp.cloud.workbenchId);
-                        return (
-                          <div className="px-3 py-2.5">
-                            <div className="flex items-center gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.07]">
-                              {webUrl ? (
-                                <Tooltip content={t('workbench.cloud.openWebLink', '在浏览器中打开')}>
-                                  <a
-                                    href={webUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
-                                  >
-                                    {webUrl}
-                                  </a>
-                                </Tooltip>
-                              ) : (
-                                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-                                  {t('workbench.cloud.webUrlLoading', '正在生成网页链接…')}
-                                </span>
-                              )}
-                              <Tooltip content={t('workbench.cloud.copyWebLink', '复制网页链接')}>
-                                <button
-                                  type="button"
-                                  disabled={!webUrl}
-                                  onClick={() => void handleCopyWebLink()}
-                                  className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
-                                  aria-label={t('workbench.cloud.copyWebLink', '复制网页链接')}
-                                >
-                                  {copiedTarget === 'web' ? (
-                                    <Check size={13} className="text-emerald-600" />
-                                  ) : (
-                                    <Copy size={13} />
-                                  )}
-                                </button>
-                              </Tooltip>
-                            </div>
-                          </div>
-                        );
-                      })()}
+                      {/* Row 3: 生成快照 */}
+                      <div className="px-3 py-2.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={creatingSnapshot || closingSnapshots}
+                          onClick={() => void handleCreateWebSnapshot()}
+                          className="w-full"
+                        >
+                          {creatingSnapshot ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Globe size={13} />
+                          )}
+                          <span>
+                            {creatingSnapshot
+                              ? t('workbench.cloud.snapshotCreating', '正在生成快照…')
+                              : t('workbench.cloud.snapshotCreateAction', '生成页面快照')}
+                          </span>
+                        </Button>
+                      </div>
                     </>
                   )}
                 </LiquidGlassSection>
+
+                {/* Active snapshots list — each independently revocable */}
+                {webSnapshots.length > 0 && (
+                  <LiquidGlassSection divided padded={false}>
+                    {webSnapshots.map((snap) => {
+                      const snapUrl = resolveSnapshotUrl(snap);
+                      const revoking = revokingSnapshotId === snap.id;
+                      return (
+                        <div
+                          key={snap.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-medium text-foreground">
+                                {formatSnapshotTimestamp(snap.created_at)}
+                              </span>
+                              <span
+                                className={
+                                  !webSnapshotsEnabled
+                                    ? 'rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground dark:bg-white/[0.10]'
+                                    : snap.access_mode === 'passcode'
+                                      ? 'rounded-full bg-blue-500/15 px-1.5 py-0.2 font-mono text-[10px] font-medium text-blue-600 dark:text-blue-400'
+                                      : 'rounded-full bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:text-emerald-400'
+                                }
+                              >
+                                {!webSnapshotsEnabled
+                                  ? t('workbench.cloud.snapshotPausedBadge', '已暂停')
+                                  : snap.access_mode === 'passcode'
+                                    ? t('workbench.cloud.snapshotPasscodeBadge', {
+                                        code: snap.passcode || '****',
+                                        defaultValue: `访问码 ${snap.passcode || '****'}`,
+                                      })
+                                    : t('workbench.cloud.snapshotPublicBadge', '公开')}
+                              </span>
+                            </div>
+                            <div
+                              className={`text-[10.5px] ${
+                                snap.expired ? 'text-destructive' : 'text-muted-foreground'
+                              }`}
+                            >
+                              {formatSnapshotExpiryLabel(snap)}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            {snapUrl && !snap.expired && webSnapshotsEnabled && (
+                              <Tooltip content={t('workbench.cloud.openWebLink', '在浏览器中打开')}>
+                                <a
+                                  href={snapUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="grid h-6 w-6 place-items-center rounded text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                                  aria-label={t('workbench.cloud.openWebLink', '在浏览器中打开')}
+                                >
+                                  <ArrowUpRight size={13.5} />
+                                </a>
+                              </Tooltip>
+                            )}
+                            <Tooltip
+                              content={
+                                snap.access_mode === 'passcode'
+                                  ? t('workbench.cloud.copySnapshotWithCode', '复制链接和访问码')
+                                  : t('workbench.cloud.copyWebLink', '复制网页链接')
+                              }
+                            >
+                              <button
+                                type="button"
+                                disabled={!snapUrl}
+                                onClick={() => void handleCopySnapshot(snap)}
+                                className="grid h-6 w-6 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.08]"
+                                aria-label={
+                                  snap.access_mode === 'passcode'
+                                    ? t('workbench.cloud.copySnapshotWithCode', '复制链接和访问码')
+                                    : t('workbench.cloud.copyWebLink', '复制网页链接')
+                                }
+                              >
+                                {copiedSnapshotId === snap.id ? (
+                                  <Check size={12} className="text-emerald-600" />
+                                ) : (
+                                  <Copy size={12} />
+                                )}
+                              </button>
+                            </Tooltip>
+                            <Tooltip content={t('workbench.cloud.revokeSnapshot', '撤销此快照')}>
+                              <button
+                                type="button"
+                                disabled={revoking}
+                                onClick={() => void handleRevokeWebSnapshot(snap.id)}
+                                className="grid h-6 w-6 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                                aria-label={t('workbench.cloud.revokeSnapshot', '撤销此快照')}
+                              >
+                                {revoking ? (
+                                  <Loader2 size={11} className="animate-spin" />
+                                ) : (
+                                  <Trash2 size={12} />
+                                )}
+                              </button>
+                            </Tooltip>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </LiquidGlassSection>
+                )}
 
                 {/* Section 2.5: 搭子（企业级分层治理：内部范围 + 交互权限 + 外部策略与多伙伴邀请码） */}
                 {workmateEnabled && (

@@ -3062,7 +3062,20 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         await resolveCloudProviderForEntry(entry),
       );
     }
-    case 'cloud.web_share': {
+    case 'cloud.list_web_snapshots': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        return { enabled: true, snapshots: [] };
+      }
+      return await invokeCloud(
+        'list_web_snapshots',
+        { workbenchId: entry.cloud.workbenchId },
+        await resolveCloudProviderForEntry(entry),
+      );
+    }
+    case 'cloud.set_web_snapshots_enabled': {
       const appId = assertAppId(operation.appId);
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
@@ -3071,24 +3084,52 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
           code: 'not_published_to_cloud',
         });
       }
-      const updated = (await invokeCloud(
-        'update_web_share',
+      return await invokeCloud(
+        'set_web_snapshots_enabled',
+        { workbenchId: entry.cloud.workbenchId, enabled: Boolean(operation.enabled) },
+        await resolveCloudProviderForEntry(entry),
+      );
+    }
+    case 'cloud.create_web_snapshot': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再生成网页快照。'), {
+          code: 'not_published_to_cloud',
+        });
+      }
+      return await invokeCloud(
+        'create_web_snapshot',
         {
           workbenchId: entry.cloud.workbenchId,
-          ...(operation.webShareMode ? { web_share_mode: operation.webShareMode } : {}),
-          ...(operation.webDataAccess ? { web_data_access: operation.webDataAccess } : {}),
+          payload: operation.payload,
+          ...(operation.title ? { title: operation.title } : {}),
+          ...(operation.theme ? { theme: operation.theme } : {}),
+          access_mode: operation.accessMode,
+          ...(operation.passcode ? { passcode: operation.passcode } : {}),
+          ...(operation.expiresInDays !== undefined ? { expires_in_days: operation.expiresInDays } : {}),
         },
         await resolveCloudProviderForEntry(entry),
-      )) as { web_url?: string; workbench?: Record<string, unknown> };
-      if (updated?.web_url && entry.cloud.webUrl !== updated.web_url) {
-        manifest.apps = manifest.apps.map((item) =>
-          item.id === appId && item.cloud
-            ? { ...item, cloud: { ...item.cloud, webUrl: updated.web_url } }
-            : item,
-        );
-        await persistWorkbenchManifest(rootDir, manifest);
+      );
+    }
+    case 'cloud.revoke_web_snapshot': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.cloud) {
+        throw Object.assign(new Error('请先将工作台发布到企业云端，再撤销网页快照。'), {
+          code: 'not_published_to_cloud',
+        });
       }
-      return updated;
+      return await invokeCloud(
+        'revoke_web_snapshot',
+        {
+          workbenchId: entry.cloud.workbenchId,
+          snapshotId: operation.snapshotId,
+        },
+        await resolveCloudProviderForEntry(entry),
+      );
     }
     case 'cloud.workmate_mode': {
       const appId = assertAppId(operation.appId);

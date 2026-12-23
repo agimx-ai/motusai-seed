@@ -14,7 +14,11 @@ import {
   type WorkbenchPreviewSession,
 } from '@motus-ai/seed-sdk/workbench/preview';
 import type { SeedInstalledPlugin } from '../../../shared/contracts';
-import type { WorkbenchPublishedBundle } from '../../../shared/workbench';
+import type {
+  WorkbenchPublishedBundle,
+  WorkbenchWebSnapshotBinaryAsset,
+  WorkbenchWebSnapshotPayload,
+} from '../../../shared/workbench';
 import { WORKBENCH_SANDBOX_INDEX_HTML } from '../../../shared/workbench-sandbox-document';
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts';
 import { userFacingErrorMessage } from '../../lib/errors';
@@ -25,6 +29,11 @@ import type {
   WorkbenchCanvasSelection,
 } from './workbench-canvas-context';
 import { workbenchSidebar } from './workbench-sidebar-store';
+import {
+  WorkbenchSnapshotTracker,
+  buildInteractiveWebSnapshot,
+  loadWorkbenchSandboxBaseCss,
+} from './workbench-snapshot-capture';
 
 const SANDBOX_OPAQUE_ORIGIN = 'null';
 const SANDBOX_TARGET_ORIGIN = '*';
@@ -219,6 +228,10 @@ type WorkbenchSandboxFrameProps = {
   onSelectionsRectsChange?: (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => void;
   onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
   onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
+  onRegisterWebSnapshotCapture?: (
+    appId: string,
+    capture: (() => Promise<{ payload: WorkbenchWebSnapshotPayload; theme: 'light' | 'dark' }>) | null,
+  ) => void;
   onRuntimeError: (error: { appId: string; message: string; stack?: string }) => void;
   onRequestAutoFix: (
     appId: string,
@@ -252,6 +265,7 @@ export function WorkbenchSandboxFrame({
   onSelectionsRectsChange,
   onBundleMounted,
   onCapabilityRpcState,
+  onRegisterWebSnapshotCapture,
   onNavigateApp,
   onOpenAssistant,
   onRuntimeError,
@@ -347,10 +361,26 @@ export function WorkbenchSandboxFrame({
       }
     >(),
   );
+  const snapshotTrackerRef = useRef<WorkbenchSnapshotTracker>(new WorkbenchSnapshotTracker());
+  const snapshotContextRef = useRef({
+    bundle,
+    effectiveSandboxTheme,
+    resolvedLocale,
+    effectiveWorkbenchThemeCss,
+  });
+  snapshotContextRef.current = {
+    bundle,
+    effectiveSandboxTheme,
+    resolvedLocale,
+    effectiveWorkbenchThemeCss,
+  };
   const bundleHash = bundle?.bundleHash ?? '';
   useEffect(() => {
     recentRpcErrorsRef.current = [];
   }, [appId, bundleHash]);
+  useEffect(() => {
+    snapshotTrackerRef.current.clear();
+  }, [appId]);
   useEffect(() => {
     return () => {
       for (const pending of pendingPageInspectRef.current.values()) {
@@ -374,6 +404,7 @@ export function WorkbenchSandboxFrame({
     onSelectionsRectsChange,
     onBundleMounted,
     onCapabilityRpcState,
+    onRegisterWebSnapshotCapture,
     onNavigateApp,
     onOpenAssistant,
   });
@@ -387,9 +418,40 @@ export function WorkbenchSandboxFrame({
     onSelectionsRectsChange,
     onBundleMounted,
     onCapabilityRpcState,
+    onRegisterWebSnapshotCapture,
     onNavigateApp,
     onOpenAssistant,
   };
+
+  useEffect(() => {
+    const register = callbacksRef.current.onRegisterWebSnapshotCapture;
+    if (!register) return undefined;
+    const capture = async (): Promise<{ payload: WorkbenchWebSnapshotPayload; theme: 'light' | 'dark' }> => {
+      const ctx = snapshotContextRef.current;
+      if (!ctx.bundle || ctx.bundle.appId !== appId || !ctx.bundle.bundleJs) {
+        throw new Error('工作台页面尚未就绪，请稍后重试。');
+      }
+      const baseCss = await loadWorkbenchSandboxBaseCss();
+      return await buildInteractiveWebSnapshot({
+        appId,
+        bundle: ctx.bundle,
+        tracker: snapshotTrackerRef.current,
+        style: {
+          theme: ctx.effectiveSandboxTheme,
+          locale: ctx.resolvedLocale,
+          ...(baseCss ? { baseCss } : {}),
+          ...(ctx.effectiveWorkbenchThemeCss ? { themeCss: ctx.effectiveWorkbenchThemeCss } : {}),
+          tokens: readComputedTokens(),
+          localPrefs: readWorkbenchAppLocalPrefs(appId),
+        },
+        workbenchCall: (op) => window.motusSeed.workbenchCall(op),
+      });
+    };
+    register(appId, capture);
+    return () => {
+      register(appId, null);
+    };
+  }, [appId]);
 
   const postToSandbox = (payload: Record<string, unknown>) => {
     const target = iframeRef.current?.contentWindow;
@@ -609,6 +671,7 @@ export function WorkbenchSandboxFrame({
           try {
             let result: unknown;
             let transferables: Transferable[] = [];
+            let capturedBinaryAsset: WorkbenchWebSnapshotBinaryAsset | undefined;
             switch (req.type) {
               case 'edge.command': {
                 const raw = await window.motusSeed.workbenchCall({
@@ -629,16 +692,25 @@ export function WorkbenchSandboxFrame({
                     data_base64: string;
                   };
                   const buffer = decodeBase64ToArrayBuffer(wire.data_base64);
+                  const mimeType =
+                    typeof wire.mime_type === 'string' && wire.mime_type
+                      ? wire.mime_type
+                      : 'application/octet-stream';
+                  const filename = typeof wire.filename === 'string' && wire.filename ? wire.filename : 'file';
+                  const size =
+                    typeof wire.size === 'number' && Number.isFinite(wire.size)
+                      ? wire.size
+                      : buffer.byteLength;
+                  capturedBinaryAsset = {
+                    mime_type: mimeType,
+                    filename,
+                    size,
+                    data_base64: wire.data_base64,
+                  };
                   result = {
-                    mime_type:
-                      typeof wire.mime_type === 'string' && wire.mime_type
-                        ? wire.mime_type
-                        : 'application/octet-stream',
-                    filename: typeof wire.filename === 'string' && wire.filename ? wire.filename : 'file',
-                    size:
-                      typeof wire.size === 'number' && Number.isFinite(wire.size)
-                        ? wire.size
-                        : buffer.byteLength,
+                    mime_type: mimeType,
+                    filename,
+                    size,
                     data: buffer,
                   };
                   transferables = [buffer];
@@ -721,16 +793,27 @@ export function WorkbenchSandboxFrame({
                 };
                 const base64 = typeof rawAsset?.data_base64 === 'string' ? rawAsset.data_base64 : '';
                 const buffer = decodeBase64ToArrayBuffer(base64);
+                const mimeType =
+                  typeof rawAsset?.mime_type === 'string' && rawAsset.mime_type
+                    ? rawAsset.mime_type
+                    : 'application/octet-stream';
+                const filename = typeof rawAsset?.filename === 'string' && rawAsset.filename ? rawAsset.filename : req.field;
+                const size =
+                  typeof rawAsset?.size === 'number' && Number.isFinite(rawAsset.size)
+                    ? rawAsset.size
+                    : buffer.byteLength;
+                if (base64) {
+                  capturedBinaryAsset = {
+                    mime_type: mimeType,
+                    filename,
+                    size,
+                    data_base64: base64,
+                  };
+                }
                 result = {
-                  mime_type:
-                    typeof rawAsset?.mime_type === 'string' && rawAsset.mime_type
-                      ? rawAsset.mime_type
-                      : 'application/octet-stream',
-                  filename: typeof rawAsset?.filename === 'string' && rawAsset.filename ? rawAsset.filename : req.field,
-                  size:
-                    typeof rawAsset?.size === 'number' && Number.isFinite(rawAsset.size)
-                      ? rawAsset.size
-                      : buffer.byteLength,
+                  mime_type: mimeType,
+                  filename,
+                  size,
                   data: buffer,
                 };
                 transferables = [buffer];
@@ -926,6 +1009,9 @@ export function WorkbenchSandboxFrame({
               }
               default:
                 throw new Error(`Unsupported workbench bridge request: ${(req as { type?: string }).type ?? 'unknown'}`);
+            }
+            if (currentAppId === latestAppId.current) {
+              snapshotTrackerRef.current.recordRpcSuccess(req, result, capturedBinaryAsset);
             }
             if (CAPABILITY_RPC_TYPES.has(req.type)) {
               callbacksRef.current.onCapabilityRpcState?.({ appId: currentAppId, failed: false });
