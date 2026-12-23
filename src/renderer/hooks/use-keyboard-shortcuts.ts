@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 export type ShortcutPlatform = 'darwin' | 'win32' | 'linux';
 
 export type KeyboardShortcutActionId =
+  | 'openPersonalAgent'
   | 'voiceInput'
   | 'toggleEditMode'
   | 'toggleAssistant'
@@ -21,6 +22,7 @@ export type KeyboardEventLike = {
 };
 
 export const KEYBOARD_SHORTCUT_ACTION_IDS: readonly KeyboardShortcutActionId[] = [
+  'openPersonalAgent',
   'voiceInput',
   'toggleEditMode',
   'toggleElementPicker',
@@ -51,6 +53,7 @@ export function getDefaultKeyboardShortcuts(platform?: string): KeyboardShortcut
   const os = resolveShortcutPlatform(platform);
   if (os === 'darwin') {
     return {
+      openPersonalAgent: 'Mod+K',
       voiceInput: 'Alt+Space',
       toggleEditMode: 'Mod+E',
       toggleElementPicker: 'Mod+Shift+C',
@@ -58,6 +61,7 @@ export function getDefaultKeyboardShortcuts(platform?: string): KeyboardShortcut
     };
   }
   return {
+    openPersonalAgent: 'Mod+K',
     voiceInput: 'Mod+Shift+Space',
     toggleEditMode: 'Mod+E',
     toggleElementPicker: 'Mod+Shift+C',
@@ -281,10 +285,11 @@ export function findShortcutConflict(
   actionId: KeyboardShortcutActionId,
   candidate: string | null,
   platform?: string,
+  actionIds: readonly KeyboardShortcutActionId[] = KEYBOARD_SHORTCUT_ACTION_IDS,
 ): KeyboardShortcutActionId | null {
   const normalizedCandidate = normalizeStoredShortcut(candidate, platform);
   if (!normalizedCandidate) return null;
-  for (const id of KEYBOARD_SHORTCUT_ACTION_IDS) {
+  for (const id of actionIds) {
     if (id === actionId) continue;
     if (normalizeStoredShortcut(bindings[id], platform) === normalizedCandidate) {
       return id;
@@ -374,9 +379,13 @@ export function resetKeyboardShortcuts(platform?: string): KeyboardShortcutBindi
   return next;
 }
 
-export function hasCustomKeyboardShortcuts(bindings: KeyboardShortcutBindings, platform?: string): boolean {
+export function hasCustomKeyboardShortcuts(
+  bindings: KeyboardShortcutBindings,
+  platform?: string,
+  actionIds: readonly KeyboardShortcutActionId[] = KEYBOARD_SHORTCUT_ACTION_IDS,
+): boolean {
   const defaults = getDefaultKeyboardShortcuts(platform);
-  return KEYBOARD_SHORTCUT_ACTION_IDS.some((id) => bindings[id] !== defaults[id]);
+  return actionIds.some((id) => bindings[id] !== defaults[id]);
 }
 
 export function setShortcutRecordingActive(active: boolean) {

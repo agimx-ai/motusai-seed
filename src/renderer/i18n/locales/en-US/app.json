@@ -780,7 +780,7 @@
     "restartToUpdate": "Restart to update",
     "releaseNotes": "Release notes",
     "shortcuts": "Keyboard shortcuts",
-    "shortcutsDescription": "View and customize keyboard shortcuts for Workbench and voice input",
+    "shortcutsDescription": "View and customize keyboard shortcuts for Hey, Workbench, and voice input",
     "shortcutsSearchPlaceholder": "Search shortcuts",
     "shortcutsResetAll": "Reset defaults",
     "shortcutsUnassigned": "Unassigned",
@@ -791,6 +791,10 @@
     "shortcutsConflict": "Conflicts with \"{{other}}\". Choose another combination.",
     "shortcutsRequireModifier": "Include {{modifiers}} or a function key",
     "shortcutActions": {
+      "openPersonalAgent": {
+        "title": "Quick-ask Hey",
+        "description": "Jump to Hey from any page with quick input ready, or press again to return"
+      },
       "voiceInput": {
         "title": "Workbench voice input",
         "description": "Start or stop voice dictation in Workbench, or trigger voice dispatch on Hey"
@@ -805,7 +809,7 @@
       },
       "toggleAssistant": {
         "title": "Toggle Workbench assistant",
-        "description": "Expand or collapse the active Workbench assistant panel"
+        "description": "Expand or collapse the active Workbench assistant panel, or toggle quick input on Hey"
       }
     }
   },

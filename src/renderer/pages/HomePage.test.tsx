@@ -3,8 +3,33 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SeedSnapshot } from '../../shared/contracts';
 import type { HomeBriefingSnapshot } from '../../shared/home-contracts';
+import { resetKeyboardShortcuts, updateKeyboardShortcut } from '../hooks/use-keyboard-shortcuts';
 import { SeedI18nProvider } from '../i18n';
 import { HomePage } from './HomePage';
+
+function createMemoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear() {
+      data.clear();
+    },
+    getItem(key) {
+      return data.has(key) ? data.get(key)! : null;
+    },
+    key(index) {
+      return Array.from(data.keys())[index] ?? null;
+    },
+    removeItem(key) {
+      data.delete(key);
+    },
+    setItem(key, value) {
+      data.set(key, String(value));
+    },
+  };
+}
 
 function buildSnapshot(): SeedSnapshot {
   return {
@@ -53,6 +78,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('localStorage', createMemoryStorage());
     mockRun.mockResolvedValue({ session_id: 'sess-1', run_id: 'run-1' });
     mockPoll.mockResolvedValue({
       next_cursor: 2,
@@ -138,6 +164,8 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
 
   afterEach(() => {
     cleanup();
+    resetKeyboardShortcuts('darwin');
+    vi.unstubAllGlobals();
   });
 
   it('renders Expandable Stacked Card Carousel and expands/collapses cleanly', async () => {
@@ -798,5 +826,71 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       fireEvent.keyDown(window, { key: 'Escape' });
     });
     expect(screen.queryByTestId('home-attached-files-snapshot')).toBeNull();
+  });
+
+  it('honors configurable openPersonalAgent (with round-trip return) and toggleAssistant shortcuts instead of hardcoded Cmd+J', async () => {
+    const onAutoOpenTypingHandled = vi.fn();
+    const onReturnToPreviousView = vi.fn();
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          autoOpenTyping
+          onAutoOpenTypingHandled={onAutoOpenTypingHandled}
+          onReturnToPreviousView={onReturnToPreviousView}
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    // Cross-page jump auto-opens typing pill and notifies parent once
+    await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+    expect(onAutoOpenTypingHandled).toHaveBeenCalledTimes(1);
+
+    // Pressing openPersonalAgent (default Mod+K) again while input is empty bounces back to previous view
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'k', code: 'KeyK', metaKey: true });
+    });
+    expect(onReturnToPreviousView).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    // Clearing toggleAssistant in Settings stops Cmd+J from opening typing mode (zero hardcoding)
+    await act(async () => {
+      updateKeyboardShortcut('toggleAssistant', null, 'darwin');
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', metaKey: true });
+    });
+    expect(screen.queryByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…')).toBeNull();
+
+    // Remapping toggleAssistant to Mod+L makes Mod+L toggle typing mode cleanly
+    await act(async () => {
+      updateKeyboardShortcut('toggleAssistant', 'Mod+L', 'darwin');
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'l', code: 'KeyL', metaKey: true });
+    });
+    expect(await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…')).toBeTruthy();
+
+    // Custom openPersonalAgent (Mod+P) closes typing mode when user already typed draft text without bouncing back
+    await act(async () => {
+      updateKeyboardShortcut('openPersonalAgent', 'Mod+P', 'darwin');
+    });
+    const input = screen.getByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+    fireEvent.change(input, { target: { value: '草稿内容' } });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'p', code: 'KeyP', metaKey: true });
+    });
+    expect(onReturnToPreviousView).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
   });
 });

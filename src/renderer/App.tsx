@@ -15,6 +15,12 @@ import { clampSidebarWidth, defaultSidebarWidth, SidebarResizeHandle } from './c
 import { Toaster, useReducedMotion } from '@motus-ai/seed-sdk/react';
 import { WindowChrome } from './components/WindowChrome';
 import { useSeed } from './hooks/use-seed';
+import {
+  isShortcutRecordingActive,
+  matchesShortcut,
+  useKeyboardShortcuts,
+  type KeyboardEventLike,
+} from './hooks/use-keyboard-shortcuts';
 import { useFeatureFlag } from './hooks/useFeatureFlag';
 import { useExperienceTipCounts } from './hooks/use-experience-tip-counts';
 import { useReducedMotionPreference } from './hooks/use-reduced-motion';
@@ -103,6 +109,9 @@ export default function App() {
     [busy],
   );
   const [homeActions, setHomeActions] = useState<HTMLDivElement | null>(null);
+  const [pendingHomeQuickAsk, setPendingHomeQuickAsk] = useState(false);
+  const [canReturnFromPersonal, setCanReturnFromPersonal] = useState(false);
+  const { bindings: shortcutBindings } = useKeyboardShortcuts(snapshot?.platform);
   const [workmateActions, setWorkmateActions] = useState<HTMLDivElement | null>(null);
   const [experienceTipsActions, setExperienceTipsActions] = useState<HTMLDivElement | null>(null);
   const [experienceArticle, setExperienceArticle] = useState<{ onBack: () => void }>();
@@ -506,6 +515,63 @@ export default function App() {
     toast.warning(t('notifications.audioLowDiskSpace'), { id: 'seed-audio-low-disk-space' });
   }, [snapshot?.audio, t]);
 
+  useEffect(() => {
+    if (view !== 'home') {
+      setCanReturnFromPersonal(false);
+      setPendingHomeQuickAsk(false);
+    }
+  }, [view]);
+
+  const modalOverlayOpen =
+    profileEditing ||
+    diagnosticDialog.open ||
+    changelogOpen ||
+    Boolean(snapshot?.whatsNew) ||
+    Boolean(snapshot?.announcements?.length);
+
+  useEffect(() => {
+    if (startupVisible || !snapshot?.user || !xiaoheiEnabled || modalOverlayOpen) return;
+    if (!shortcutBindings.openPersonalAgent || view === 'home') return;
+
+    const handleOpenPersonalAgent = (eventLike: KeyboardEventLike, prevent?: () => void) => {
+      if (isShortcutRecordingActive() || eventLike.repeat) return;
+      if (!matchesShortcut(eventLike, shortcutBindings.openPersonalAgent, snapshot.platform)) return;
+      prevent?.();
+      setCanReturnFromPersonal(true);
+      setPendingHomeQuickAsk(true);
+      dispatchHistory({ type: 'open', page: { view: 'home' } });
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      handleOpenPersonalAgent(event, () => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+    };
+
+    const onIframeShortcut = (event: Event) => {
+      const detail = (event as CustomEvent<KeyboardEventLike>).detail;
+      if (detail && typeof detail.key === 'string') {
+        handleOpenPersonalAgent(detail);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('seed:workbench-shortcut-keydown', onIframeShortcut);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('seed:workbench-shortcut-keydown', onIframeShortcut);
+    };
+  }, [
+    modalOverlayOpen,
+    shortcutBindings.openPersonalAgent,
+    snapshot?.platform,
+    snapshot?.user,
+    startupVisible,
+    view,
+    xiaoheiEnabled,
+  ]);
+
   const globalToaster = (
     <Toaster
       theme={resolvedTheme}
@@ -653,22 +719,31 @@ export default function App() {
     }
   };
   const backToPlugins = () => dispatchHistory({ type: 'open', page: { view: 'plugins' } });
+  const isHistoryPageAvailable = (candidate: AppPage) => {
+    if (candidate.view === 'home') return xiaoheiEnabled;
+    if (candidate.view === 'meeting') return meetingEnabled;
+    if (candidate.view === 'workmate') return workmateEnabled;
+    if (candidate.view !== 'plugin-view') return true;
+    const route = candidate.pluginRoute;
+    const pluginReady = snapshot.plugins.some(
+      (plugin) => plugin.id === route.pluginId && plugin.enabled && plugin.status === 'ready',
+    );
+    return pluginReady && navigationEntries.some((entry) => entry.key === route.key);
+  };
   const backFromSettings = () =>
     dispatchHistory({
       type: 'exit-settings',
       fallback: { view: fallbackView },
-      available: (candidate) => {
-        if (candidate.view === 'home') return xiaoheiEnabled;
-        if (candidate.view === 'meeting') return meetingEnabled;
-        if (candidate.view === 'workmate') return workmateEnabled;
-        if (candidate.view !== 'plugin-view') return true;
-        const route = candidate.pluginRoute;
-        const pluginReady = snapshot.plugins.some(
-          (plugin) => plugin.id === route.pluginId && plugin.enabled && plugin.status === 'ready',
-        );
-        return pluginReady && navigationEntries.some((entry) => entry.key === route.key);
-      },
+      available: isHistoryPageAvailable,
     });
+  const returnFromPersonalAgent = () => {
+    setCanReturnFromPersonal(false);
+    dispatchHistory({
+      type: 'step',
+      direction: -1,
+      available: isHistoryPageAvailable,
+    });
+  };
   const navigate = (view: Exclude<View, 'plugin-view'>) => dispatchHistory({ type: 'open', page: { view } });
   const windowNavigation = isWindows ? null : (
     <WindowNavigation
@@ -885,6 +960,9 @@ export default function App() {
                   snapshot={snapshot}
                   resolvedTheme={resolvedTheme}
                   actionsContainer={homeActions}
+                  autoOpenTyping={pendingHomeQuickAsk}
+                  onAutoOpenTypingHandled={() => setPendingHomeQuickAsk(false)}
+                  onReturnToPreviousView={canReturnFromPersonal ? returnFromPersonalAgent : undefined}
                   onOpenWorkbench={(appId, handoffPrompt) => {
                     dispatchHistory({ type: 'open', page: { view: 'workbench' } });
                     if (appId) {
@@ -1170,7 +1248,9 @@ export default function App() {
                 }
               />
             )}
-            {view === 'shortcuts' && <ShortcutsPage platform={snapshot.platform} />}
+            {view === 'shortcuts' && (
+              <ShortcutsPage platform={snapshot.platform} xiaoheiEnabled={xiaoheiEnabled} />
+            )}
             {view === 'usage' && <UsagePage plugins={plugins} user={snapshot.user} />}
               </main>
             )}

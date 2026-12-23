@@ -52,6 +52,7 @@ describe('ShortcutsPage', () => {
     )
 
     expect(screen.getByText('键盘快捷键')).toBeTruthy()
+    expect(screen.getByText('随时找小黑')).toBeTruthy()
     expect(screen.getByText('⌥')).toBeTruthy()
     expect(screen.getByText('Space')).toBeTruthy()
 
@@ -64,8 +65,8 @@ describe('ShortcutsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '修改 工作台语音输入 快捷键' }))
     expect(screen.getByText('请按下快捷键…')).toBeTruthy()
 
-    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', metaKey: true })
-    expect(readKeyboardShortcuts('darwin').voiceInput).toBe('Mod+K')
+    fireEvent.keyDown(window, { key: 'l', code: 'KeyL', metaKey: true })
+    expect(readKeyboardShortcuts('darwin').voiceInput).toBe('Mod+L')
 
     fireEvent.click(screen.getByRole('button', { name: '清除 工作台语音输入 快捷键' }))
     expect(readKeyboardShortcuts('darwin').voiceInput).toBeNull()
@@ -73,6 +74,17 @@ describe('ShortcutsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
     expect(readKeyboardShortcuts('darwin')).toEqual(getDefaultKeyboardShortcuts('darwin'))
+  })
+
+  it('hides openPersonalAgent when xiaoheiEnabled is false', () => {
+    rtlRender(
+      <SeedI18nProvider>
+        <ShortcutsPage platform="darwin" xiaoheiEnabled={false} />
+      </SeedI18nProvider>,
+    )
+
+    expect(screen.queryByText('随时找小黑')).toBeNull()
+    expect(screen.getByText('展开 / 收起工作台助手')).toBeTruthy()
   })
 
   it.each<['win32' | 'linux', string]>([

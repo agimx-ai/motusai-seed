@@ -111,6 +111,9 @@ export function HomePage({
   snapshot,
   resolvedTheme,
   actionsContainer,
+  autoOpenTyping = false,
+  onAutoOpenTypingHandled,
+  onReturnToPreviousView,
   onOpenWorkbench,
   onOpenWorkmate,
   onOpenMeeting,
@@ -118,6 +121,9 @@ export function HomePage({
   snapshot: SeedSnapshot;
   resolvedTheme: 'light' | 'dark';
   actionsContainer?: HTMLDivElement | null;
+  autoOpenTyping?: boolean;
+  onAutoOpenTypingHandled?: () => void;
+  onReturnToPreviousView?: () => void;
   onOpenWorkbench: (appId?: string, handoffPrompt?: string) => void;
   onOpenWorkmate: (roomId?: string) => void;
   onOpenMeeting: (meetingId?: string) => void;
@@ -142,8 +148,11 @@ export function HomePage({
   // Strictly mutually exclusive Today-only Personal Agent interaction mode
   const [mode, setMode] = useState<HomeInteractionMode>('idle');
   const [commandInput, setCommandInput] = useState('');
+  const commandInputRef = useRef('');
+  commandInputRef.current = commandInput;
   const [continueFollowUp, setContinueFollowUp] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const autoOpenTypingHandledRef = useRef(false);
 
   // Staged local files / screenshots held at Bloub's upper-left shoulder
   const [attachedFiles, setAttachedFiles] = useState<WorkbenchAttachmentDraft[]>([]);
@@ -517,16 +526,59 @@ export function HomePage({
     };
   }, []);
 
+  // Cross-app quick-ask entry (e.g. Mod+K from Workbench / Meeting / Workmate)
+  useEffect(() => {
+    if (!autoOpenTyping) {
+      autoOpenTypingHandledRef.current = false;
+      return;
+    }
+    if (autoOpenTypingHandledRef.current) return;
+    autoOpenTypingHandledRef.current = true;
+    setMemoryOpen(false);
+    setAutomationsOpen(false);
+    openTypingMode(mode === 'reply');
+    onAutoOpenTypingHandled?.();
+  }, [autoOpenTyping, mode, onAutoOpenTypingHandled, openTypingMode]);
+
   // Today-scoped keyboard interactions:
+  // - Configured openPersonalAgent shortcut (default Mod+K): opens typing pill (or bounces back to previous page when empty)
   // - Esc: cleanly returns to Today briefing
   // - Hold Space (>=220ms): voice dispatch; Tap Space (<220ms): inline typing pill
   // - Configured voiceInput shortcut from Settings: toggles Today voice dispatch
-  // - Cmd/Ctrl+J: opens inline typing pill
+  // - Configured toggleAssistant shortcut from Settings: toggles inline typing pill
   useEffect(() => {
     const drawersOpen = memoryOpen || automationsOpen;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (drawersOpen || event.defaultPrevented || isShortcutRecordingActive()) return;
+      if (event.defaultPrevented || isShortcutRecordingActive()) return;
+
+      if (
+        shortcutBindings.openPersonalAgent &&
+        !event.repeat &&
+        matchesShortcut(event, shortcutBindings.openPersonalAgent, snapshot.platform)
+      ) {
+        event.preventDefault();
+        if (drawersOpen) {
+          setMemoryOpen(false);
+          setAutomationsOpen(false);
+          openTypingMode(mode === 'reply');
+        } else if (mode === 'typing') {
+          const canBounceBack =
+            Boolean(onReturnToPreviousView) &&
+            !continueFollowUpRef.current &&
+            !commandInputRef.current.trim() &&
+            attachedFilesRef.current.length === 0;
+          dismissToHome();
+          if (canBounceBack) {
+            onReturnToPreviousView?.();
+          }
+        } else {
+          openTypingMode(mode === 'reply');
+        }
+        return;
+      }
+
+      if (drawersOpen) return;
 
       if (event.key === 'Escape') {
         // Two-stage Esc during finished voice playback:
@@ -546,7 +598,11 @@ export function HomePage({
         return;
       }
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
+      if (
+        shortcutBindings.toggleAssistant &&
+        !event.repeat &&
+        matchesShortcut(event, shortcutBindings.toggleAssistant, snapshot.platform)
+      ) {
         event.preventDefault();
         if (mode === 'typing') {
           dismissToHome();
@@ -620,8 +676,11 @@ export function HomePage({
     endHoldOrTap,
     memoryOpen,
     mode,
+    onReturnToPreviousView,
     openTypingMode,
     personal.running,
+    shortcutBindings.openPersonalAgent,
+    shortcutBindings.toggleAssistant,
     shortcutBindings.voiceInput,
     snapshot.platform,
     speech,

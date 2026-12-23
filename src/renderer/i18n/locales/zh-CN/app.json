@@ -780,7 +780,7 @@
     "restartToUpdate": "重启更新",
     "releaseNotes": "更新日志",
     "shortcuts": "键盘快捷键",
-    "shortcutsDescription": "查看并更改工作台与语音输入的键盘快捷键",
+    "shortcutsDescription": "查看并更改小黑、工作台与语音输入的键盘快捷键",
     "shortcutsSearchPlaceholder": "搜索快捷键",
     "shortcutsResetAll": "恢复默认",
     "shortcutsUnassigned": "未分配",
@@ -791,6 +791,10 @@
     "shortcutsConflict": "与「{{other}}」快捷键冲突，请更换其他组合键",
     "shortcutsRequireModifier": "请至少搭配 {{modifiers}} 或功能键",
     "shortcutActions": {
+      "openPersonalAgent": {
+        "title": "随时找小黑",
+        "description": "在应用内任意页面快速切回小黑并唤起输入，再按可返回原页面"
+      },
       "voiceInput": {
         "title": "工作台语音输入",
         "description": "在工作台开始或结束语音识别，在「小黑」触发语音交办"
@@ -805,7 +809,7 @@
       },
       "toggleAssistant": {
         "title": "展开 / 收起工作台助手",
-        "description": "打开或收起当前工作台的 AI 助手面板"
+        "description": "打开或收起当前工作台的 AI 助手面板，在小黑首页用于切出输入"
       }
     }
   },

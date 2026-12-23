@@ -6,17 +6,33 @@ import {
   KEYBOARD_SHORTCUT_ACTION_IDS,
   findShortcutConflict,
   formatShortcutForDisplay,
+  hasCustomKeyboardShortcuts,
   normalizeShortcutFromEvent,
   setShortcutRecordingActive,
   useKeyboardShortcuts,
   type KeyboardShortcutActionId,
 } from '../hooks/use-keyboard-shortcuts';
 
-export function ShortcutsPage({ platform }: { platform: NodeJS.Platform }) {
+export function ShortcutsPage({
+  platform,
+  xiaoheiEnabled = true,
+}: {
+  platform: NodeJS.Platform;
+  xiaoheiEnabled?: boolean;
+}) {
   const { t } = useTranslation();
-  const { bindings, setShortcut, resetAll, hasCustom } = useKeyboardShortcuts(platform);
+  const { bindings, setShortcut, resetAll } = useKeyboardShortcuts(platform);
   const [shortcutQuery, setShortcutQuery] = useState('');
   const [recordingActionId, setRecordingActionId] = useState<KeyboardShortcutActionId | null>(null);
+
+  const visibleShortcutIds = useMemo(
+    () =>
+      xiaoheiEnabled
+        ? KEYBOARD_SHORTCUT_ACTION_IDS
+        : KEYBOARD_SHORTCUT_ACTION_IDS.filter((id) => id !== 'openPersonalAgent'),
+    [xiaoheiEnabled],
+  );
+  const hasCustom = hasCustomKeyboardShortcuts(bindings, platform, visibleShortcutIds);
 
   const requiredModifierHint =
     platform === 'darwin'
@@ -46,7 +62,13 @@ export function ShortcutsPage({ platform }: { platform: NodeJS.Platform }) {
         return;
       }
 
-      const conflictId = findShortcutConflict(bindings, recordingActionId, normalized, platform);
+      const conflictId = findShortcutConflict(
+        bindings,
+        recordingActionId,
+        normalized,
+        platform,
+        visibleShortcutIds,
+      );
       if (conflictId) {
         toast.warning(
           t('settings.shortcutsConflict', {
@@ -65,21 +87,21 @@ export function ShortcutsPage({ platform }: { platform: NodeJS.Platform }) {
       window.removeEventListener('keydown', handleCapture, true);
       setShortcutRecordingActive(false);
     };
-  }, [bindings, recordingActionId, requiredModifierHint, setShortcut, platform, t]);
+  }, [bindings, recordingActionId, requiredModifierHint, setShortcut, platform, t, visibleShortcutIds]);
 
   useEffect(() => () => setShortcutRecordingActive(false), []);
 
   const filteredShortcutIds = useMemo(() => {
     const q = shortcutQuery.trim().toLowerCase();
-    if (!q) return KEYBOARD_SHORTCUT_ACTION_IDS;
-    return KEYBOARD_SHORTCUT_ACTION_IDS.filter((id) => {
+    if (!q) return visibleShortcutIds;
+    return visibleShortcutIds.filter((id) => {
       const title = t(`settings.shortcutActions.${id}.title`).toLowerCase();
       const description = t(`settings.shortcutActions.${id}.description`).toLowerCase();
       const keycaps = formatShortcutForDisplay(bindings[id], platform).join(' ').toLowerCase();
       const raw = (bindings[id] || '').toLowerCase();
       return title.includes(q) || description.includes(q) || keycaps.includes(q) || raw.includes(q);
     });
-  }, [bindings, shortcutQuery, platform, t]);
+  }, [bindings, shortcutQuery, platform, t, visibleShortcutIds]);
 
   return (
     <section

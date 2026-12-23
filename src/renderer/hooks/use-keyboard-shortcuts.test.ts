@@ -47,6 +47,9 @@ describe('keyboard shortcuts store & helpers (macOS / Windows / Linux)', () => {
   });
 
   it('provides OS-appropriate defaults that avoid system window menus', () => {
+    expect(getDefaultKeyboardShortcuts('darwin').openPersonalAgent).toBe('Mod+K');
+    expect(getDefaultKeyboardShortcuts('win32').openPersonalAgent).toBe('Mod+K');
+    expect(getDefaultKeyboardShortcuts('linux').openPersonalAgent).toBe('Mod+K');
     expect(getDefaultKeyboardShortcuts('darwin').voiceInput).toBe('Alt+Space');
     expect(getDefaultKeyboardShortcuts('win32').voiceInput).toBe('Mod+Shift+Space');
     expect(getDefaultKeyboardShortcuts('linux').voiceInput).toBe('Mod+Shift+Space');
@@ -96,10 +99,11 @@ describe('keyboard shortcuts store & helpers (macOS / Windows / Linux)', () => {
     expect(readKeyboardShortcuts('win32')).toEqual(getDefaultKeyboardShortcuts('win32'));
 
     expect(findShortcutConflict(getDefaultKeyboardShortcuts('win32'), 'voiceInput', 'Ctrl+E', 'win32')).toBe('toggleEditMode');
-    expect(findShortcutConflict(getDefaultKeyboardShortcuts('darwin'), 'voiceInput', 'Mod+K', 'darwin')).toBeNull();
+    expect(findShortcutConflict(getDefaultKeyboardShortcuts('darwin'), 'voiceInput', 'Mod+K', 'darwin')).toBe('openPersonalAgent');
+    expect(findShortcutConflict(getDefaultKeyboardShortcuts('darwin'), 'voiceInput', 'Mod+L', 'darwin')).toBeNull();
 
-    updateKeyboardShortcut('voiceInput', 'Mod+K', 'linux');
-    expect(readKeyboardShortcuts('linux').voiceInput).toBe('Mod+K');
+    updateKeyboardShortcut('voiceInput', 'Mod+L', 'linux');
+    expect(readKeyboardShortcuts('linux').voiceInput).toBe('Mod+L');
 
     updateKeyboardShortcut('voiceInput', null, 'linux');
     expect(readKeyboardShortcuts('linux').voiceInput).toBeNull();
