@@ -391,6 +391,7 @@ export class SeedRuntime {
   private powerSaveBlockerId: number | null = null;
   private remotePluginCatalog: SeedCatalogPlugin[] = [];
   private debugCatalogOrganizations: SeedDebugCatalogOrganization[] = [];
+  private debugCatalogOrganizationsLoaded = false;
   private activeOrganizationId: string | null = null;
   private userOwnOrganizationId: string | null = null;
   private userOwnOrganizationProbedForUserId: string | null = null;
@@ -402,6 +403,12 @@ export class SeedRuntime {
   private readonly retiredPluginPublishedVersions = new Map<string, string>();
   private remotePluginCatalogRevision = '';
   private pluginCatalogRefreshQueue = Promise.resolve();
+  private cloudSessionGeneration = 0;
+  private catalogRefreshSequence = 0;
+  private activeCatalogRefreshPromise: Promise<SeedCatalogPlugin[]> | null = null;
+  private entitlementsRefreshSequence = 0;
+  private entitlementsLoadedScopeKey: string | null = null;
+  private startupCloudStateInFlight: Promise<void> | null = null;
   private legacyOrgMigrationsInFlight = new Map<string, Promise<{ migrated: boolean }>>();
   private legacyWorkbenchMigrationInFlight: Promise<{ migrated: boolean }> | null = null;
   private installedPlugins: SeedInstalledPlugin[] = [];
@@ -1961,7 +1968,14 @@ export class SeedRuntime {
       resolveStartupPluginsReady = resolve;
     });
     if (storedCloudSession && Date.parse(storedCloudSession.refreshExpiresAt) > Date.now()) {
-      void this.refreshStartupCloudState(storedCloudSession, resolveStartupPluginsReady).catch(() => undefined);
+      const startupWork = this.refreshStartupCloudState(storedCloudSession, resolveStartupPluginsReady)
+        .catch(() => undefined)
+        .finally(() => {
+          if (this.startupCloudStateInFlight === startupWork) {
+            this.startupCloudStateInFlight = null;
+          }
+        });
+      this.startupCloudStateInFlight = startupWork;
     } else {
       void this.waitForPluginServices()
         .catch(() => undefined)
@@ -1996,6 +2010,9 @@ export class SeedRuntime {
     try {
       await this.cloudAccessToken(storedCloudSession.accessToken);
       void this.featureFlags.refresh();
+      // Lock platform staff into a single organization before reading installed entitlements so
+      // cold start never pulls or activates every organization's enterprise plugins.
+      await this.ensureStaffActiveOrganizationBeforeEntitlements();
       // Prioritize installed entitlements and runtime activation before full catalog pagination so
       // workbench data/cloud capabilities do not fail during cold start.
       await this.refreshInstalledEntitlements().catch(() => undefined);
@@ -2457,7 +2474,13 @@ export class SeedRuntime {
       });
       const credential = await exchangeCloudAuthorizationCode(distribution, code, authorization.verifier);
       await this.store.setCloudSession(credential);
+      this.bumpCloudSessionGeneration();
       this.user = credential.user;
+      this.debugCatalogOrganizations = [];
+      this.debugCatalogOrganizationsLoaded = false;
+      this.activeOrganizationId = null;
+      this.entitlementsLoadedScopeKey = null;
+      await this.restoreActiveOrganizationScope(credential.user.id);
       await this.featureFlags.loadCache();
       const flagsRefresh = this.featureFlags.refresh();
       let flagsTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -2478,6 +2501,7 @@ export class SeedRuntime {
         .then(() => this.updater.check().catch(() => false))
         .catch(() => undefined);
       try {
+        await this.ensureStaffActiveOrganizationBeforeEntitlements();
         await this.refreshInstalledEntitlements();
       } catch (error) {
         if (!this.user) throw error;
@@ -2557,6 +2581,7 @@ export class SeedRuntime {
     // Connector lifecycle commands are serialized; let it finish plugin cleanup without blocking account logout.
     this.connector.send({ type: 'unconfigure' });
     await this.store.clearCloudSession();
+    this.bumpCloudSessionGeneration();
     this.user = undefined;
     this.appNotifications.resetWorkmateState();
     this.announcements.clear();
@@ -2566,8 +2591,10 @@ export class SeedRuntime {
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
     this.entitlementExpiresAt = 0;
+    this.entitlementsLoadedScopeKey = null;
     this.remotePluginCatalog = [];
     this.debugCatalogOrganizations = [];
+    this.debugCatalogOrganizationsLoaded = false;
     this.activeOrganizationId = null;
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
@@ -3382,7 +3409,8 @@ export class SeedRuntime {
     if (
       session.user.displayName === user.displayName &&
       session.user.username === user.username &&
-      session.user.avatarDataUrl === user.avatarDataUrl
+      session.user.avatarDataUrl === user.avatarDataUrl &&
+      session.user.role === user.role
     )
       return;
     await this.store.setCloudSession({ ...session, user });
@@ -3546,8 +3574,8 @@ export class SeedRuntime {
     const session = this.store.cloudSession();
     if (!session) throw new Error('请先登录 MotusAI Cloud 账号。');
     if (rejectedToken && session.accessToken !== rejectedToken) return session.accessToken;
-    if (!rejectedToken && Date.parse(session.accessExpiresAt) > Date.now() + 30_000) return session.accessToken;
     if (this.cloudRefreshPromise) return this.cloudRefreshPromise;
+    if (!rejectedToken && Date.parse(session.accessExpiresAt) > Date.now() + 30_000) return session.accessToken;
     const refresh = this.refreshCloudAccessToken(session);
     this.cloudRefreshPromise = refresh;
     try {
@@ -3572,6 +3600,7 @@ export class SeedRuntime {
     } catch (error) {
       if (cloudSessionWasRejected(error) && this.store.cloudSession()?.refreshToken === session.refreshToken) {
         await this.store.clearCloudSession();
+        this.bumpCloudSessionGeneration();
         this.user = undefined;
         this.cloudResources.reset();
         this.announcements.clear();
@@ -3579,6 +3608,7 @@ export class SeedRuntime {
         this.errorTelemetry.clear();
         this.authStatus = { status: 'signed_out' };
         this.entitlementExpiresAt = 0;
+        this.entitlementsLoadedScopeKey = null;
         await this.applyExpiredEntitlements();
         void this.currentDistribution(true, { anonymous: true }).catch(() => undefined);
         await this.publishSnapshot();
@@ -3597,7 +3627,9 @@ export class SeedRuntime {
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
+    this.entitlementsLoadedScopeKey = null;
     this.debugCatalogOrganizations = [];
+    this.debugCatalogOrganizationsLoaded = false;
     this.activeOrganizationId = null;
     this.userOwnOrganizationId = null;
     this.userOwnOrganizationProbedForUserId = null;
@@ -3625,7 +3657,8 @@ export class SeedRuntime {
       await this.publishSnapshot();
     }
     try {
-      await this.readInstalledEntitlements();
+      const committed = await this.readInstalledEntitlements();
+      if (committed === false) return;
       this.installedPluginsStatus = 'ready';
       if (initial && this.pluginCatalogStatus === 'ready') this.updatePluginsAfterStartup();
     } catch (error) {
@@ -3726,15 +3759,31 @@ export class SeedRuntime {
     }
   }
 
-  private async resolveStaffActiveOrganizationBeforeCatalog(): Promise<void> {
-    if (!this.isPlatformStaff() || !this.user) return;
+  private async resolveStaffActiveOrganizationBeforeCatalog(
+    options?: { organizationsLoaded?: boolean },
+  ): Promise<{ orgChanged: boolean }> {
+    if (!this.isPlatformStaff() || !this.user) return { orgChanged: false };
+    const sessionUserId = this.user.id;
+    const sessionGeneration = this.currentCloudSessionGeneration();
     const distribution = await this.currentDistribution();
+    if (!this.isSameCloudSession(sessionUserId, sessionGeneration)) return { orgChanged: false };
     const availableOrgs = this.debugCatalogOrganizations ?? [];
-    const availableIds = new Set(availableOrgs.map((org) => org.id));
     const savedRaw =
       typeof this.store.activeOrganizationId === 'function'
-        ? this.store.activeOrganizationId(this.user.id)
+        ? this.store.activeOrganizationId(sessionUserId)
         : null;
+    if (options?.organizationsLoaded === false) {
+      // Never wipe a known or saved activeOrganizationId when /debug-organizations fails,
+      // otherwise subsequent staff catalog/entitlement requests omit debug_org_id and leak all orgs.
+      if (this.activeOrganizationId) return { orgChanged: false };
+      if (savedRaw) {
+        this.activeOrganizationId = savedRaw;
+        await this.syncWorkbenchScope();
+        return { orgChanged: true };
+      }
+      if (availableOrgs.length === 0) return { orgChanged: false };
+    }
+    const availableIds = new Set(availableOrgs.map((org) => org.id));
     const savedOrgId = savedRaw && availableIds.has(savedRaw) ? savedRaw : null;
 
     const hasExplicitMembershipInfo = availableOrgs.some((org) => typeof org.isMember === 'boolean');
@@ -3753,10 +3802,10 @@ export class SeedRuntime {
     if (hasExplicitMembershipInfo && memberOrgs.length === 0) {
       // Zero-org staff must never migrate unscoped legacy workbenches/plugins into a client organization.
       this.userOwnOrganizationId = null;
-      this.userOwnOrganizationProbedForUserId = this.user.id;
+      this.userOwnOrganizationProbedForUserId = sessionUserId;
     } else {
       const needsOwnOrgProbe =
-        this.userOwnOrganizationProbedForUserId !== this.user.id &&
+        this.userOwnOrganizationProbedForUserId !== sessionUserId &&
         (!savedOrgId || hasUnmigratedBarePlugin || !workbenchMigratedAt);
 
       if (needsOwnOrgProbe && distribution.market_url) {
@@ -3764,7 +3813,7 @@ export class SeedRuntime {
           const accessToken = await this.cloudAccessToken();
           const requestIds = Array.from(new Set(installed.map((plugin) => basePackageIdOf(plugin.id))));
           const probeResult = await this.fetchEntitlementsRaw(distribution.market_url, accessToken, requestIds);
-          if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+          if (!this.isSameCloudSession(sessionUserId, sessionGeneration)) return { orgChanged: false };
           const connectorBaseIds = new Set<string>();
           for (const plugin of this.runtimePlugins ?? []) {
             const caps = this.pluginCapabilityCatalog?.capabilities?.(plugin) ?? [];
@@ -3813,7 +3862,7 @@ export class SeedRuntime {
           const resolvedOwnOrgId =
             workbenchCloudOrgId ?? multiGrantOrgId ?? firstOwnOrgId ?? (hasExplicitMembershipInfo ? (memberOrgs[0]?.id ?? null) : null);
           this.userOwnOrganizationId = resolvedOwnOrgId;
-          this.userOwnOrganizationProbedForUserId = this.user.id;
+          this.userOwnOrganizationProbedForUserId = sessionUserId;
           if (resolvedOwnOrgId) {
             await this.runLegacyOrgPluginMigrations(installed, primaryOrgIdByPackageId);
             await this.runLegacyWorkbenchOrgMigration(resolvedOwnOrgId);
@@ -3823,6 +3872,8 @@ export class SeedRuntime {
         }
       }
     }
+
+    if (!this.isSameCloudSession(sessionUserId, sessionGeneration)) return { orgChanged: false };
 
     const currentIfAvailable =
       this.activeOrganizationId && availableIds.has(this.activeOrganizationId) ? this.activeOrganizationId : null;
@@ -3835,7 +3886,7 @@ export class SeedRuntime {
       availableOrgs.find((org) => org.id === nextOrgId)?.name?.trim() || null;
     const savedOrgName =
       typeof this.store.activeOrganizationName === 'function'
-        ? this.store.activeOrganizationName(this.user.id)
+        ? this.store.activeOrganizationName(sessionUserId)
         : null;
     if (
       nextOrgId &&
@@ -3843,18 +3894,35 @@ export class SeedRuntime {
       ((!currentIfAvailable && nextOrgId !== savedOrgId) ||
         (nextOrgId === savedOrgId && Boolean(resolvedOrgName) && resolvedOrgName !== savedOrgName))
     ) {
-      await this.store.setActiveOrganizationId(this.user.id, nextOrgId, resolvedOrgName);
+      await this.store.setActiveOrganizationId(sessionUserId, nextOrgId, resolvedOrgName);
     }
     if (orgChanged) {
       await this.syncWorkbenchScope();
     }
+    return { orgChanged };
   }
 
-  private async readInstalledEntitlements() {
+  private async readInstalledEntitlements(): Promise<boolean> {
+    const seq = (this.entitlementsRefreshSequence ?? 0) + 1;
+    this.entitlementsRefreshSequence = seq;
     const distribution = await this.currentDistribution();
     if (!distribution.market_url || !this.user) {
       await this.applyExpiredEntitlements();
-      return;
+      return false;
+    }
+    const sessionUserId = this.user.id;
+    const sessionGeneration = this.currentCloudSessionGeneration();
+    if (this.isPlatformStaff() && !this.activeOrganizationId && !this.debugCatalogOrganizationsLoaded) {
+      await this.ensureStaffActiveOrganizationBeforeEntitlements();
+      if (
+        (this.entitlementsRefreshSequence ?? 0) !== seq ||
+        !this.isSameCloudSession(sessionUserId, sessionGeneration)
+      ) {
+        return false;
+      }
+      if (this.isPlatformStaff() && !this.activeOrganizationId && !this.debugCatalogOrganizationsLoaded) {
+        throw new Error('无法读取可用组织列表，暂不能确认插件使用权限。');
+      }
     }
     const installed = await this.pluginInstaller.listInstalled();
     const devEntries = this.developmentPlugins
@@ -3867,7 +3935,14 @@ export class SeedRuntime {
     const requestPluginIds = Array.from(
       new Set([...installed.map((plugin) => basePackageIdOf(plugin.id)), ...devBaseIdSet]),
     );
-    const staffDebugOrgId = this.isPlatformStaff() ? this.activeOrganizationId : null;
+    const isStaff = this.isPlatformStaff();
+    const staffDebugOrgId = isStaff ? (this.activeOrganizationId ?? null) : null;
+    const isStale = () =>
+      (this.entitlementsRefreshSequence ?? 0) !== seq ||
+      !this.isSameCloudSession(sessionUserId, sessionGeneration) ||
+      this.isPlatformStaff() !== isStaff ||
+      (isStaff && (this.activeOrganizationId ?? null) !== staffDebugOrgId);
+    if (isStale()) return false;
     const accessToken = await this.cloudAccessToken();
     const result = await this.fetchEntitlementsRaw(
       distribution.market_url,
@@ -3875,7 +3950,7 @@ export class SeedRuntime {
       requestPluginIds,
       staffDebugOrgId,
     );
-    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+    if (isStale()) return false;
     const previousSignatures = new Map(
       [...(this.pluginManagedEntitlements?.entries() ?? [])].map(([id, entry]) => [id, entry.signature]),
     );
@@ -3924,7 +3999,7 @@ export class SeedRuntime {
           : [];
       for (const grant of grants) {
         if (staffDebugOrgId && grant.managed_config.organization_id !== staffDebugOrgId) continue;
-        if (!this.isPlatformStaff() && !detectedNonStaffOrgId) {
+        if (!isStaff && !detectedNonStaffOrgId) {
           detectedNonStaffOrgId = grant.managed_config.organization_id;
           detectedNonStaffOrgName =
             grant.managed_config.organization_name?.trim() ||
@@ -3960,7 +4035,7 @@ export class SeedRuntime {
             ? previous.iconDarkDataUrl
             : await this.privateCatalogIcon(nextIconDarkUrl, accessToken)
           : undefined;
-        if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+        if (isStale()) return false;
         nextManaged.set(instanceId, {
           organizationId: grant.managed_config.organization_id,
           organizationName: grant.managed_config.organization_name,
@@ -3977,7 +4052,7 @@ export class SeedRuntime {
       }
     }
     let migratedAny = false;
-    if (!this.isPlatformStaff()) {
+    if (!isStaff) {
       this.userOwnOrganizationId = detectedNonStaffOrgId;
       const scopeChanged = (this.activeOrganizationId ?? null) !== detectedNonStaffOrgId;
       this.activeOrganizationId = detectedNonStaffOrgId;
@@ -3987,7 +4062,7 @@ export class SeedRuntime {
           detectedNonStaffOrgName ||
           (resolvedOrg && resolvedOrg.name !== resolvedOrg.id ? resolvedOrg.name : null);
         await this.store.setActiveOrganizationId(
-          this.user.id,
+          sessionUserId,
           detectedNonStaffOrgId,
           resolvedOrgName,
         );
@@ -4002,8 +4077,9 @@ export class SeedRuntime {
     } else if (!staffDebugOrgId) {
       migratedAny = await this.runLegacyOrgPluginMigrations(installed, primaryOrgIdByPackageId);
     }
-    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+    if (isStale()) return false;
     const effectiveInstalled = migratedAny ? await this.pluginInstaller.listInstalled() : installed;
+    if (isStale()) return false;
     const runtimeChanged = entitlementRefreshChangesRuntime(
       effectiveInstalled,
       this.authorizedInstalledPluginIds,
@@ -4031,15 +4107,18 @@ export class SeedRuntime {
     });
     const shouldReload = migratedAny || runtimeChanged || effectiveManagedChanged;
     await this.pluginInstaller.syncEntitlements(result.items);
+    if (isStale()) return false;
     this.authorizedInstalledPluginIds.clear();
     for (const id of nextAuthorized) this.authorizedInstalledPluginIds.add(id);
     this.pluginManagedEntitlements.clear();
     for (const [id, entry] of nextManaged) this.pluginManagedEntitlements.set(id, entry);
     this.entitlementExpiresAt = Date.now() + 5 * 60_000;
+    this.entitlementsLoadedScopeKey = this.currentEntitlementsScopeKey();
     // A routine renewal must not restart plugins or abort their active Cloud streams.
     if (shouldReload) {
       await this.reloadPlugins();
     }
+    return true;
   }
 
   obsidianPluginStatus(force: boolean) {
@@ -4112,6 +4191,10 @@ export class SeedRuntime {
   private async reconcileDistributionState() {
     this.refreshObsidianPluginVersion();
     if (this.user) this.emit({ type: 'experience.articles.changed' });
+    if (this.startupCloudStateInFlight) {
+      await this.startupCloudStateInFlight;
+      return;
+    }
     await this.currentDistribution(true);
     if (this.user)
       await Promise.all([
@@ -4345,6 +4428,34 @@ export class SeedRuntime {
     return this.user?.role === 'admin' || this.user?.role === 'developer';
   }
 
+  private currentCloudSessionGeneration(): number {
+    return this.cloudSessionGeneration ?? 0;
+  }
+
+  private bumpCloudSessionGeneration(): void {
+    this.cloudSessionGeneration = this.currentCloudSessionGeneration() + 1;
+  }
+
+  private isSameCloudSession(userId: string, sessionGeneration: number): boolean {
+    if (!this.user || this.user.id !== userId) return false;
+    if (this.currentCloudSessionGeneration() !== sessionGeneration) return false;
+    return typeof this.store?.cloudSession === 'function' ? Boolean(this.store.cloudSession()) : true;
+  }
+
+  private currentEntitlementsScopeKey(): string | null {
+    if (!this.user?.id) return null;
+    const isStaff = this.isPlatformStaff();
+    const orgScope = isStaff ? (this.activeOrganizationId ?? '') : '';
+    return `${this.user.id}:${isStaff ? 'staff' : 'user'}:${orgScope}`;
+  }
+
+  private async ensureStaffActiveOrganizationBeforeEntitlements(): Promise<void> {
+    if (!this.isPlatformStaff() || !this.user) return;
+    if (this.activeOrganizationId) return;
+    const organizationsLoaded = await this.readDebugCatalogOrganizations().catch(() => false);
+    await this.resolveStaffActiveOrganizationBeforeCatalog({ organizationsLoaded });
+  }
+
   private async restoreActiveOrganizationScope(userId: string): Promise<void> {
     const savedOrgId =
       typeof this.store.activeOrganizationId === 'function'
@@ -4391,27 +4502,36 @@ export class SeedRuntime {
     return { id: activeId, name: activeId };
   }
 
-  private async readDebugCatalogOrganizations(): Promise<void> {
+  private async readDebugCatalogOrganizations(): Promise<boolean> {
     if (!this.isPlatformStaff()) {
       this.debugCatalogOrganizations = [];
-      return;
+      this.debugCatalogOrganizationsLoaded = false;
+      return false;
     }
     const distribution = await this.currentDistribution();
-    if (!distribution.market_url || !this.user) return;
+    const sessionUserId = this.user?.id;
+    const sessionGeneration = this.currentCloudSessionGeneration();
+    if (!distribution.market_url || !sessionUserId) return false;
     const accessToken = await this.cloudAccessToken();
     const response = await fetch(pluginDebugOrganizationsV2Url(distribution.market_url), {
       headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
       redirect: 'error',
     });
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const parsed = seedDebugOrganizationsResponseSchema.parse(await response.json());
-    if (!this.user || this.store.cloudSession()?.accessToken !== accessToken) return;
+    if (!this.isSameCloudSession(sessionUserId, sessionGeneration)) return false;
     this.debugCatalogOrganizations = parsed.items;
+    this.debugCatalogOrganizationsLoaded = true;
+    return true;
   }
 
   private async fetchPluginCatalog(search = '', cursor?: string): Promise<SeedCatalogPage> {
     const distribution = await this.currentDistribution();
     if (!distribution.market_url) throw new Error('客户端尚未配置插件市场。');
+    const requestedUserId = this.user?.id ?? null;
+    const requestedSessionGeneration = this.currentCloudSessionGeneration();
+    const requestedIsStaff = this.isPlatformStaff();
+    const requestedOrgId = requestedIsStaff ? (this.activeOrganizationId ?? null) : null;
     const query = new URLSearchParams({
       platform: process.platform,
       architecture: process.arch,
@@ -4420,8 +4540,8 @@ export class SeedRuntime {
     if (search.trim()) query.set('query', search.trim());
     query.set('client_version', app.getVersion());
     if (cursor) query.set('cursor', cursor);
-    if (this.isPlatformStaff() && this.activeOrganizationId) {
-      query.set('debug_org_id', this.activeOrganizationId);
+    if (requestedIsStaff && requestedOrgId) {
+      query.set('debug_org_id', requestedOrgId);
     }
     const catalogUrl = pluginCatalogV2Url(distribution.market_url);
     for (const [key, value] of query) catalogUrl.searchParams.set(key, value);
@@ -4528,46 +4648,115 @@ export class SeedRuntime {
       }
     }
     const visibleItems = filterRetiredCatalogPlugins(items);
-    for (const plugin of visibleItems) this.verifiedCatalogPlugins.set(plugin.id, plugin);
+    const sameScope =
+      (this.user?.id ?? null) === requestedUserId &&
+      this.currentCloudSessionGeneration() === requestedSessionGeneration &&
+      this.isPlatformStaff() === requestedIsStaff &&
+      (!requestedIsStaff || (this.activeOrganizationId ?? null) === requestedOrgId);
+    if (sameScope) {
+      for (const plugin of visibleItems) this.verifiedCatalogPlugins.set(plugin.id, plugin);
+    }
     return { items: visibleItems, ...(parsed.next_cursor ? { nextCursor: parsed.next_cursor } : {}) };
   }
 
-  async refreshPluginCatalog(options: { refreshEntitlements?: boolean } = {}) {
+  async refreshPluginCatalog(options: { refreshEntitlements?: boolean } = {}): Promise<SeedCatalogPlugin[]> {
+    const seq = (this.catalogRefreshSequence ?? 0) + 1;
+    this.catalogRefreshSequence = seq;
     this.pluginCatalogStatus = 'loading';
     this.pluginCatalogError = undefined;
     await this.publishSnapshot();
-    try {
-      return await this.readPluginCatalog(options);
-    } catch (error) {
-      this.pluginCatalogStatus = 'error';
-      this.pluginCatalogError = error instanceof Error ? error.message : String(error);
-      throw error;
-    } finally {
-      await this.publishSnapshot();
-    }
+    let run!: Promise<SeedCatalogPlugin[]>;
+    run = (async (): Promise<SeedCatalogPlugin[]> => {
+      let items: SeedCatalogPlugin[] | undefined;
+      let caughtError: unknown;
+      let failed = false;
+      try {
+        items = await this.readPluginCatalog(options, seq);
+      } catch (error) {
+        failed = true;
+        caughtError = error;
+        if ((this.catalogRefreshSequence ?? 0) === seq) {
+          this.pluginCatalogStatus = 'error';
+          this.pluginCatalogError = error instanceof Error ? error.message : String(error);
+        }
+      } finally {
+        if (this.activeCatalogRefreshPromise === run) {
+          this.activeCatalogRefreshPromise = null;
+        }
+        if ((this.catalogRefreshSequence ?? 0) === seq) {
+          await this.publishSnapshot();
+        }
+      }
+      if ((this.catalogRefreshSequence ?? 0) !== seq) {
+        const latest = this.activeCatalogRefreshPromise;
+        if (latest && latest !== run) return await latest;
+        return this.remotePluginCatalog;
+      }
+      if (failed) throw caughtError;
+      return items!;
+    })();
+    this.activeCatalogRefreshPromise = run;
+    return await run;
   }
 
-  private async readPluginCatalog(options: { refreshEntitlements?: boolean }) {
+  private async readPluginCatalog(options: { refreshEntitlements?: boolean }, seq?: number) {
+    const isSuperseded = () => seq !== undefined && (this.catalogRefreshSequence ?? 0) !== seq;
+    const expectedUserId = this.user?.id ?? null;
+    const expectedSessionGeneration = this.currentCloudSessionGeneration();
+    const isSessionLost = () =>
+      (this.user?.id ?? null) !== expectedUserId ||
+      this.currentCloudSessionGeneration() !== expectedSessionGeneration;
+
+    let staffOrgChanged = false;
     if (this.isPlatformStaff()) {
-      await this.readDebugCatalogOrganizations().catch(() => undefined);
-      await this.resolveStaffActiveOrganizationBeforeCatalog();
+      const organizationsLoaded = await this.readDebugCatalogOrganizations().catch(() => false);
+      if (isSuperseded() || isSessionLost()) return this.remotePluginCatalog;
+      const resolved = await this.resolveStaffActiveOrganizationBeforeCatalog({ organizationsLoaded });
+      if (isSuperseded() || isSessionLost()) return this.remotePluginCatalog;
+      staffOrgChanged = resolved.orgChanged;
+      if (
+        !organizationsLoaded &&
+        !this.activeOrganizationId &&
+        (this.debugCatalogOrganizations?.length ?? 0) === 0
+      ) {
+        throw new Error('无法读取可用组织列表，请稍后重试。');
+      }
     } else {
       this.debugCatalogOrganizations = [];
+      this.debugCatalogOrganizationsLoaded = false;
     }
+
+    const expectedIsStaff = this.isPlatformStaff();
+    const expectedOrgId = expectedIsStaff ? (this.activeOrganizationId ?? null) : null;
+    const isStale = () =>
+      isSuperseded() ||
+      isSessionLost() ||
+      this.isPlatformStaff() !== expectedIsStaff ||
+      (expectedIsStaff && (this.activeOrganizationId ?? null) !== expectedOrgId);
+
     const items: SeedCatalogPlugin[] = [];
     const visited = new Set<string>();
     let cursor: string | undefined;
     while (true) {
       const page = await this.fetchPluginCatalog('', cursor);
+      if (isStale()) return this.remotePluginCatalog;
       items.push(...page.items);
       if (!page.nextCursor) break;
       if (visited.has(page.nextCursor)) throw new Error('Seed Cloud 插件目录分页游标重复。');
       visited.add(page.nextCursor);
       cursor = page.nextCursor;
     }
+    const expectedEntitlementsScopeKey = this.currentEntitlementsScopeKey();
+    const shouldRefreshEntitlements =
+      options.refreshEntitlements !== false ||
+      staffOrgChanged ||
+      (expectedIsStaff &&
+        Boolean(expectedOrgId) &&
+        (this.entitlementsLoadedScopeKey ?? null) !== expectedEntitlementsScopeKey);
     // Entitlement refresh publishes snapshots too. Keep the previous catalog until installed
     // identities/icons are ready, so new cards cannot briefly classify every plugin as uninstalled.
-    if (options.refreshEntitlements !== false) await this.refreshInstalledEntitlements();
+    if (shouldRefreshEntitlements) await this.refreshInstalledEntitlements();
+    if (isStale()) return this.remotePluginCatalog;
     this.verifiedCatalogPlugins.clear();
     for (const plugin of items) this.verifiedCatalogPlugins.set(plugin.id, plugin);
     this.remotePluginCatalog = items;
@@ -4594,7 +4783,9 @@ export class SeedRuntime {
     }
     if (nextId === (this.activeOrganizationId ?? null)) return;
     const previousOrgId = this.activeOrganizationId ?? null;
+    const previousEntitlementsScopeKey = this.entitlementsLoadedScopeKey ?? null;
     this.activeOrganizationId = nextId;
+    this.entitlementsLoadedScopeKey = null;
     this.workbenchDatasetCatalogCache = null;
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
@@ -4604,6 +4795,9 @@ export class SeedRuntime {
       await this.refreshPluginCatalog({ refreshEntitlements: true });
     } catch (error) {
       this.activeOrganizationId = previousOrgId;
+      if (this.entitlementsLoadedScopeKey === null) {
+        this.entitlementsLoadedScopeKey = previousEntitlementsScopeKey;
+      }
       this.workbenchDatasetCatalogCache = null;
       await this.syncWorkbenchScope().catch(() => undefined);
       await this.publishSnapshot().catch(() => undefined);
@@ -4646,7 +4840,21 @@ export class SeedRuntime {
   async loadMorePluginCatalog() {
     const cursor = this.remotePluginCatalogNextCursor;
     if (!cursor) return this.remotePluginCatalog;
+    const expectedUserId = this.user?.id ?? null;
+    const expectedSessionGeneration = this.currentCloudSessionGeneration();
+    const expectedIsStaff = this.isPlatformStaff();
+    const expectedOrgId = expectedIsStaff ? (this.activeOrganizationId ?? null) : null;
+    const expectedRevision = this.remotePluginCatalogRevision;
     const page = await this.fetchPluginCatalog('', cursor);
+    if (
+      (this.user?.id ?? null) !== expectedUserId ||
+      this.currentCloudSessionGeneration() !== expectedSessionGeneration ||
+      this.remotePluginCatalogRevision !== expectedRevision ||
+      this.isPlatformStaff() !== expectedIsStaff ||
+      (expectedIsStaff && (this.activeOrganizationId ?? null) !== expectedOrgId)
+    ) {
+      return this.remotePluginCatalog;
+    }
     const known = new Set(this.remotePluginCatalog.map((plugin) => plugin.id));
     this.remotePluginCatalog = [...this.remotePluginCatalog, ...page.items.filter((plugin) => !known.has(plugin.id))];
     this.remotePluginCatalogNextCursor = page.nextCursor ?? null;
@@ -4654,7 +4862,10 @@ export class SeedRuntime {
     return this.remotePluginCatalog;
   }
 
-  searchPluginCatalog(query: string, cursor?: string) {
+  async searchPluginCatalog(query: string, cursor?: string) {
+    if (this.isPlatformStaff() && !this.activeOrganizationId && !this.debugCatalogOrganizationsLoaded) {
+      await this.ensureStaffActiveOrganizationBeforeEntitlements();
+    }
     return this.fetchPluginCatalog(query, cursor);
   }
 

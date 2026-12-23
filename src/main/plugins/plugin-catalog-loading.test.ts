@@ -16,6 +16,12 @@ function setup() {
     publishSnapshot: vi.fn(async () => {}),
     fetchPluginCatalog: vi.fn(async () => ({ items: [] as SeedCatalogPlugin[] })),
     refreshInstalledEntitlements: vi.fn(async () => {}),
+    emit: vi.fn(),
+    experienceTipsRouter: { reset: vi.fn() },
+    meetingManager: {
+      notifyExportersChanged: vi.fn(),
+      refreshVoiceprintDirectory: vi.fn(async () => {}),
+    },
   })
   return runtime
 }
@@ -1789,5 +1795,623 @@ describe('Runtime plugin catalog loading', () => {
     await pending
     expect(settled).toBe(true)
     expect(syncCatalog).toHaveBeenCalledOnce()
+  })
+
+  it('waits on in-flight token refresh and never drops debug organizations or wipes activeOrganizationId during token rotation', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    let finishRefresh!: (token: string) => void
+    let currentSession = {
+      accessToken: 'token-old',
+      refreshToken: 'refresh-1',
+      accessExpiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      refreshExpiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+      user: { id: 'u-dev', displayName: 'Dev', username: 'dev', role: 'developer' as const },
+    }
+    const runtime = setup()
+    const inFlightRefresh = new Promise<string>((resolve) => {
+      finishRefresh = (token) => {
+        currentSession = { ...currentSession, accessToken: token }
+        resolve(token)
+      }
+    })
+    const seenDebugOrgAuthHeaders: string[] = []
+    const fetchStub = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString()
+      if (url.endsWith('/debug-organizations')) {
+        const headers = init?.headers as Record<string, string> | undefined
+        seenDebugOrgAuthHeaders.push(headers?.Authorization ?? '')
+        // Simulate another token rotation happening while /debug-organizations is in flight
+        currentSession = { ...currentSession, accessToken: 'token-rotated-mid-flight' }
+        return new Response(
+          JSON.stringify({
+            items: [
+              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1, is_member: true },
+              { id: orgB, name: 'Sinno', slug: 'sinno', granted_plugin_count: 1, is_member: false },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      Object.assign(runtime, {
+        user: currentSession.user,
+        cloudRefreshPromise: inFlightRefresh,
+        debugCatalogOrganizations: [],
+        activeOrganizationId: orgA,
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        store: {
+          cloudSession: () => currentSession,
+          activeOrganizationId: () => orgA,
+        },
+      })
+
+      const readDebugOrgs = Reflect.get(runtime, 'readDebugCatalogOrganizations').bind(runtime) as () => Promise<boolean>
+      const pending = readDebugOrgs()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      // Must wait for the in-flight refresh rather than issuing /debug-organizations with token-old
+      expect(seenDebugOrgAuthHeaders).toEqual([])
+
+      finishRefresh('token-fresh')
+      const loaded = await pending
+      expect(loaded).toBe(true)
+      expect(seenDebugOrgAuthHeaders).toEqual(['Bearer token-fresh'])
+      expect(Reflect.get(runtime, 'debugCatalogOrganizations')).toHaveLength(2)
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('preserves saved activeOrganizationId when /debug-organizations fails and refuses unscoped staff catalog fetch when no org is known', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const requestedPluginUrls: string[] = []
+    const fetchStub = vi.fn(async (input: string | URL) => {
+      const url = input.toString()
+      if (url.endsWith('/debug-organizations')) {
+        return new Response('Service Unavailable', { status: 503 })
+      }
+      if (url.includes('/plugins?')) {
+        requestedPluginUrls.push(url)
+        return new Response(JSON.stringify({ items: [], next_cursor: null }), { status: 200 })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      // Case 1: activeOrganizationId was restored from store -> /debug-organizations fails -> MUST keep orgA and send debug_org_id
+      const runtimeWithSaved = setup()
+      Object.assign(runtimeWithSaved, {
+        user: { id: 'u-dev', displayName: 'Dev', role: 'developer' },
+        debugCatalogOrganizations: [],
+        activeOrganizationId: orgA,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => orgA,
+        },
+        pluginInstaller: { listInstalled: vi.fn(async () => []), syncEntitlements: vi.fn(async () => {}) },
+        updatePluginsAfterStartup: vi.fn(),
+      })
+      Reflect.deleteProperty(runtimeWithSaved, 'fetchPluginCatalog')
+
+      await runtimeWithSaved.refreshPluginCatalog({ refreshEntitlements: false })
+      expect(Reflect.get(runtimeWithSaved, 'activeOrganizationId')).toBe(orgA)
+      expect(requestedPluginUrls).toHaveLength(1)
+      expect(requestedPluginUrls[0]).toContain(`debug_org_id=${orgA}`)
+
+      // Case 2: activeOrganizationId is null and no saved org -> /debug-organizations fails -> MUST throw instead of fetching all orgs
+      requestedPluginUrls.length = 0
+      const runtimeWithoutSaved = setup()
+      Object.assign(runtimeWithoutSaved, {
+        user: { id: 'u-dev', displayName: 'Dev', role: 'developer' },
+        debugCatalogOrganizations: [],
+        activeOrganizationId: null,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => null,
+        },
+        pluginInstaller: { listInstalled: vi.fn(async () => []), syncEntitlements: vi.fn(async () => {}) },
+        updatePluginsAfterStartup: vi.fn(),
+      })
+      Reflect.deleteProperty(runtimeWithoutSaved, 'fetchPluginCatalog')
+
+      await expect(runtimeWithoutSaved.refreshPluginCatalog({ refreshEntitlements: false })).rejects.toThrow('可用组织')
+      expect(requestedPluginUrls).toEqual([])
+      expect(Reflect.get(runtimeWithoutSaved, 'pluginCatalogStatus')).toBe('error')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('prevents a slower earlier catalog or entitlement refresh from overwriting a newer organization scope', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const instanceA = `com.motusai.gateway.org-${orgA}`
+    const instanceB = `com.motusai.gateway.org-${orgB}`
+
+    let resolveSlowOrgACatalog!: () => void
+    let resolveSlowOrgAEntitlements!: () => void
+
+    const makeCatalogPayload = (orgId: string, orgName: string) => ({
+      items: [
+        {
+          plugin_id: 'com.motusai.gateway',
+          kind: 'plugin',
+          visibility: 'organization',
+          organization: { id: orgId, name: orgName },
+          organizations: [
+            {
+              id: orgId,
+              name: orgName,
+              display_name: `${orgName} Gateway`,
+              description: `${orgName} desc`,
+              plugin_name: { en_US: `${orgName} Gateway`, zh_Hans: `${orgName} Gateway` },
+              plugin_description: { en_US: `${orgName} desc`, zh_Hans: `${orgName} desc` },
+            },
+          ],
+          name: { en_US: `${orgName} Gateway`, zh_Hans: `${orgName} Gateway` },
+          description: { en_US: `${orgName} desc`, zh_Hans: `${orgName} desc` },
+          labels: ['utilities'],
+          publisher_id: 'motusai',
+          publisher_type: 'official',
+          latest_version: '1.0.0',
+          package_sha256: 'a'.repeat(64),
+          package_size: 10,
+          api_version: '2',
+          min_seed_version: '0.3.0',
+          runtime_kind: 'native-host',
+          permissions: [],
+          capabilities: [],
+          compatible: true,
+          published_at: '2026-12-11T00:00:00.000Z',
+          icon_url: null,
+          icon_dark_url: null,
+          download_url: 'https://cloud.example.com/dl.seedpkg',
+          platform: process.platform === 'win32' || process.platform === 'linux' ? process.platform : 'darwin',
+          architecture: process.arch === 'x64' ? 'x64' : 'arm64',
+        },
+      ],
+      next_cursor: null,
+    })
+
+    const makeEntitlementPayload = (orgId: string, orgName: string) => ({
+      items: [
+        {
+          plugin_id: 'com.motusai.gateway',
+          visibility: 'organization',
+          authorized: true,
+          organization: { id: orgId, name: orgName },
+          managed_config: {
+            organization_id: orgId,
+            organization_name: orgName,
+            revision: `rev-${orgName}`,
+            values: { origin: `https://${orgName}.example.com` },
+          },
+          organization_grants: [
+            {
+              organization: { id: orgId, name: orgName },
+              managed_config: {
+                organization_id: orgId,
+                organization_name: orgName,
+                revision: `rev-${orgName}`,
+                values: { origin: `https://${orgName}.example.com` },
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    const fetchStub = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString()
+      if (url.endsWith('/debug-organizations')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1, is_member: true },
+              { id: orgB, name: 'Sinno', slug: 'sinno', granted_plugin_count: 1, is_member: false },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/plugins?')) {
+        const debugOrgId = new URL(url).searchParams.get('debug_org_id')
+        if (debugOrgId === orgA) {
+          await new Promise<void>((resolve) => {
+            resolveSlowOrgACatalog = resolve
+          })
+          return new Response(JSON.stringify(makeCatalogPayload(orgA, 'AGIMX')), { status: 200 })
+        }
+        return new Response(JSON.stringify(makeCatalogPayload(orgB, 'Sinno')), { status: 200 })
+      }
+      if (url.endsWith('/entitlements')) {
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as { debug_org_id?: string }) : {}
+        if (body.debug_org_id === orgA) {
+          await new Promise<void>((resolve) => {
+            resolveSlowOrgAEntitlements = resolve
+          })
+          return new Response(JSON.stringify(makeEntitlementPayload(orgA, 'AGIMX')), { status: 200 })
+        }
+        return new Response(JSON.stringify(makeEntitlementPayload(orgB, 'Sinno')), { status: 200 })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const runtime = setup()
+      Object.assign(runtime, {
+        user: { id: 'u-admin', displayName: 'Admin', role: 'admin' },
+        debugCatalogOrganizations: [
+          { id: orgA, name: 'AGIMX', slug: 'agimx', grantedPluginCount: 1, isMember: true },
+          { id: orgB, name: 'Sinno', slug: 'sinno', grantedPluginCount: 1, isMember: false },
+        ],
+        debugCatalogOrganizationsLoaded: true,
+        activeOrganizationId: orgA,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        workbenchRuntime: { setScope: vi.fn(async () => true), call: vi.fn(async () => ({ manifest: { apps: [] } })) },
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => orgA,
+          setActiveOrganizationId: vi.fn(async () => {}),
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+        },
+        pluginInstaller: {
+          listInstalled: vi.fn(async () => [
+            { id: instanceA, version: '1.0.0', visibility: 'organization' },
+            { id: instanceB, version: '1.0.0', visibility: 'organization' },
+          ]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        updatePluginsAfterStartup: vi.fn(),
+        reloadPlugins: vi.fn(async () => {}),
+      })
+      Reflect.deleteProperty(runtime, 'fetchPluginCatalog')
+      Reflect.deleteProperty(runtime, 'refreshInstalledEntitlements')
+
+      // Start slow orgA catalog refresh and slow orgA entitlement refresh
+      const slowCatalog = runtime.refreshPluginCatalog({ refreshEntitlements: false })
+      const slowEntitlements = (
+        Reflect.get(runtime, 'refreshInstalledEntitlements').bind(runtime) as () => Promise<void>
+      )()
+      await vi.waitFor(() => {
+        expect(resolveSlowOrgACatalog).toBeTypeOf('function')
+        expect(resolveSlowOrgAEntitlements).toBeTypeOf('function')
+      })
+
+      // Switch to orgB — completes quickly
+      await runtime.setActiveOrganization(orgB)
+      expect((Reflect.get(runtime, 'remotePluginCatalog') as SeedCatalogPlugin[]).map((p) => p.id)).toEqual([instanceB])
+      expect(Array.from(Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>)).toEqual([instanceB])
+
+      // Now slow orgA catalog & entitlement responses arrive late — MUST NOT overwrite orgB
+      resolveSlowOrgACatalog()
+      resolveSlowOrgAEntitlements()
+      await Promise.all([slowCatalog, slowEntitlements])
+
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgB)
+      expect((Reflect.get(runtime, 'remotePluginCatalog') as SeedCatalogPlugin[]).map((p) => p.id)).toEqual([instanceB])
+      expect(Array.from(Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>)).toEqual([instanceB])
+      expect(Reflect.get(runtime, 'pluginCatalogStatus')).toBe('ready')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('locks staff into a single organization before startup entitlements and skips duplicate reconcile while startup is in flight', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const instanceA = `com.motusai.gateway.org-${orgA}`
+    const entitlementBodies: Array<Record<string, unknown>> = []
+    const pluginUrls: string[] = []
+    const fetchStub = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString()
+      if (url.endsWith('/debug-organizations')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              { id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1, is_member: true },
+              { id: orgB, name: 'Sinno', slug: 'sinno', granted_plugin_count: 1, is_member: false },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/entitlements')) {
+        const parsed = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+        entitlementBodies.push(parsed)
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                plugin_id: 'com.motusai.gateway',
+                visibility: 'organization',
+                authorized: true,
+                organization: { id: orgA, name: 'AGIMX' },
+                managed_config: {
+                  organization_id: orgA,
+                  organization_name: 'AGIMX',
+                  revision: 'rev-a',
+                  values: {},
+                },
+                organization_grants: [
+                  {
+                    organization: { id: orgA, name: 'AGIMX' },
+                    managed_config: {
+                      organization_id: orgA,
+                      organization_name: 'AGIMX',
+                      revision: 'rev-a',
+                      values: {},
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/plugins?')) {
+        pluginUrls.push(url)
+        return new Response(JSON.stringify({ items: [], next_cursor: null }), { status: 200 })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const storedSession = {
+        accessToken: 'token-old',
+        refreshToken: 'refresh-1',
+        accessExpiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        refreshExpiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+        user: { id: 'u-staff', displayName: 'Staff', username: 'staff', role: 'developer' as const },
+      }
+      const runtime = setup()
+      let resolveStartupGate!: () => void
+      const startupGate = new Promise<void>((resolve) => {
+        resolveStartupGate = resolve
+      })
+      const currentDistribution = vi.fn(async () => ({
+        ver: 3,
+        dist_id: 'seed-desktop',
+        market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+      }))
+      Object.assign(runtime, {
+        user: storedSession.user,
+        debugCatalogOrganizations: [],
+        activeOrganizationId: null,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution,
+        cloudAccessToken: vi.fn(async () => {
+          await startupGate
+          return 'token-fresh'
+        }),
+        featureFlags: { refresh: vi.fn(async () => {}) },
+        announcements: { refresh: vi.fn(async () => {}) },
+        updater: { check: vi.fn(async () => false) },
+        obsidianPlugin: { invalidateRelease: vi.fn() },
+        agentRuntime: { call: vi.fn(async () => ({})) },
+        readProfile: vi.fn(async () => storedSession.user),
+        waitForPluginServices: vi.fn(async () => {}),
+        workbenchRuntime: { setScope: vi.fn(async () => true) },
+        store: {
+          cloudSession: () => storedSession,
+          activeOrganizationId: () => null,
+          setActiveOrganizationId: vi.fn(async () => {}),
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+        },
+        pluginInstaller: {
+          listInstalled: vi.fn(async () => [{ id: instanceA, version: '1.0.0', visibility: 'organization' }]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        updatePluginsAfterStartup: vi.fn(),
+        reloadPlugins: vi.fn(async () => {}),
+      })
+      Reflect.deleteProperty(runtime, 'fetchPluginCatalog')
+      Reflect.deleteProperty(runtime, 'refreshInstalledEntitlements')
+
+      const refreshStartup = Reflect.get(runtime, 'refreshStartupCloudState').bind(runtime) as (
+        session: typeof storedSession,
+      ) => Promise<void>
+      const reconcile = Reflect.get(runtime, 'reconcileDistributionState').bind(runtime) as () => Promise<void>
+
+      const startupPromise = refreshStartup(storedSession)
+      Reflect.set(runtime, 'startupCloudStateInFlight', startupPromise)
+      // Simulate distribution WebSocket opening right during startup
+      const reconcilePromise = reconcile()
+
+      resolveStartupGate()
+      await Promise.all([startupPromise, reconcilePromise])
+
+      // Every non-probe /entitlements call and every /plugins call MUST be scoped to orgA
+      const scopedEntitlementCalls = entitlementBodies.filter((body) => body.debug_org_id === orgA)
+      expect(scopedEntitlementCalls).toHaveLength(1)
+      expect(pluginUrls).toHaveLength(1)
+      expect(pluginUrls[0]).toContain(`debug_org_id=${orgA}`)
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+      expect(Array.from(Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>)).toEqual([instanceA])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('refreshes entitlements automatically when refreshPluginCatalog({ refreshEntitlements: false }) switches away from a removed saved org', async () => {
+    const staleOrgId = '99999999-9999-4999-8999-999999999999'
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const instanceA = `com.motusai.gateway.org-${orgA}`
+    const entitlementDebugOrgIds: Array<string | undefined> = []
+    const fetchStub = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString()
+      if (url.endsWith('/debug-organizations')) {
+        return new Response(
+          JSON.stringify({
+            items: [{ id: orgA, name: 'AGIMX', slug: 'agimx', granted_plugin_count: 1, is_member: true }],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.includes('/plugins?')) {
+        return new Response(JSON.stringify({ items: [], next_cursor: null }), { status: 200 })
+      }
+      if (url.endsWith('/entitlements')) {
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as { debug_org_id?: string }) : {}
+        entitlementDebugOrgIds.push(body.debug_org_id)
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                plugin_id: 'com.motusai.gateway',
+                visibility: 'organization',
+                authorized: true,
+                organization: { id: orgA, name: 'AGIMX' },
+                managed_config: {
+                  organization_id: orgA,
+                  organization_name: 'AGIMX',
+                  revision: 'rev-a',
+                  values: {},
+                },
+                organization_grants: [
+                  {
+                    organization: { id: orgA, name: 'AGIMX' },
+                    managed_config: {
+                      organization_id: orgA,
+                      organization_name: 'AGIMX',
+                      revision: 'rev-a',
+                      values: {},
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchStub)
+    try {
+      const runtime = setup()
+      Object.assign(runtime, {
+        user: { id: 'u-staff', displayName: 'Staff', role: 'admin' },
+        debugCatalogOrganizations: [],
+        activeOrganizationId: staleOrgId,
+        entitlementsLoadedScopeKey: `u-staff:staff:${staleOrgId}`,
+        authorizedInstalledPluginIds: new Set(),
+        pluginManagedEntitlements: new Map(),
+        appliedManagedSignatures: new Map(),
+        entitlementExpiresAt: 0,
+        remotePluginCatalogNextCursor: null,
+        remotePluginCatalogRevision: '',
+        installedPlugins: [],
+        workbenchRuntime: { setScope: vi.fn(async () => true) },
+        distribution: {
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        },
+        currentDistribution: vi.fn(async () => ({
+          ver: 3,
+          dist_id: 'seed-desktop',
+          market_url: 'https://cloud.example.com/api/v2/catalog/seed-desktop/plugins',
+        })),
+        cloudAccessToken: vi.fn(async () => 'token-1'),
+        store: {
+          cloudSession: () => ({ accessToken: 'token-1' }),
+          activeOrganizationId: () => staleOrgId,
+          setActiveOrganizationId: vi.fn(async () => {}),
+          legacyOrgPluginMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+          legacyWorkbenchOrgMigratedAt: vi.fn(async () => '2026-12-10T00:00:00.000Z'),
+        },
+        pluginInstaller: {
+          listInstalled: vi.fn(async () => [{ id: instanceA, version: '1.0.0', visibility: 'organization' }]),
+          syncEntitlements: vi.fn(async () => {}),
+        },
+        updatePluginsAfterStartup: vi.fn(),
+        reloadPlugins: vi.fn(async () => {}),
+      })
+      Reflect.deleteProperty(runtime, 'fetchPluginCatalog')
+      Reflect.deleteProperty(runtime, 'refreshInstalledEntitlements')
+
+      await runtime.refreshPluginCatalog({ refreshEntitlements: false })
+      expect(Reflect.get(runtime, 'activeOrganizationId')).toBe(orgA)
+      expect(entitlementDebugOrgIds).toContain(orgA)
+      expect(Array.from(Reflect.get(runtime, 'authorizedInstalledPluginIds') as Set<string>)).toEqual([instanceA])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
