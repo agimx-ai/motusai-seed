@@ -30,10 +30,6 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
   });
 
   afterEach(() => {
-    createObjectUrlSpy?.mockRestore();
-    revokeObjectUrlSpy?.mockRestore();
-    createObjectUrlSpy = null;
-    revokeObjectUrlSpy = null;
     if (root) {
       act(() => {
         root?.unmount();
@@ -42,6 +38,10 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
     }
     container?.remove();
     container = null;
+    createObjectUrlSpy?.mockRestore();
+    revokeObjectUrlSpy?.mockRestore();
+    createObjectUrlSpy = null;
+    revokeObjectUrlSpy = null;
   });
 
   it('shows friendly file type with raw MIME tooltip, deduplicates identical subtitle filename, and applies surface-aware watermark', async () => {
@@ -214,6 +214,7 @@ describe('SDK WorkbenchAssetPreviewModal polish checks', () => {
       expect(document.querySelector('[data-slot="preview-watermark"]')?.getAttribute('data-surface')).toBe('media');
       expect(document.querySelector('[aria-label="上一个附件"]')).toBeTruthy();
       expect(document.querySelector('[aria-label="下一个附件"]')).toBeNull();
+      expect(document.querySelector('[data-slot="image-preview"] img')?.getAttribute('src')).toBe('blob:mock-preview');
     });
   });
 });

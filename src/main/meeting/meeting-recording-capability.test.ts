@@ -55,7 +55,7 @@ describe('builtin.recording capability & transcribe_audio', () => {
     }
   });
 
-  it('exposes all 10 methods with agent.tool annotation', () => {
+  it('exposes 10 agent tools and the plugin-only export result method', () => {
     expect(builtinRecordingCapability.methods.map((m) => m.name)).toEqual([
       'status',
       'start',
@@ -66,10 +66,15 @@ describe('builtin.recording capability & transcribe_audio', () => {
       'switch_source',
       'list',
       'get',
+      'record_export',
       'transcribe_audio',
     ]);
     for (const method of builtinRecordingCapability.methods) {
-      expect(method.annotations?.['agent.tool']).toBe(true);
+      if (method.name === 'record_export') {
+        expect(method.annotations?.['agent.tool']).toBeUndefined();
+      } else {
+        expect(method.annotations?.['agent.tool']).toBe(true);
+      }
     }
   });
 

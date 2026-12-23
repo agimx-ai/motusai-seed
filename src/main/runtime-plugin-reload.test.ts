@@ -31,6 +31,7 @@ function fixture() {
     stopping: false,
     pluginReloadWork: Promise.resolve(),
     developmentPluginStates: {},
+    enterpriseBranding: null,
     pluginServicesReady: Promise.resolve(),
     configureWorker: vi.fn(async () => {}),
     runtimePlugins: [one, two],
@@ -67,6 +68,7 @@ function fixture() {
     pluginEvents: { closePlugin: vi.fn() },
     cloudResources: { closePlugin: vi.fn(), reset: vi.fn() },
     audioService: { releasePlugin: vi.fn() },
+    meetingManager: { notifyExportersChanged: vi.fn() },
     systemNotifications: { clear: vi.fn() },
     pluginViewHosts: new Map([
       [one.package_id, { plugin: one, managedSignature: '', destroy: destroyOne }],
@@ -280,7 +282,7 @@ describe('one runtime with distinct plugin sources', () => {
       h.runtime.store.setPluginDevelopmentEnabled = vi.fn(async (value: boolean) => {
         enabled = value;
       });
-      h.runtime.publishSnapshot = vi.fn();
+      h.runtime.publishSnapshot = vi.fn(async () => {});
       h.runtime.startPluginDevelopment = vi.fn(async () => {
         h.runtime.developmentPlugins = source;
       });
@@ -317,7 +319,7 @@ describe('one runtime with distinct plugin sources', () => {
     h.runtime.store.setPluginDevelopmentEnabled = async (value: boolean) => {
       enabled = value;
     };
-    h.runtime.publishSnapshot = vi.fn();
+    h.runtime.publishSnapshot = vi.fn(async () => {});
     h.runtime.startPluginDevelopment = async () => {
       h.runtime.developmentPlugins = source;
     };

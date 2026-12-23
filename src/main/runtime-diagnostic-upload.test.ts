@@ -14,6 +14,7 @@ describe('Runtime diagnostic upload', () => {
       seedCloudUrl: 'https://cloud.example.com',
       store: { auditForDiagnostics: vi.fn(async () => ({ entries: [], count: 0 })), auditSystem: vi.fn() },
       installedPlugins: [],
+      featureFlags: { snapshot: vi.fn(() => ({})) },
       logUploader: { upload },
       publishSnapshot: vi.fn(),
       emit: vi.fn(),
