@@ -106,11 +106,92 @@ export function mergeCodexConfigToml(existingToml: string, mcpUrl = seedLocalWor
   return `${[...prefix, ...targetBlockLines].join('\n')}\n`;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Checks whether `mcpServers.motusai_seed_workbench` is configured inside Antigravity's
+ * global `~/.gemini/config/mcp_config.json` with the expected Streamable HTTP URL.
+ */
+export function isAntigravityConfigConfigured(jsonContent: string, mcpUrl = seedLocalWorkbenchMcpUrl): boolean {
+  if (!jsonContent.trim()) return false;
+  try {
+    const parsed: unknown = JSON.parse(jsonContent);
+    if (!isPlainObject(parsed)) return false;
+    const servers = parsed.mcpServers;
+    if (!isPlainObject(servers)) return false;
+    const entry = servers[CODEX_MCP_SERVER_KEY];
+    if (!isPlainObject(entry) || entry.disabled === true) return false;
+    return entry.url === mcpUrl || entry.serverUrl === mcpUrl;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Idempotently inserts or updates `mcpServers.motusai_seed_workbench` inside
+ * `~/.gemini/config/mcp_config.json` while preserving all unrelated keys and servers.
+ */
+export function mergeAntigravityMcpConfig(existingJson: string, mcpUrl = seedLocalWorkbenchMcpUrl): string {
+  const invalidMsg = 'Antigravity 配置文件 mcp_config.json 不是有效的 JSON 对象，请先检查修复后再重试。';
+  let root: Record<string, unknown> = {};
+  if (existingJson.trim()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existingJson);
+    } catch {
+      throw new Error(invalidMsg);
+    }
+    if (!isPlainObject(parsed)) {
+      throw new Error(invalidMsg);
+    }
+    root = { ...parsed };
+  }
+
+  let servers: Record<string, unknown> = {};
+  if (root.mcpServers !== undefined) {
+    if (!isPlainObject(root.mcpServers)) {
+      throw new Error(invalidMsg);
+    }
+    servers = { ...root.mcpServers };
+  }
+
+  const currentEntry = servers[CODEX_MCP_SERVER_KEY];
+  const nextEntry: Record<string, unknown> = {};
+  if (isPlainObject(currentEntry)) {
+    for (const [key, value] of Object.entries(currentEntry)) {
+      if (key === 'serverUrl' || key === 'disabled') continue;
+      nextEntry[key] = value;
+    }
+  }
+  nextEntry.url = mcpUrl;
+  servers[CODEX_MCP_SERVER_KEY] = nextEntry;
+  root.mcpServers = servers;
+
+  return `${JSON.stringify(root, null, 2)}\n`;
+}
+
 function skillTargetPaths(homeDir: string): string[] {
   return [
     join(homeDir, '.agents', 'skills', WORKBENCH_SKILL_NAME),
     join(homeDir, '.codex', 'skills', WORKBENCH_SKILL_NAME),
   ];
+}
+
+function antigravitySkillTargetPaths(homeDir: string): string[] {
+  return [join(homeDir, '.agents', 'skills', WORKBENCH_SKILL_NAME)];
+}
+
+async function installSkillToPaths(bundledDir: string, installPaths: string[]): Promise<void> {
+  if (!fs.existsSync(join(bundledDir, 'SKILL.md'))) {
+    throw new Error(`未找到内置工作台开发 Skill 源文件：${bundledDir}`);
+  }
+  for (const destDir of installPaths) {
+    await mkdir(join(destDir, '..'), { recursive: true });
+    await rm(destDir, { recursive: true, force: true });
+    await cp(bundledDir, destDir, { recursive: true });
+  }
 }
 
 export async function getExternalAgentIntegrationStatus(options: {
@@ -122,11 +203,14 @@ export async function getExternalAgentIntegrationStatus(options: {
   const homeDir = options.homeDir || os.homedir();
   const mcpUrl = options.mcpUrl || seedLocalWorkbenchMcpUrl;
   const codexConfigPath = join(homeDir, '.codex', 'config.toml');
+  const antigravityConfigPath = join(homeDir, '.gemini', 'config', 'mcp_config.json');
   const installPaths = skillTargetPaths(homeDir);
+  const antigravityInstallPaths = antigravitySkillTargetPaths(homeDir);
   const bundledDir = resolveBundledWorkbenchSkillDir(options.bundledSkillDir);
 
-  const [codexToml, bundledSkillMd, ...installedSkillMds] = await Promise.all([
+  const [codexToml, antigravityJson, bundledSkillMd, ...installedSkillMds] = await Promise.all([
     readFile(codexConfigPath, 'utf8').catch(() => ''),
+    readFile(antigravityConfigPath, 'utf8').catch(() => ''),
     readFile(join(bundledDir, 'SKILL.md'), 'utf8').catch(() => ''),
     ...installPaths.map((dir) => readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => '')),
   ]);
@@ -138,6 +222,12 @@ export async function getExternalAgentIntegrationStatus(options: {
   const skillUpdateAvailable =
     skillInstalled && installedVersions.some((ver) => ver !== bundledSkillVersion);
 
+  const sharedAgentsSkillMd = installedSkillMds[0] ?? '';
+  const antigravitySkillInstalled = Boolean(sharedAgentsSkillMd.trim());
+  const antigravitySkillVersion = antigravitySkillInstalled ? installedVersions[0] ?? null : null;
+  const antigravitySkillUpdateAvailable =
+    antigravitySkillInstalled && antigravitySkillVersion !== bundledSkillVersion;
+
   return {
     enabled: options.enabled,
     mcpUrl,
@@ -148,6 +238,12 @@ export async function getExternalAgentIntegrationStatus(options: {
     skillUpdateAvailable,
     codexConfigPath,
     skillInstallPaths: installPaths,
+    antigravityConfigured: isAntigravityConfigConfigured(antigravityJson, mcpUrl),
+    antigravitySkillInstalled,
+    antigravitySkillVersion,
+    antigravitySkillUpdateAvailable,
+    antigravityConfigPath,
+    antigravitySkillInstallPaths: antigravityInstallPaths,
   };
 }
 
@@ -178,12 +274,44 @@ export async function setupCodexWorkbenchIntegration(options?: {
     await writeFile(codexConfigPath, nextToml, 'utf8');
   }
 
-  const installPaths = skillTargetPaths(homeDir);
-  for (const destDir of installPaths) {
-    await mkdir(join(destDir, '..'), { recursive: true });
-    await rm(destDir, { recursive: true, force: true });
-    await cp(bundledDir, destDir, { recursive: true });
+  await installSkillToPaths(bundledDir, skillTargetPaths(homeDir));
+
+  return await getExternalAgentIntegrationStatus({
+    enabled: true,
+    homeDir,
+    bundledSkillDir: bundledDir,
+    mcpUrl,
+  });
+}
+
+/**
+ * Configures Google Antigravity in a single atomic user action:
+ * 1) writes `mcpServers.motusai_seed_workbench` into `~/.gemini/config/mcp_config.json`
+ * 2) installs/updates `seed-workbench-dev` skill into `~/.agents/skills`
+ */
+export async function setupAntigravityWorkbenchIntegration(options?: {
+  homeDir?: string;
+  bundledSkillDir?: string;
+  mcpUrl?: string;
+}): Promise<ExternalWorkbenchAgentStatus> {
+  const homeDir = options?.homeDir || os.homedir();
+  const mcpUrl = options?.mcpUrl || seedLocalWorkbenchMcpUrl;
+  const configDir = join(homeDir, '.gemini', 'config');
+  const configPath = join(configDir, 'mcp_config.json');
+  const bundledDir = resolveBundledWorkbenchSkillDir(options?.bundledSkillDir);
+
+  if (!fs.existsSync(join(bundledDir, 'SKILL.md'))) {
+    throw new Error(`未找到内置工作台开发 Skill 源文件：${bundledDir}`);
   }
+
+  await mkdir(configDir, { recursive: true });
+  const existingJson = await readFile(configPath, 'utf8').catch(() => '');
+  const nextJson = mergeAntigravityMcpConfig(existingJson, mcpUrl);
+  if (nextJson !== existingJson) {
+    await writeFile(configPath, nextJson, 'utf8');
+  }
+
+  await installSkillToPaths(bundledDir, antigravitySkillTargetPaths(homeDir));
 
   return await getExternalAgentIntegrationStatus({
     enabled: true,

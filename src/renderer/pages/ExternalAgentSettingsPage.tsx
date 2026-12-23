@@ -21,7 +21,7 @@ export function ExternalAgentSettingsPage({
   const { t } = useTranslation();
   const [externalStatus, setExternalStatus] = useState<ExternalWorkbenchAgentStatus | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
-  const [busySetup, setBusySetup] = useState(false);
+  const [busyTarget, setBusyTarget] = useState<'codex' | 'antigravity' | null>(null);
 
   const load = useCallback(async () => {
     if (typeof window.motusSeed?.getExternalWorkbenchAgentStatus !== 'function') return;
@@ -55,6 +55,12 @@ export function ExternalAgentSettingsPage({
       ? t('agentSettings.externalAgent.codexUpdate')
       : t('agentSettings.externalAgent.codexReconfigure')
     : t('agentSettings.externalAgent.codexSetup');
+  const antigravitySetupLabel =
+    externalStatus?.antigravityConfigured && externalStatus?.antigravitySkillInstalled
+      ? externalStatus.antigravitySkillUpdateAvailable
+        ? t('agentSettings.externalAgent.antigravityUpdate')
+        : t('agentSettings.externalAgent.antigravityReconfigure')
+      : t('agentSettings.externalAgent.antigravitySetup');
   const manualMcpJson = JSON.stringify(
     {
       mcpServers: {
@@ -81,7 +87,7 @@ export function ExternalAgentSettingsPage({
 
   const handleSetupCodex = async () => {
     if (typeof window.motusSeed?.setupCodexWorkbench !== 'function') return;
-    setBusySetup(true);
+    setBusyTarget('codex');
     try {
       const updated = await window.motusSeed.setupCodexWorkbench();
       setExternalStatus(updated);
@@ -89,7 +95,21 @@ export function ExternalAgentSettingsPage({
     } catch (reason) {
       toast.error(userFacingErrorMessage(reason));
     } finally {
-      setBusySetup(false);
+      setBusyTarget(null);
+    }
+  };
+
+  const handleSetupAntigravity = async () => {
+    if (typeof window.motusSeed?.setupAntigravityWorkbench !== 'function') return;
+    setBusyTarget('antigravity');
+    try {
+      const updated = await window.motusSeed.setupAntigravityWorkbench();
+      setExternalStatus(updated);
+      toast.success(t('agentSettings.externalAgent.antigravitySetupSuccess'));
+    } catch (reason) {
+      toast.error(userFacingErrorMessage(reason));
+    } finally {
+      setBusyTarget(null);
     }
   };
 
@@ -119,16 +139,52 @@ export function ExternalAgentSettingsPage({
                     ? 'outline'
                     : 'default'
                 }
-                disabled={busySetup}
+                disabled={busyTarget !== null}
                 aria-label={setupLabel}
-                aria-busy={busySetup || undefined}
+                aria-busy={busyTarget === 'codex' || undefined}
                 onClick={() => void handleSetupCodex()}
               >
                 <span className="inline-grid place-items-center">
-                  <span className={`${busySetup ? 'invisible ' : ''}[grid-area:1/1]`} aria-hidden={busySetup || undefined}>
+                  <span
+                    className={`${busyTarget === 'codex' ? 'invisible ' : ''}[grid-area:1/1]`}
+                    aria-hidden={busyTarget === 'codex' || undefined}
+                  >
                     {setupLabel}
                   </span>
-                  {busySetup && <Loader2 size={13} className="animate-spin [grid-area:1/1]" aria-hidden="true" />}
+                  {busyTarget === 'codex' && (
+                    <Loader2 size={13} className="animate-spin [grid-area:1/1]" aria-hidden="true" />
+                  )}
+                </span>
+              </Button>
+            }
+          />}
+          {workbenchMcpEnabled && <SettingsRow
+            title={t('agentSettings.externalAgent.antigravityTitle')}
+            action={
+              <Button
+                size="sm"
+                variant={
+                  externalStatus?.antigravityConfigured &&
+                  externalStatus?.antigravitySkillInstalled &&
+                  !externalStatus.antigravitySkillUpdateAvailable
+                    ? 'outline'
+                    : 'default'
+                }
+                disabled={busyTarget !== null}
+                aria-label={antigravitySetupLabel}
+                aria-busy={busyTarget === 'antigravity' || undefined}
+                onClick={() => void handleSetupAntigravity()}
+              >
+                <span className="inline-grid place-items-center">
+                  <span
+                    className={`${busyTarget === 'antigravity' ? 'invisible ' : ''}[grid-area:1/1]`}
+                    aria-hidden={busyTarget === 'antigravity' || undefined}
+                  >
+                    {antigravitySetupLabel}
+                  </span>
+                  {busyTarget === 'antigravity' && (
+                    <Loader2 size={13} className="animate-spin [grid-area:1/1]" aria-hidden="true" />
+                  )}
                 </span>
               </Button>
             }

@@ -11,25 +11,11 @@ describe('ExternalAgentSettingsPage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders localized zh-CN and en-US views and handles MCP toggle, JSON copy, and Codex setup', async () => {
+  it('renders localized zh-CN and en-US views and handles MCP toggle, JSON copy, Codex and Antigravity setup', async () => {
     const onWorkbenchMcpChange = vi.fn();
     let finishSetup!: () => void;
     const setupGate = new Promise<void>((resolve) => { finishSetup = resolve; });
-    const setupCodexWorkbench = vi.fn(async () => {
-      await setupGate;
-      return {
-        enabled: true,
-        mcpUrl: 'http://127.0.0.1:43127/mcp/workbench',
-        codexConfigured: true,
-        skillInstalled: true,
-        skillVersion: '1.0.0',
-        bundledSkillVersion: '1.0.0',
-        skillUpdateAvailable: false,
-        codexConfigPath: '/tmp/.codex/config.toml',
-        skillInstallPaths: ['/tmp/.agents/skills/seed-workbench-dev', '/tmp/.codex/skills/seed-workbench-dev'],
-      };
-    });
-    const getExternalWorkbenchAgentStatus = vi.fn(async () => ({
+    const baseStatus = {
       enabled: false,
       mcpUrl: 'http://127.0.0.1:43127/mcp/workbench',
       codexConfigured: false,
@@ -39,7 +25,36 @@ describe('ExternalAgentSettingsPage', () => {
       skillUpdateAvailable: false,
       codexConfigPath: '/tmp/.codex/config.toml',
       skillInstallPaths: ['/tmp/.agents/skills/seed-workbench-dev', '/tmp/.codex/skills/seed-workbench-dev'],
+      antigravityConfigured: false,
+      antigravitySkillInstalled: false,
+      antigravitySkillVersion: null,
+      antigravitySkillUpdateAvailable: false,
+      antigravityConfigPath: '/tmp/.gemini/config/mcp_config.json',
+      antigravitySkillInstallPaths: ['/tmp/.agents/skills/seed-workbench-dev'],
+    };
+    const setupCodexWorkbench = vi.fn(async () => {
+      await setupGate;
+      return {
+        ...baseStatus,
+        enabled: true,
+        codexConfigured: true,
+        skillInstalled: true,
+        skillVersion: '1.0.0',
+        antigravitySkillInstalled: true,
+        antigravitySkillVersion: '1.0.0',
+      };
+    });
+    const setupAntigravityWorkbench = vi.fn(async () => ({
+      ...baseStatus,
+      enabled: true,
+      codexConfigured: true,
+      skillInstalled: true,
+      skillVersion: '1.0.0',
+      antigravityConfigured: true,
+      antigravitySkillInstalled: true,
+      antigravitySkillVersion: '1.0.0',
     }));
+    const getExternalWorkbenchAgentStatus = vi.fn(async () => baseStatus);
     const copyText = vi.fn(async () => {});
 
     vi.stubGlobal('motusSeed', {
@@ -47,6 +62,7 @@ describe('ExternalAgentSettingsPage', () => {
       subscribe: () => () => {},
       getExternalWorkbenchAgentStatus,
       setupCodexWorkbench,
+      setupAntigravityWorkbench,
     });
     vi.stubGlobal('motusWindow', { copyText });
 
@@ -66,6 +82,7 @@ describe('ExternalAgentSettingsPage', () => {
     expect(page.queryByText(/http:\/\/127\.0\.0\.1:43127\/mcp\/workbench/)).toBeNull();
     expect(page.getByText('允许编程工具连接工作台')).toBeTruthy();
     expect(page.queryByText('一键配置 Codex', { selector: 'strong' })).toBeNull();
+    expect(page.queryByText('一键配置 Antigravity', { selector: 'strong' })).toBeNull();
 
     const mcpSwitch = page.getByRole('switch', { name: '允许编程工具连接工作台' });
     expect(mcpSwitch.getAttribute('aria-checked')).toBe('false');
@@ -80,6 +97,7 @@ describe('ExternalAgentSettingsPage', () => {
     expect(page.getByText('手动配置')).toBeTruthy();
     expect(page.getAllByText(/http:\/\/127\.0\.0\.1:43127\/mcp\/workbench/)).toHaveLength(1);
     expect(page.getByText('一键配置 Codex', { selector: 'strong' })).toBeTruthy();
+    expect(page.getByText('一键配置 Antigravity', { selector: 'strong' })).toBeTruthy();
 
     expect(page.queryByRole('button', { name: '复制地址' })).toBeNull();
 
@@ -91,9 +109,12 @@ describe('ExternalAgentSettingsPage', () => {
     expect(page.getByRole('button', { name: '已复制' })).toBe(copyControl);
 
     const setupButton = page.getByRole('button', { name: '一键配置 Codex' }) as HTMLButtonElement;
+    const antigravityButton = page.getByRole('button', { name: '一键配置 Antigravity' }) as HTMLButtonElement;
     await user.click(setupButton);
     expect(setupButton.disabled).toBe(true);
+    expect(antigravityButton.disabled).toBe(true);
     expect(setupButton.getAttribute('aria-busy')).toBe('true');
+    expect(antigravityButton.getAttribute('aria-busy')).toBeNull();
     const label = setupButton.querySelector('span[aria-hidden="true"]')!;
     expect(label.className).toContain('invisible');
     const spinner = setupButton.querySelector('svg.animate-spin')!;
@@ -106,6 +127,11 @@ describe('ExternalAgentSettingsPage', () => {
     expect(setupButton.querySelector('svg.animate-spin')).toBeNull();
     expect(setupButton.querySelector('.invisible')).toBeNull();
     expect(setupButton.disabled).toBe(false);
+    expect(antigravityButton.disabled).toBe(false);
+
+    await user.click(antigravityButton);
+    expect(setupAntigravityWorkbench).toHaveBeenCalledOnce();
+    expect(await page.findAllByRole('button', { name: '重新配置' })).toHaveLength(2);
 
     page.rerender(
       <SeedI18nProvider>
@@ -121,6 +147,7 @@ describe('ExternalAgentSettingsPage', () => {
       subscribe: () => () => {},
       getExternalWorkbenchAgentStatus,
       setupCodexWorkbench,
+      setupAntigravityWorkbench,
     });
     const enPage = render(
       <SeedI18nProvider>
@@ -135,6 +162,7 @@ describe('ExternalAgentSettingsPage', () => {
     expect(enPage.getByText('Manual Configuration')).toBeTruthy();
     expect(enPage.getByRole('switch', { name: 'Allow coding tools to connect to Workbench' }).getAttribute('aria-checked')).toBe('true');
     expect(enPage.getByRole('button', { name: 'Configure Codex' })).toBeTruthy();
+    expect(enPage.getByRole('button', { name: 'Configure Antigravity' })).toBeTruthy();
     expect(enPage.getByRole('button', { name: 'Copy JSON' })).toBeTruthy();
     expect(enPage.queryByRole('button', { name: 'Copy URL' })).toBeNull();
   });

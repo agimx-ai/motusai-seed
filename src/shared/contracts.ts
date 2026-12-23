@@ -756,6 +756,7 @@ export type SeedApi = {
   setWorkbenchMcpEnabled(enabled: boolean): Promise<boolean>;
   getExternalWorkbenchAgentStatus(): Promise<ExternalWorkbenchAgentStatus>;
   setupCodexWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
+  setupAntigravityWorkbench(): Promise<ExternalWorkbenchAgentStatus>;
   setAutoUpdatePlugins(enabled: boolean): Promise<boolean>;
   setPluginDevelopmentEnabled(enabled: boolean): Promise<boolean>;
   setSystemNotificationsEnabled(enabled: boolean): Promise<boolean>;
@@ -1147,6 +1148,12 @@ export type ExternalWorkbenchAgentStatus = {
   skillUpdateAvailable: boolean;
   codexConfigPath: string;
   skillInstallPaths: string[];
+  antigravityConfigured: boolean;
+  antigravitySkillInstalled: boolean;
+  antigravitySkillVersion: string | null;
+  antigravitySkillUpdateAvailable: boolean;
+  antigravityConfigPath: string;
+  antigravitySkillInstallPaths: string[];
 };
 
 export type SeedWindowEditAction = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll';
@@ -1211,6 +1218,7 @@ export const ipcChannels = {
   workbenchMcpEnabled: 'seed:settings:workbench-mcp-enabled',
   externalWorkbenchStatus: 'seed:workbench:external-agent-status',
   setupCodexWorkbench: 'seed:workbench:setup-codex',
+  setupAntigravityWorkbench: 'seed:workbench:setup-antigravity',
   autoUpdatePlugins: 'seed:settings:auto-update-plugins',
   pluginDevelopmentEnabled: 'seed:settings:plugin-development-enabled',
   systemNotificationsEnabled: 'seed:settings:system-notifications',

@@ -7,9 +7,12 @@ import {
   WORKBENCH_SKILL_NAME,
   WORKBENCH_SKILL_VERSION,
   getExternalAgentIntegrationStatus,
+  isAntigravityConfigConfigured,
   isCodexConfigConfigured,
+  mergeAntigravityMcpConfig,
   mergeCodexConfigToml,
   parseSkillVersion,
+  setupAntigravityWorkbenchIntegration,
   setupCodexWorkbenchIntegration,
 } from './external-agent-setup';
 
@@ -124,5 +127,117 @@ describe('external-agent-setup', () => {
     });
     expect(staleStatus.skillInstalled).toBe(true);
     expect(staleStatus.skillUpdateAvailable).toBe(true);
+  });
+
+  it('merges Antigravity mcp_config.json idempotently, handles legacy keys, and rejects invalid JSON', () => {
+    const emptyMerged = mergeAntigravityMcpConfig('');
+    expect(JSON.parse(emptyMerged)).toEqual({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(isAntigravityConfigConfigured(emptyMerged)).toBe(true);
+
+    const legacyJson = JSON.stringify({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          serverUrl: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(isAntigravityConfigConfigured(legacyJson)).toBe(true);
+
+    const disabledJson = JSON.stringify({
+      mcpServers: {
+        [CODEX_MCP_SERVER_KEY]: {
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+          disabled: true,
+        },
+      },
+    });
+    expect(isAntigravityConfigConfigured(disabledJson)).toBe(false);
+
+    const existing = JSON.stringify(
+      {
+        customTopLevel: true,
+        mcpServers: {
+          other: { command: 'node', args: ['server.js'] },
+          [CODEX_MCP_SERVER_KEY]: {
+            serverUrl: 'http://127.0.0.1:9999/old',
+            disabled: true,
+            timeout: 30,
+          },
+        },
+      },
+      null,
+      2,
+    );
+    const updated = mergeAntigravityMcpConfig(existing);
+    expect(JSON.parse(updated)).toEqual({
+      customTopLevel: true,
+      mcpServers: {
+        other: { command: 'node', args: ['server.js'] },
+        [CODEX_MCP_SERVER_KEY]: {
+          timeout: 30,
+          url: 'http://127.0.0.1:43127/mcp/workbench',
+        },
+      },
+    });
+    expect(mergeAntigravityMcpConfig(updated)).toBe(updated);
+
+    expect(() => mergeAntigravityMcpConfig('{not-json')).toThrow(/mcp_config\.json/);
+    expect(() => mergeAntigravityMcpConfig('[]')).toThrow(/mcp_config\.json/);
+    expect(() => mergeAntigravityMcpConfig('{"mcpServers": []}')).toThrow(/mcp_config\.json/);
+  });
+
+  it('installs Antigravity config and shared ~/.agents/skills package without touching ~/.codex', async () => {
+    const homeDir = await makeHomeDir();
+
+    const before = await getExternalAgentIntegrationStatus({
+      enabled: false,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+    });
+    expect(before.antigravityConfigured).toBe(false);
+    expect(before.antigravitySkillInstalled).toBe(false);
+
+    const after = await setupAntigravityWorkbenchIntegration({
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+    });
+    expect(after.enabled).toBe(true);
+    expect(after.antigravityConfigured).toBe(true);
+    expect(after.antigravitySkillInstalled).toBe(true);
+    expect(after.antigravitySkillVersion).toBe(WORKBENCH_SKILL_VERSION);
+    expect(after.antigravitySkillUpdateAvailable).toBe(false);
+    expect(after.codexConfigured).toBe(false);
+
+    const configPath = path.join(homeDir, '.gemini', 'config', 'mcp_config.json');
+    const writtenJson = await fs.readFile(configPath, 'utf8');
+    expect(isAntigravityConfigConfigured(writtenJson)).toBe(true);
+
+    const skillContent = await fs.readFile(
+      path.join(homeDir, '.agents', 'skills', WORKBENCH_SKILL_NAME, 'SKILL.md'),
+      'utf8',
+    );
+    expect(skillContent).toContain('标准四步工作流');
+
+    await expect(fs.access(path.join(homeDir, '.codex'))).rejects.toThrow();
+
+    const staleSkillPath = path.join(homeDir, '.agents', 'skills', WORKBENCH_SKILL_NAME, 'SKILL.md');
+    await fs.writeFile(
+      staleSkillPath,
+      '---\nname: seed-workbench-dev\nversion: "0.9.0"\ndescription: old\n---\n',
+      'utf8',
+    );
+    const staleStatus = await getExternalAgentIntegrationStatus({
+      enabled: true,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+    });
+    expect(staleStatus.antigravitySkillInstalled).toBe(true);
+    expect(staleStatus.antigravitySkillUpdateAvailable).toBe(true);
   });
 });

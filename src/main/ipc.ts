@@ -138,6 +138,7 @@ export function registerIpc(runtime: SeedRuntime) {
   );
   handle(ipcChannels.externalWorkbenchStatus, () => runtime.getExternalWorkbenchAgentStatus());
   handle(ipcChannels.setupCodexWorkbench, () => runtime.setupCodexWorkbench());
+  handle(ipcChannels.setupAntigravityWorkbench, () => runtime.setupAntigravityWorkbench());
   handle(ipcChannels.autoUpdatePlugins, (_event, enabled) => runtime.setAutoUpdatePlugins(z.boolean().parse(enabled)));
   handle(ipcChannels.pluginDevelopmentEnabled, (_event, enabled) =>
     runtime.setPluginDevelopmentEnabled(z.boolean().parse(enabled)),
