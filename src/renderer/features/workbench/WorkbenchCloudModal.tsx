@@ -262,6 +262,8 @@ type WorkbenchCloudModalProps = {
 type SharePreset = 'preview_only' | 'collaborate' | 'collaborate_fork';
 type CopyDataMode = 'isolated' | 'shared';
 
+const SHARE_SELECT_TRIGGER_CLASS =
+  'h-7 w-auto gap-1 rounded-lg border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-black/[0.055] hover:text-foreground data-[state=open]:bg-black/[0.055] data-[state=open]:text-foreground dark:bg-transparent dark:hover:bg-white/[0.10] dark:data-[state=open]:bg-white/[0.10]';
 const SHARE_SELECT_CONTENT_CLASS = 'w-max min-w-[var(--radix-select-trigger-width)] whitespace-nowrap';
 
 const WORKBENCH_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2162,11 +2164,11 @@ export function WorkbenchCloudModal({
                       >
                         <SelectTrigger
                           size="sm"
-                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                          className={SHARE_SELECT_TRIGGER_CLASS}
                         >
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent align="end">
+                        <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                           <SelectItem value="private">{t('workbench.cloud.scopePrivate', '仅自己')}</SelectItem>
                           <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
                           <SelectItem value="custom">{t('workbench.cloud.scopeCustom', '指定范围')}</SelectItem>
@@ -2261,7 +2263,7 @@ export function WorkbenchCloudModal({
                       >
                         <SelectTrigger
                           size="sm"
-                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                          className={SHARE_SELECT_TRIGGER_CLASS}
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -2381,7 +2383,7 @@ export function WorkbenchCloudModal({
                     >
                       <SelectTrigger
                         size="sm"
-                        className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                        className={SHARE_SELECT_TRIGGER_CLASS}
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -2446,7 +2448,7 @@ export function WorkbenchCloudModal({
                         >
                           <SelectTrigger
                             size="sm"
-                            className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                            className={SHARE_SELECT_TRIGGER_CLASS}
                           >
                             <SelectValue />
                           </SelectTrigger>
@@ -2638,7 +2640,7 @@ export function WorkbenchCloudModal({
                       >
                         <SelectTrigger
                           size="sm"
-                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                          className={SHARE_SELECT_TRIGGER_CLASS}
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -2707,7 +2709,7 @@ export function WorkbenchCloudModal({
                       >
                         <SelectTrigger
                           size="sm"
-                          className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                          className={SHARE_SELECT_TRIGGER_CLASS}
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -2906,7 +2908,7 @@ export function WorkbenchCloudModal({
                                     name: ch.name,
                                     defaultValue: `${ch.name}可见范围`,
                                   })}
-                                  className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                                  className={SHARE_SELECT_TRIGGER_CLASS}
                                 >
                                   <SelectValue />
                                 </SelectTrigger>
@@ -2985,7 +2987,7 @@ export function WorkbenchCloudModal({
                                       name: ch.name,
                                       defaultValue: `${ch.name}访问权限`,
                                     })}
-                                    className="h-7 w-auto gap-1 border-transparent bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground dark:bg-transparent"
+                                    className={SHARE_SELECT_TRIGGER_CLASS}
                                   >
                                     <SelectValue />
                                   </SelectTrigger>
