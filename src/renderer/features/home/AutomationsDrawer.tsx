@@ -1,10 +1,12 @@
-import { Clock3, Play, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { BellRing, Clock3, Moon, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
 import type {
   PersonalAutomationKind,
   PersonalAutomationRun,
   PersonalAutomationTask,
+  PersonalProactivePolicyPatch,
+  PersonalProactiveStateSnapshot,
 } from '../../../shared/home-contracts';
 import {
   LiquidGlassPopover,
@@ -65,7 +67,10 @@ export function AutomationsDrawer({
 }) {
   const [tasks, setTasks] = useState<PersonalAutomationTask[]>([]);
   const [runs, setRuns] = useState<PersonalAutomationRun[]>([]);
+  const [proactive, setProactive] = useState<PersonalProactiveStateSnapshot | null>(null);
+  const [activeTab, setActiveTab] = useState<'tasks' | 'rhythm'>('tasks');
   const [loading, setLoading] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
 
@@ -79,15 +84,41 @@ export function AutomationsDrawer({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await window.motusSeed.homeAutomationsList();
+      const [res, proactiveSnap] = await Promise.all([
+        window.motusSeed.homeAutomationsList(),
+        window.motusSeed.homeProactiveState().catch(() => null),
+      ]);
       setTasks(res.tasks);
       setRuns(res.runs);
+      if (proactiveSnap) setProactive(proactiveSnap);
     } catch {
       // Keep last good state
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const updateProactive = useCallback(
+    async (patch: PersonalProactivePolicyPatch, successMsg?: string) => {
+      setSavingPolicy(true);
+      try {
+        const next = await window.motusSeed.homeProactiveUpdatePolicy(patch);
+        setProactive(next);
+        const listRes = await window.motusSeed.homeAutomationsList().catch(() => null);
+        if (listRes) {
+          setTasks(listRes.tasks);
+          setRuns(listRes.runs);
+        }
+        if (successMsg) toast.success(successMsg);
+        onChanged?.();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : '保存节奏设置失败');
+      } finally {
+        setSavingPolicy(false);
+      }
+    },
+    [onChanged],
+  );
 
   useEffect(() => {
     if (open) void loadData();
@@ -183,18 +214,20 @@ export function AutomationsDrawer({
       }
       headerRight={
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowForm((v) => !v)}
-            className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
-              showForm
-                ? 'bg-foreground text-background'
-                : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
-            }`}
-          >
-            <Plus size={12} />
-            <span>{showForm ? '收起' : '新建'}</span>
-          </button>
+          {activeTab === 'tasks' && (
+            <button
+              type="button"
+              onClick={() => setShowForm((v) => !v)}
+              className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
+                showForm
+                  ? 'bg-foreground text-background'
+                  : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+              }`}
+            >
+              <Plus size={12} />
+              <span>{showForm ? '收起' : '新建'}</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={loading}
@@ -208,7 +241,297 @@ export function AutomationsDrawer({
       }
       bodyClassName="p-0"
     >
-      <div className="max-h-[min(520px,calc(100vh-96px))] space-y-2.5 overflow-y-auto p-3 text-xs">
+      <div className="border-b border-black/[0.06] px-3 py-2 dark:border-white/[0.08]">
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/[0.04] p-0.5 text-[11.5px] dark:bg-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('tasks')}
+            className={`rounded-md py-1 font-medium transition-colors ${
+              activeTab === 'tasks'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            巡检与提醒
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('rhythm');
+              setShowForm(false);
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${
+              activeTab === 'rhythm'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <span>陪伴节奏与推送</span>
+            {proactive?.in_quiet_hours && (
+              <span className="size-1.5 rounded-full bg-indigo-500" title="当前处于免打扰时段" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'rhythm' ? (
+        <div className="max-h-[min(500px,calc(100vh-140px))] space-y-2.5 overflow-y-auto p-3 text-xs">
+          {!proactive ? (
+            <LiquidGlassSection className="py-7 text-center text-[12.5px] text-muted-foreground">
+              正在读取陪伴节奏配置…
+            </LiquidGlassSection>
+          ) : (
+            <>
+              {/* Morning Briefing */}
+              <LiquidGlassSection className="space-y-2.5 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                      <Sun size={13} className="text-amber-500" />
+                      <span>每日早报</span>
+                    </div>
+                    <p className="mt-0.5 mb-0 text-[11px] leading-relaxed text-muted-foreground">
+                      汇总今日待办、面聊截止、工作台风险及已连外部邮箱/日程，清朗时保持静默。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="开启每日早报"
+                    aria-checked={proactive.policy.morning_briefing_enabled}
+                    disabled={savingPolicy}
+                    onClick={() =>
+                      void updateProactive(
+                        { morning_briefing_enabled: !proactive.policy.morning_briefing_enabled },
+                        !proactive.policy.morning_briefing_enabled ? '已开启每日早报' : '已关闭每日早报',
+                      )
+                    }
+                    className={`relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                      proactive.policy.morning_briefing_enabled ? 'bg-foreground' : 'bg-muted-foreground/30'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-background transition-transform ${
+                        proactive.policy.morning_briefing_enabled ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <span>时间</span>
+                    <input
+                      type="time"
+                      value={proactive.policy.morning_briefing_time}
+                      disabled={savingPolicy}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          void updateProactive({ morning_briefing_time: e.target.value });
+                        }
+                      }}
+                      className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
+                    />
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: '仅工作日', value: true },
+                      { label: '每天', value: false },
+                    ].map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        disabled={savingPolicy}
+                        onClick={() => void updateProactive({ morning_briefing_weekdays_only: opt.value })}
+                        className={`rounded-md px-2 py-0.5 text-[11px] transition-colors ${
+                          proactive.policy.morning_briefing_weekdays_only === opt.value
+                            ? 'bg-foreground text-background'
+                            : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </LiquidGlassSection>
+
+              {/* Quiet Hours & Anti-Fatigue */}
+              <LiquidGlassSection className="space-y-2.5 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                      <Moon size={13} className="text-indigo-500" />
+                      <span>免打扰时段</span>
+                      {proactive.in_quiet_hours && (
+                        <span className="rounded-full bg-indigo-500/12 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                          免打扰中
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 mb-0 text-[11px] leading-relaxed text-muted-foreground">
+                      免打扰期间不弹桌面与外部消息，次日结束时顺延送达（如已处理则自动取消）。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="开启免打扰时段"
+                    aria-checked={proactive.policy.quiet_hours_enabled}
+                    disabled={savingPolicy}
+                    onClick={() =>
+                      void updateProactive({ quiet_hours_enabled: !proactive.policy.quiet_hours_enabled })
+                    }
+                    className={`relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                      proactive.policy.quiet_hours_enabled ? 'bg-foreground' : 'bg-muted-foreground/30'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-background transition-transform ${
+                        proactive.policy.quiet_hours_enabled ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {proactive.policy.quiet_hours_enabled && (
+                  <div className="space-y-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                      <input
+                        type="time"
+                        aria-label="免打扰开始时间"
+                        value={proactive.policy.quiet_hours_start}
+                        disabled={savingPolicy}
+                        onChange={(e) => {
+                          if (e.target.value) void updateProactive({ quiet_hours_start: e.target.value });
+                        }}
+                        className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
+                      />
+                      <span>至次日</span>
+                      <input
+                        type="time"
+                        aria-label="免打扰结束时间"
+                        value={proactive.policy.quiet_hours_end}
+                        disabled={savingPolicy}
+                        onChange={(e) => {
+                          if (e.target.value) void updateProactive({ quiet_hours_end: e.target.value });
+                        }}
+                        className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
+                      />
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={proactive.policy.urgent_breaks_quiet_hours}
+                        disabled={savingPolicy}
+                        onChange={(e) =>
+                          void updateProactive({ urgent_breaks_quiet_hours: e.target.checked })
+                        }
+                        className="rounded"
+                      />
+                      <span>紧急（Urgent）事项允许突破免打扰</span>
+                    </label>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 text-[11px] text-muted-foreground dark:border-white/[0.08]">
+                  <span className="inline-flex items-center gap-1">
+                    <BellRing size={11.5} />
+                    同类冷却 {Math.round(proactive.policy.cooldown_minutes / 60)}h · 日上限 {proactive.policy.daily_push_cap} 条
+                  </span>
+                  <span className="font-mono text-[10.5px]">
+                    今日已推 {proactive.pushes_sent_today}
+                    {proactive.deferred_push_count > 0 ? ` · 延后 ${proactive.deferred_push_count}` : ''}
+                  </span>
+                </div>
+              </LiquidGlassSection>
+
+              {/* External Push Targets */}
+              <LiquidGlassSection className="space-y-2 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+                    <Send size={12.5} className="text-emerald-600 dark:text-emerald-400" />
+                    <span>同步推送到手机 / 外部通道</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'urgent', label: '仅紧急' },
+                        { id: 'high', label: '高优先+' },
+                        { id: 'normal', label: '全部' },
+                      ] as const
+                    ).map((lvl) => (
+                      <button
+                        key={lvl.id}
+                        type="button"
+                        disabled={savingPolicy}
+                        onClick={() => void updateProactive({ push_min_severity: lvl.id })}
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] transition-colors ${
+                          proactive.policy.push_min_severity === lvl.id
+                            ? 'bg-foreground text-background'
+                            : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                        }`}
+                      >
+                        {lvl.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {proactive.targets.length === 0 ? (
+                  <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
+                    暂未发现已绑定的外部推送插件。在「插件」中连接企业微信、微信或其他支持通知投递的插件后，会自动出现在这里。
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {proactive.targets.map((target) => {
+                      const checked = proactive.policy.push_enabled_targets.includes(target.target_key);
+                      return (
+                        <div
+                          key={target.target_key}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.03] px-2.5 py-2 dark:bg-white/[0.04]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[12px] font-medium text-foreground">
+                              {target.label}
+                            </div>
+                            <div className="truncate text-[10.5px] text-muted-foreground">
+                              {target.available ? '已就绪 · 可接收高优先提醒与早报' : target.reason || '当前不可用'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-label={`同步推送至 ${target.label}`}
+                            aria-checked={checked}
+                            disabled={savingPolicy || !target.available}
+                            onClick={() => {
+                              const nextTargets = checked
+                                ? proactive.policy.push_enabled_targets.filter((k) => k !== target.target_key)
+                                : [...proactive.policy.push_enabled_targets, target.target_key];
+                              void updateProactive({ push_enabled_targets: nextTargets });
+                            }}
+                            className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors disabled:opacity-40 ${
+                              checked ? 'bg-foreground' : 'bg-muted-foreground/30'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-background transition-transform ${
+                                checked ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </LiquidGlassSection>
+            </>
+          )}
+        </div>
+      ) : (
+      <div className="max-h-[min(500px,calc(100vh-140px))] space-y-2.5 overflow-y-auto p-3 text-xs">
         {showForm && (
           <LiquidGlassSection className="p-3">
             <form onSubmit={(e) => void handleCreate(e)} className="space-y-2.5">
@@ -431,6 +754,7 @@ export function AutomationsDrawer({
           </LiquidGlassSection>
         )}
       </div>
+      )}
     </LiquidGlassPopover>
   );
 }

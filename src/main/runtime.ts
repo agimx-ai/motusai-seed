@@ -126,9 +126,21 @@ import type {
   HomeSignalActionInput,
   HomeSignalCard,
 } from '../shared/home-contracts';
-import { BehaviorObserver } from './home/behavior-observer';
-import { mergeHomeBriefingSources, type HomeProviderResult } from './home/home-aggregator';
-import { PersonalScheduler } from './home/personal-scheduler';
+import { BehaviorObserver, buildStableSignalPatternKey } from './home/behavior-observer';
+import {
+  extractHomePreferenceRules,
+  mergeHomeBriefingSources,
+  type HomeProviderResult,
+} from './home/home-aggregator';
+import { buildPersonalEpisodeDigest } from './home/personal-episode-digest';
+import {
+  computeQuietHoursEndTime,
+  isWithinQuietHours,
+  MORNING_BRIEFING_TASK_ID,
+  PersonalScheduler,
+  type PersonalTaskRunContext,
+} from './home/personal-scheduler';
+import { PersonalSpeechSynthesizer } from './home/personal-speech';
 import { WorkmateManager } from './workmate/workmate-manager';
 import type {
   MeetingDetail,
@@ -437,6 +449,7 @@ export class SeedRuntime {
   private readonly meetingManager: MeetingManager;
   private readonly workmateManager: WorkmateManager;
   private readonly personalScheduler: PersonalScheduler;
+  private readonly personalSpeech: PersonalSpeechSynthesizer;
   private workbenchDatasetCatalogCache: {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
@@ -531,7 +544,17 @@ export class SeedRuntime {
   private readonly behaviorObserver = new BehaviorObserver(
     join(app.getPath('userData'), 'home-behavior-events.json'),
   );
-  private readonly dismissedLocalHomeSignalIds = new Set<string>();
+  private lastAutoConsolidateAt = 0;
+  private autoConsolidateTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly pendingPersonalEpisodes = new Map<
+    string,
+    {
+      sessionId: string;
+      prompt: string;
+      toolNames: Set<string>;
+      reply: string;
+    }
+  >();
   private readonly pluginInstallOperations = new Map<
     string,
     {
@@ -1476,7 +1499,12 @@ export class SeedRuntime {
         if (run.status === 'running') this.activeAgentRuns.add(run.run_id);
         else this.activeAgentRuns.delete(run.run_id);
         this.syncPreventSystemSleep();
-        if (!this.stopping) void this.workbenchNotifications.handleRunChanged(ownerId, run);
+        if (!this.stopping) {
+          void this.workbenchNotifications.handleRunChanged(ownerId, run);
+          if (ownerId === 'builtin.personal' && run.status !== 'running') {
+            this.handlePersonalRunSettled(run);
+          }
+        }
       },
       (event, error) => {
         this.diagnostics.record({
@@ -1496,6 +1524,9 @@ export class SeedRuntime {
       (ownerId, contextId, sessionId, runId, event) => {
         if (!this.stopping) {
           this.obsidianBridge.handleRunEvent(ownerId, contextId, sessionId, runId, event);
+          if (ownerId === 'builtin.personal') {
+            this.handlePersonalRunEvent(runId, event);
+          }
         }
       },
       () => {
@@ -1604,7 +1635,7 @@ export class SeedRuntime {
     });
     this.personalScheduler = new PersonalScheduler({
       dbPath: join(app.getPath('userData'), 'home', 'personal-automations.db'),
-      executeTask: (task) => this.executePersonalScheduledTask(task),
+      executeTask: (task, context) => this.executePersonalScheduledTask(task, context),
       onChanged: () => {
         this.appNotifications.setHomeUnread(
           this.isFeatureEnabled('xiaohei') ? this.personalScheduler.countActiveBriefingCards() : 0,
@@ -1613,14 +1644,33 @@ export class SeedRuntime {
       },
       onCardSurfaced: (card) => {
         if (this.isFeatureEnabled('xiaohei')) {
-          this.appNotifications.notifyHomeReminder(card, this.personalScheduler.countActiveBriefingCards());
+          void this.handleSurfacedHomeCard(card);
+        }
+      },
+      onFlushDeferredPushes: () => {
+        if (this.isFeatureEnabled('xiaohei')) {
+          void this.flushDeferredHomePushes();
         }
       },
     });
     this.personalScheduler.start();
+    this.personalSpeech = new PersonalSpeechSynthesizer({
+      appVersion: app.getVersion() || '0.3.48',
+      billing: this.creditBilling,
+      canUseCloudCredits: () => Boolean(this.user),
+      emit: (event) => {
+        this.emit({ type: 'home.speech', event });
+      },
+    });
     this.appNotifications.setHomeUnread(
       this.isFeatureEnabled('xiaohei') ? this.personalScheduler.countActiveBriefingCards() : 0,
     );
+    this.autoConsolidateTimer = setTimeout(() => {
+      if (!this.stopping && this.isFeatureEnabled('xiaohei')) {
+        void this.maybeAutoConsolidateMemory();
+      }
+    }, 30_000);
+    this.autoConsolidateTimer.unref?.();
     this.pluginSnapshotCache = new PluginRuntimeSnapshotCache(app.getPath('userData'));
     this.nativeHost = new NativePluginManager(
       buildConfig.appName,
@@ -2352,6 +2402,13 @@ export class SeedRuntime {
   resumeNetworkConnections() {
     this.distributionEvents.reconnectNow();
     this.cloudResources.reconnectNow();
+  }
+
+  handleSystemResume() {
+    this.resumeNetworkConnections();
+    if (!this.stopping) {
+      void this.personalScheduler.reconcileSchedules().catch(() => undefined);
+    }
   }
 
   async cancelAudio() {
@@ -9378,7 +9435,33 @@ export class SeedRuntime {
     return this.meetingManager.revealFile(filePath);
   }
 
-  private listAnnotatedHomeMethods(annotationKey: 'home.signal_provider' | 'home.dispatcher' | 'home.signal_action') {
+  private readonly homeProviderCache = new Map<string, { at: number; result: HomeProviderResult }>();
+  private deferredPushFlushInFlight = false;
+
+  private async withTimeout<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private resolveRuntimePluginName(plugin: SeedPluginRuntimeDefinition, locale: 'en-US' | 'zh-CN'): string {
+    const raw = plugin.name ?? plugin.sdk_manifest?.name;
+    return typeof raw === 'string'
+      ? raw.trim() || plugin.package_id
+      : resolveSeedLocalizedText(raw, locale, plugin.package_id);
+  }
+
+  private listAnnotatedHomeMethods(
+    annotationKey: 'home.signal_provider' | 'home.dispatcher' | 'home.signal_action' | 'home.notifier',
+  ) {
     const locale = resolveSeedLocale(this.store.languagePreference());
     const matches: Array<{
       target_key: string;
@@ -9424,35 +9507,51 @@ export class SeedRuntime {
     };
 
     const providers = this.listAnnotatedHomeMethods('home.signal_provider');
+    const nowMs = Date.now();
+    const PROVIDER_CACHE_TTL_MS = 45_000;
+    const PROVIDER_TIMEOUT_MS = 4_500;
 
     const [providerResults, workmateReceipts] = await Promise.all([
       Promise.all(
         providers.map(async (provider): Promise<HomeProviderResult> => {
+          const cached = this.homeProviderCache.get(provider.target_key);
+          if (cached && nowMs - cached.at < PROVIDER_CACHE_TTL_MS && !cached.result.error) {
+            return cached.result;
+          }
           try {
-            const raw = await this.connector.invokePluginCapability(
-              BUILTIN_HOME_PLUGIN_ID,
-              {
-                provider_plugin_id: provider.provider_plugin_id,
-                capability: provider.capability,
-                method: provider.method,
-                arguments: {},
-                request_id: randomUUID(),
-              },
-              [BUILTIN_HOME_PLUGIN_ID],
+            const raw = await this.withTimeout(
+              this.connector.invokePluginCapability(
+                BUILTIN_HOME_PLUGIN_ID,
+                {
+                  provider_plugin_id: provider.provider_plugin_id,
+                  capability: provider.capability,
+                  method: provider.method,
+                  arguments: {},
+                  request_id: randomUUID(),
+                },
+                [BUILTIN_HOME_PLUGIN_ID],
+              ),
+              PROVIDER_TIMEOUT_MS,
+              provider.provider_name,
             );
             const data = (raw && typeof raw === 'object' ? raw : {}) as {
               identity?: Partial<HomeIdentity>;
               cards?: HomeSignalCard[];
               collisions?: HomeCollision[];
             };
-            return {
+            const result: HomeProviderResult = {
               provider_plugin_id: provider.provider_plugin_id,
               provider_name: provider.provider_name,
               identity: data.identity ?? null,
               cards: Array.isArray(data.cards) ? data.cards : [],
               collisions: Array.isArray(data.collisions) ? data.collisions : [],
             };
+            this.homeProviderCache.set(provider.target_key, { at: Date.now(), result });
+            return result;
           } catch (err) {
+            if (cached && !cached.result.error) {
+              return cached.result;
+            }
             return {
               provider_plugin_id: provider.provider_plugin_id,
               provider_name: provider.provider_name,
@@ -9468,22 +9567,319 @@ export class SeedRuntime {
 
     const meetingSignals = this.isFeatureEnabled('meeting') ? this.meetingManager.listHomeSignals(10) : [];
     const automationSignals = this.personalScheduler.listActiveBriefingCards(10);
+    const memoryView = (await this.callBuiltinAgent({ type: 'memory.view' }).catch(() => null)) as
+      | import('../shared/agent-runtime').BuiltinAgentMemoryView
+      | null;
+    const preferenceRules = memoryView?.entries ? extractHomePreferenceRules(memoryView.entries) : [];
+    const dispatchers = [
+      ...this.listAnnotatedHomeMethods('home.dispatcher'),
+      ...this.listAnnotatedHomeMethods('home.notifier'),
+    ];
     return mergeHomeBriefingSources({
       fallbackIdentity,
       providerResults,
       meetingSignals,
       automationSignals,
       workmateReceipts,
-      dismissedLocalIds: this.dismissedLocalHomeSignalIds,
-      dispatchers: [],
+      dismissedLocalIds: this.personalScheduler.listDismissedLocalSignalIds(),
+      preferenceRules,
+      dispatchers,
     });
   }
 
+  private async listExternalPushTargets(): Promise<
+    import('../shared/home-contracts').PersonalPushChannelTarget[]
+  > {
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const targets: import('../shared/home-contracts').PersonalPushChannelTarget[] = [];
+
+    // 1. Generic discovery of plugins exposing `notification_delivery` (targets.list + messages.send)
+    const deliveryPlugins: Array<{ pluginId: string; pluginName: string }> = [];
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      if (isBuiltinCapabilityPlugin(plugin.package_id)) continue;
+      const caps = this.pluginCapabilityCatalog.capabilities(plugin);
+      const deliveryCap = caps.find(
+        (c) =>
+          c.id === 'notification_delivery' &&
+          c.exposure !== 'local' &&
+          c.methods.some((m) => m.name === 'targets.list') &&
+          c.methods.some((m) => m.name === 'messages.send'),
+      );
+      if (!deliveryCap) continue;
+      deliveryPlugins.push({
+        pluginId: plugin.package_id,
+        pluginName: this.resolveRuntimePluginName(plugin, locale),
+      });
+    }
+
+    const deliveryResults = await Promise.all(
+      deliveryPlugins.map(async (entry) => {
+        try {
+          const raw = (await this.withTimeout(
+            this.connector.invokePluginCapability(
+              BUILTIN_HOME_PLUGIN_ID,
+              {
+                provider_plugin_id: entry.pluginId,
+                capability: 'notification_delivery',
+                method: 'targets.list',
+                arguments: {},
+                request_id: randomUUID(),
+              },
+              [BUILTIN_HOME_PLUGIN_ID],
+            ),
+            3_000,
+            `${entry.pluginName} notification targets`,
+          )) as {
+            targets?: Array<{
+              id?: string;
+              label?: string;
+              profile_name?: string;
+              available?: boolean;
+              conversation_required?: boolean;
+              requires_user_id?: boolean;
+            }>;
+          };
+          const list = Array.isArray(raw?.targets) ? raw.targets : [];
+          return list
+            .filter((t) => typeof t?.id === 'string' && t.id.trim().length > 0)
+            .map((t): import('../shared/home-contracts').PersonalPushChannelTarget => {
+              const targetId = t.id!.trim();
+              const targetLabel = (t.label || t.profile_name || targetId).trim();
+              const available = t.available === true;
+              const reason = !available
+                ? t.conversation_required
+                  ? '请先在对应通道私聊发送一条消息完成绑定'
+                  : t.requires_user_id
+                    ? '尚未绑定个人接收账号'
+                    : '通道当前未连接'
+                : undefined;
+              return {
+                target_key: `notification_delivery:${entry.pluginId}:${targetId}`,
+                kind: 'notification_delivery',
+                plugin_id: entry.pluginId,
+                plugin_name: entry.pluginName,
+                capability: 'notification_delivery',
+                method: 'messages.send',
+                target_id: targetId,
+                label: `${entry.pluginName} · ${targetLabel}`,
+                available,
+                ...(reason ? { reason } : {}),
+              };
+            });
+        } catch {
+          return [];
+        }
+      }),
+    );
+    for (const batch of deliveryResults) {
+      targets.push(...batch);
+    }
+
+    // 2. Generic discovery of plugins exposing `home.notifier` annotation
+    for (const notifier of this.listAnnotatedHomeMethods('home.notifier')) {
+      targets.push({
+        target_key: `home_notifier:${notifier.target_key}`,
+        kind: 'home_notifier',
+        plugin_id: notifier.provider_plugin_id,
+        plugin_name: notifier.provider_name,
+        capability: notifier.capability,
+        method: notifier.method,
+        label: notifier.label || notifier.provider_name,
+        available: true,
+      });
+    }
+
+    return targets;
+  }
+
+  private cardQualifiesForExternalPush(
+    card: HomeSignalCard,
+    policy: import('../shared/home-contracts').PersonalProactivePolicy,
+  ): boolean {
+    if (card.task_id === MORNING_BRIEFING_TASK_ID) return true;
+    const rank: Record<HomeSignalCard['severity'], number> = { urgent: 4, high: 3, normal: 2, info: 1 };
+    const minRank = rank[policy.push_min_severity] ?? 3;
+    return (rank[card.severity] ?? 1) >= minRank;
+  }
+
+  private async handleSurfacedHomeCard(card: HomeSignalCard): Promise<void> {
+    const now = new Date();
+    const policy = this.personalScheduler.getProactivePolicy(now);
+    const inQuiet = isWithinQuietHours(policy, now);
+    const blockedByQuiet = inQuiet && !(card.severity === 'urgent' && policy.urgent_breaks_quiet_hours);
+
+    if (blockedByQuiet) {
+      this.personalScheduler.enqueueDeferredPush(card, computeQuietHoursEndTime(policy, now), now);
+      return;
+    }
+
+    this.appNotifications.notifyHomeReminder(card, this.personalScheduler.countActiveBriefingCards());
+    await this.deliverExternalPushForCard(card, policy, now);
+  }
+
+  private async flushDeferredHomePushes(): Promise<void> {
+    if (this.deferredPushFlushInFlight || this.stopping) return;
+    const now = new Date();
+    const policy = this.personalScheduler.getProactivePolicy(now);
+    if (isWithinQuietHours(policy, now)) return;
+
+    const due = this.personalScheduler.claimDueDeferredPushes(now);
+    if (due.length === 0) return;
+
+    this.deferredPushFlushInFlight = true;
+    try {
+      for (const item of due) {
+        this.appNotifications.notifyHomeReminder(item.card, this.personalScheduler.countActiveBriefingCards());
+        await this.deliverExternalPushForCard(item.card, policy, now);
+        this.personalScheduler.markDeferredPushResult(item.id, 'sent', new Date());
+      }
+      this.emit({ type: 'home.changed' });
+    } finally {
+      this.deferredPushFlushInFlight = false;
+    }
+  }
+
+  private async deliverExternalPushForCard(
+    card: HomeSignalCard,
+    policy: import('../shared/home-contracts').PersonalProactivePolicy,
+    now = new Date(),
+  ): Promise<void> {
+    if (policy.push_enabled_targets.length === 0) return;
+    if (!this.cardQualifiesForExternalPush(card, policy)) return;
+
+    const sentToday = this.personalScheduler.countPushesSentToday(now);
+    if (card.severity !== 'urgent' && sentToday >= policy.daily_push_cap) {
+      return;
+    }
+
+    const enabledSet = new Set(policy.push_enabled_targets);
+    const targets = (await this.listExternalPushTargets()).filter(
+      (t) => enabledSet.has(t.target_key) && t.available,
+    );
+    if (targets.length === 0) return;
+
+    const textBody = `【小黑】${card.title}\n${card.summary}`.slice(0, 1200);
+    let remainingBudget =
+      card.severity === 'urgent' ? Number.POSITIVE_INFINITY : Math.max(0, policy.daily_push_cap - sentToday);
+
+    for (const target of targets) {
+      if (remainingBudget <= 0) break;
+      const digest = createHash('sha256')
+        .update(`${card.id}|${target.target_key}`)
+        .digest('hex')
+        .slice(0, 24);
+      const deliveryId = `xiaohei-${digest}`;
+      if (this.personalScheduler.hasPushBeenDelivered(deliveryId)) continue;
+
+      try {
+        if (target.kind === 'notification_delivery' && target.target_id) {
+          await this.connector.invokePluginCapability(
+            BUILTIN_HOME_PLUGIN_ID,
+            {
+              provider_plugin_id: target.plugin_id,
+              capability: target.capability,
+              method: target.method,
+              arguments: {
+                target_id: target.target_id,
+                delivery_id: deliveryId,
+                text: textBody,
+              },
+              request_id: deliveryId,
+            },
+            [BUILTIN_HOME_PLUGIN_ID],
+          );
+        } else {
+          await this.connector.invokePluginCapability(
+            BUILTIN_HOME_PLUGIN_ID,
+            {
+              provider_plugin_id: target.plugin_id,
+              capability: target.capability,
+              method: target.method,
+              arguments: {
+                signal_id: card.id,
+                severity: card.severity,
+                title: card.title,
+                summary: card.summary,
+                detail_markdown: card.detail_markdown ?? card.summary,
+                source_label: card.source_label,
+                updated_at: card.updated_at,
+              },
+              request_id: deliveryId,
+            },
+            [BUILTIN_HOME_PLUGIN_ID],
+          );
+        }
+        this.personalScheduler.recordPushDelivery({
+          cardId: card.id,
+          targetKey: target.target_key,
+          deliveryId,
+          status: 'sent',
+          now,
+        });
+        remainingBudget -= 1;
+      } catch (error) {
+        this.personalScheduler.recordPushDelivery({
+          cardId: card.id,
+          targetKey: target.target_key,
+          deliveryId,
+          status: 'failed',
+          now,
+        });
+        this.diagnostics.record({
+          level: 'warn',
+          source: 'main',
+          event: 'home.notifier.forward_failed',
+          plugin_id: target.plugin_id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  private summarizeAuthorizedExternalPlugins(): string[] {
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const items: string[] = [];
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      if (isBuiltinCapabilityPlugin(plugin.package_id)) continue;
+      const caps = this.pluginCapabilityCatalog.capabilities(plugin).filter((c) => c.exposure !== 'local');
+      if (caps.length === 0) continue;
+      const name = this.resolveRuntimePluginName(plugin, locale);
+      const tags: string[] = [];
+      const toolNames: string[] = [];
+      let hasSignals = false;
+      let hasPush = false;
+      for (const cap of caps) {
+        if (cap.id === 'notification_delivery') hasPush = true;
+        for (const m of cap.methods) {
+          if (m.annotations?.['home.signal_provider'] === true) hasSignals = true;
+          if (m.annotations?.['home.notifier'] === true) hasPush = true;
+          if (m.annotations?.['agent.tool'] === true && m.annotations?.['agent.hidden'] !== true) {
+            const tn = typeof m.annotations?.['agent.tool_name'] === 'string'
+              ? m.annotations['agent.tool_name']
+              : m.name;
+            if (toolNames.length < 4) toolNames.push(tn);
+          }
+        }
+      }
+      if (toolNames.length > 0) tags.push(`工具: ${toolNames.join(', ')}`);
+      if (hasSignals) tags.push('首页信号源');
+      if (hasPush) tags.push('可外发推送');
+      if (tags.length > 0) {
+        items.push(`- ${name}（${tags.join(' · ')}）`);
+      }
+    }
+    return items.slice(0, 12);
+  }
+
   private async buildPersonalContextPrompt(extraGuidance?: string): Promise<string> {
-    const [homeSnap, tasks] = await Promise.all([
+    const [homeSnap, tasks, pushTargets] = await Promise.all([
       this.homeBriefing().catch(() => null),
       Promise.resolve(this.personalScheduler.listTasks()),
+      this.listExternalPushTargets().catch(() => []),
     ]);
+    const policy = this.personalScheduler.getProactivePolicy();
     const lines: string[] = [];
     if (homeSnap) {
       const id = homeSnap.identity;
@@ -9526,6 +9922,22 @@ export class SeedRuntime {
           .join('\n')}`,
       );
     }
+    const enabledPushLabels = pushTargets
+      .filter((t) => policy.push_enabled_targets.includes(t.target_key))
+      .map((t) => t.label);
+    lines.push(
+      [
+        '## 主动陪伴节奏与免打扰设置',
+        `- 每日早报：${policy.morning_briefing_enabled ? `已开启（${policy.morning_briefing_weekdays_only ? '工作日' : '每天'} ${policy.morning_briefing_time}）` : '未开启'}`,
+        `- 免打扰时段：${policy.quiet_hours_enabled ? `${policy.quiet_hours_start}–${policy.quiet_hours_end}（紧急事项${policy.urgent_breaks_quiet_hours ? '允许' : '不'}突破）` : '已关闭'}`,
+        `- 防打扰节流：同类巡检冷却 ${policy.cooldown_minutes} 分钟，每日外发上限 ${policy.daily_push_cap} 条`,
+        `- 外部推送通道：${enabledPushLabels.length > 0 ? enabledPushLabels.join('、') : pushTargets.length > 0 ? `已发现 ${pushTargets.length} 个可用通道（尚未开启同步推送）` : '暂未绑定外部推送通道'}`,
+      ].join('\n'),
+    );
+    const externalPlugins = this.summarizeAuthorizedExternalPlugins();
+    if (externalPlugins.length > 0) {
+      lines.push(`## 已授权的外部生态插件能力（可直接调用或经 load_plugin_tools 按需加载）\n${externalPlugins.join('\n')}`);
+    }
     if (extraGuidance?.trim()) {
       lines.push(extraGuidance.trim());
     }
@@ -9538,6 +9950,28 @@ export class SeedRuntime {
   ): Promise<unknown> {
     if (action === 'home.briefing') {
       return await this.homeBriefing();
+    }
+    if (action === 'home.resolve_signal') {
+      const signalId = String(args.signal_id ?? '').trim();
+      const sourceKind = String(args.source_kind ?? 'local').trim() as HomeSignalCard['source_kind'];
+      const resolution = args.resolution === 'dismissed' ? 'dismissed' : 'completed';
+      if (!signalId) throw new Error('Missing signal_id');
+      await this.homeSignalAction({
+        signal_id: signalId,
+        source_kind: sourceKind,
+        action_id:
+          resolution === 'dismissed'
+            ? 'dismiss'
+            : sourceKind === 'meeting'
+              ? 'complete_meeting_action'
+              : 'resolve',
+        ...(typeof args.provider_plugin_id === 'string' && args.provider_plugin_id.trim()
+          ? { provider_plugin_id: args.provider_plugin_id.trim() }
+          : {}),
+        ...(typeof args.label === 'string' && args.label.trim() ? { label: args.label.trim() } : {}),
+      });
+      this.emit({ type: 'home.changed' });
+      return { ok: true, signal_id: signalId, resolution };
     }
     if (action === 'workbench.list') {
       const snap = (await this.workbenchCall({ type: 'snapshot' })) as {
@@ -9655,11 +10089,28 @@ export class SeedRuntime {
       }
       throw new Error(`Unsupported workbench.query mode: ${mode}`);
     }
+    if (action === 'workbench.consult') {
+      const appId = String(args.app_id ?? '').trim();
+      const question = String(args.question ?? '').trim();
+      if (!appId || !question) throw new Error('Missing app_id or question');
+      return await this.consultWorkbenchCopilot(appId, question);
+    }
     if (action === 'workbench.open') {
       const appId = String(args.app_id ?? '').trim();
       if (!appId) throw new Error('Missing app_id');
-      this.emit({ type: 'home.navigate', target: { destination: 'workbench', appId } });
-      return { ok: true, opened_app_id: appId };
+      const handoffPrompt =
+        typeof args.handoff_prompt === 'string' && args.handoff_prompt.trim()
+          ? args.handoff_prompt.trim()
+          : undefined;
+      this.emit({
+        type: 'home.navigate',
+        target: {
+          destination: 'workbench',
+          appId,
+          ...(handoffPrompt ? { profile: 'workbench-copilot' as const, handoffPrompt } : {}),
+        },
+      });
+      return { ok: true, opened_app_id: appId, handed_off: Boolean(handoffPrompt) };
     }
     if (action === 'workmate.rooms') {
       const q = typeof args.q === 'string' ? args.q : undefined;
@@ -9770,11 +10221,383 @@ export class SeedRuntime {
       if (!taskId) throw new Error('Missing task_id');
       return this.personalScheduler.deleteTask(taskId);
     }
+    if (action === 'proactive.get_policy') {
+      return await this.homeProactiveState();
+    }
+    if (action === 'proactive.update_policy') {
+      const patch: import('../shared/home-contracts').PersonalProactivePolicyPatch = {
+        ...(typeof args.quiet_hours_enabled === 'boolean' ? { quiet_hours_enabled: args.quiet_hours_enabled } : {}),
+        ...(typeof args.quiet_hours_start === 'string' ? { quiet_hours_start: args.quiet_hours_start } : {}),
+        ...(typeof args.quiet_hours_end === 'string' ? { quiet_hours_end: args.quiet_hours_end } : {}),
+        ...(typeof args.urgent_breaks_quiet_hours === 'boolean'
+          ? { urgent_breaks_quiet_hours: args.urgent_breaks_quiet_hours }
+          : {}),
+        ...(typeof args.cooldown_minutes === 'number' ? { cooldown_minutes: args.cooldown_minutes } : {}),
+        ...(typeof args.daily_push_cap === 'number' ? { daily_push_cap: args.daily_push_cap } : {}),
+        ...(typeof args.morning_briefing_enabled === 'boolean'
+          ? { morning_briefing_enabled: args.morning_briefing_enabled }
+          : {}),
+        ...(typeof args.morning_briefing_time === 'string' ? { morning_briefing_time: args.morning_briefing_time } : {}),
+        ...(typeof args.morning_briefing_weekdays_only === 'boolean'
+          ? { morning_briefing_weekdays_only: args.morning_briefing_weekdays_only }
+          : {}),
+        ...(Array.isArray(args.push_enabled_targets)
+          ? { push_enabled_targets: args.push_enabled_targets.map((v) => String(v)) }
+          : {}),
+        ...(args.push_min_severity === 'urgent' ||
+        args.push_min_severity === 'high' ||
+        args.push_min_severity === 'normal'
+          ? { push_min_severity: args.push_min_severity }
+          : {}),
+      };
+      return await this.homeProactiveUpdatePolicy(patch);
+    }
+    if (action === 'history.recall') {
+      const query = typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
+      const limit = Math.min(10, Math.max(1, typeof args.limit === 'number' ? Math.floor(args.limit) : 5));
+      return await this.recallPersonalUnderwaterHistory(query, limit);
+    }
     throw new Error(`Unsupported personal host action: ${action}`);
+  }
+
+  private async consultWorkbenchCopilot(
+    appId: string,
+    question: string,
+  ): Promise<{
+    app_id: string;
+    workbench_name: string;
+    answer: string;
+    tools_used: string[];
+  }> {
+    const contextId = this.workbenchAssistantContextId(appId, 'workbench-copilot');
+    const cwd = app.getPath('userData');
+    const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+      manifest?: { apps?: Array<{ id: string; name: string }> };
+      apps?: Array<{ id: string; name: string }>;
+    } | null;
+    const apps = snap?.manifest?.apps ?? snap?.apps ?? [];
+    const workbenchName = apps.find((a) => a.id === appId)?.name || appId;
+
+    const opened = (await this.agentRuntime.call({
+      type: 'sessions.open',
+      owner_id: 'builtin.personal.consult',
+      profile: 'workbench-copilot',
+      context_id: contextId,
+      create_new: true,
+      cwd,
+    })) as { context_id: string; session_id: string };
+
+    const guidance = [
+      `你正在作为「${workbenchName}」工作台的专属业务专家，响应个人助理「小黑」的后台只读调研委托。`,
+      '请直接运用本工作台的业务口径、Authorized Data Catalog、workbench_query_dataset（含 joins / group_by / metrics）与只读云函数给出精准结论、核心数字与依据。',
+      '后台委派模式下工作台前端页面未打开：禁止调用依赖活页面的 workbench_invoke_action 或 workbench_inspect_page；禁止执行未获用户前台确认的写回/删除操作（若任务需要写入或修改数据，仅在结论中列出建议操作方案交由小黑向用户确认）。',
+      '用简洁、结构化的中文汇报核心结论与关键依据，不要暴露内部技术表名或参数 ID。',
+    ].join('\n');
+
+    const submitted = (await this.agentRuntime.call({
+      type: 'messages.submit',
+      owner_id: 'builtin.personal.consult',
+      profile: 'workbench-copilot',
+      context_id: opened.context_id,
+      session_id: opened.session_id,
+      mode: 'task',
+      text: question,
+      append_system_prompt: guidance,
+      cwd,
+    })) as { run_id: string; status: string };
+
+    let cursor = 0;
+    let collected = '';
+    let lastStatus = submitted.status;
+    const toolsUsed = new Set<string>();
+    const deadline = Date.now() + 75_000;
+    while (Date.now() < deadline) {
+      const polled = (await this.agentRuntime.call({
+        type: 'runs.events',
+        owner_id: 'builtin.personal.consult',
+        run_id: submitted.run_id,
+        after: cursor,
+        wait_ms: 4_000,
+      })) as {
+        run: import('../shared/agent-runtime').BuiltinAgentRunState;
+        events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
+        next_cursor: number;
+      };
+      cursor = polled.next_cursor;
+      lastStatus = polled.run.status;
+      for (const ev of polled.events) {
+        const payload = ev.payload ?? {};
+        if (ev.type === 'tool.started' && typeof payload.tool_name === 'string' && payload.tool_name) {
+          toolsUsed.add(payload.tool_name);
+        } else if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
+          collected += payload.delta;
+        } else if (ev.type === 'assistant.message' && typeof payload.text === 'string' && payload.text.trim()) {
+          collected = payload.text;
+        }
+      }
+      if (polled.run.status !== 'running') {
+        if (polled.run.status === 'failed') {
+          throw new Error(polled.run.error || `委派「${workbenchName}」业务助手执行失败。`);
+        }
+        break;
+      }
+    }
+
+    if (lastStatus === 'running') {
+      await this.agentRuntime
+        .call({
+          type: 'runs.cancel',
+          owner_id: 'builtin.personal.consult',
+          run_id: submitted.run_id,
+        })
+        .catch(() => undefined);
+    }
+
+    if (!collected.trim()) {
+      const history = (await this.agentRuntime.call({
+        type: 'sessions.get',
+        owner_id: 'builtin.personal.consult',
+        context_id: opened.context_id,
+        session_id: opened.session_id,
+      })) as { messages?: Array<{ role: string; text?: string }> };
+      const lastAssistant = [...(history.messages ?? [])].reverse().find((m) => m.role === 'assistant');
+      if (lastAssistant?.text) collected = lastAssistant.text;
+    }
+
+    return {
+      app_id: appId,
+      workbench_name: workbenchName,
+      answer: collected.trim() || `未能从「${workbenchName}」业务助手获取到有效分析结论。`,
+      tools_used: [...toolsUsed],
+    };
+  }
+
+  private async maybeAutoConsolidateMemory(force = false): Promise<void> {
+    const cooldownMs = 6 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    if (!force && nowMs - this.lastAutoConsolidateAt < cooldownMs) return;
+    this.lastAutoConsolidateAt = nowMs;
+    try {
+      const res = await this.homeConsolidateMemory();
+      if (res.proposed_count > 0) {
+        this.emit({ type: 'home.changed' });
+      }
+    } catch {
+      // Never surface background memory consolidation errors
+    }
+  }
+
+  private handlePersonalRunEvent(
+    runId: string,
+    event: import('../shared/agent-runtime').BuiltinAgentRunEvent,
+  ): void {
+    const entry = this.pendingPersonalEpisodes.get(runId);
+    if (!entry) return;
+    const payload = event.payload ?? {};
+    if (event.type === 'tool.started' && typeof payload.tool_name === 'string' && payload.tool_name) {
+      entry.toolNames.add(payload.tool_name);
+    } else if (event.type === 'assistant.delta' && typeof payload.delta === 'string') {
+      entry.reply += payload.delta;
+    } else if (event.type === 'assistant.message' && typeof payload.text === 'string' && payload.text.trim()) {
+      entry.reply = payload.text;
+    }
+  }
+
+  private handlePersonalRunSettled(run: import('../shared/agent-runtime').BuiltinAgentRunState): void {
+    const entry = this.pendingPersonalEpisodes.get(run.run_id);
+    if (!entry) return;
+    // Keep tracking while waiting for an interactive ask_user answer so resumed_run_id inherits it
+    if (run.pending_question) return;
+    this.pendingPersonalEpisodes.delete(run.run_id);
+    if (run.status !== 'completed') return;
+    void this.recordPersonalRecentEpisode({
+      sessionId: entry.sessionId,
+      runId: run.run_id,
+      prompt: entry.prompt,
+      reply: entry.reply,
+      toolNames: [...entry.toolNames],
+      patternKey: `personal.episode:${entry.sessionId}`,
+    });
+  }
+
+  private async recordPersonalRecentEpisode(input: {
+    sessionId?: string;
+    runId?: string;
+    prompt: string;
+    reply: string;
+    toolNames?: readonly string[];
+    patternKey: string;
+  }): Promise<void> {
+    try {
+      let replyText = input.reply.trim();
+      if (!replyText && input.sessionId) {
+        const contextId = `${this.workbenchAssistantScopePrefix()}personal:home`;
+        const detail = (await this.agentRuntime
+          .call({
+            type: 'sessions.get',
+            owner_id: 'builtin.personal',
+            context_id: contextId,
+            session_id: input.sessionId,
+          })
+          .catch(() => null)) as { messages?: Array<{ role?: string; text?: string }> } | null;
+        const lastAssistant = [...(detail?.messages ?? [])].reverse().find((m) => m.role === 'assistant');
+        if (lastAssistant?.text) replyText = lastAssistant.text.trim();
+      }
+      const digest = buildPersonalEpisodeDigest({
+        prompt: input.prompt,
+        reply: replyText,
+        toolNames: input.toolNames,
+      });
+      if (!digest) return;
+      await this.callBuiltinAgent({
+        type: 'memory.upsert',
+        content: digest,
+        category: 'fact',
+        layer: 'recent',
+        status: 'confirmed',
+        source: {
+          kind: 'conversation',
+          ...(input.sessionId ? { session_id: input.sessionId } : {}),
+          ...(input.runId ? { run_id: input.runId } : {}),
+          pattern_key: input.patternKey,
+        },
+      });
+    } catch {
+      // Never fail user interaction if background recent memory persistence fails
+    }
+  }
+
+  private async recallPersonalUnderwaterHistory(
+    query: string,
+    limit: number,
+  ): Promise<{
+    query: string;
+    matches: Array<{
+      source: 'home' | 'automation';
+      context_id: string;
+      session_id: string;
+      title: string;
+      modified_at: string;
+      snippet: string;
+      excerpts: Array<{ role: string; text: string }>;
+    }>;
+  }> {
+    const scopePrefix = this.workbenchAssistantScopePrefix();
+    const homeContextId = `${scopePrefix}personal:home`;
+    const autoPrefix = `${scopePrefix}personal-auto:`;
+
+    const allContexts = (await this.agentRuntime
+      .call({ type: 'contexts.list', owner_id: 'builtin.personal' })
+      .catch(() => [])) as Array<{ context_id?: string }>;
+    const candidateContexts = new Set<string>([homeContextId]);
+    for (const ctx of Array.isArray(allContexts) ? allContexts : []) {
+      const cid = typeof ctx?.context_id === 'string' ? ctx.context_id : '';
+      if (cid === homeContextId || cid.startsWith(autoPrefix)) {
+        candidateContexts.add(cid);
+      }
+    }
+
+    type CandidateMatch = {
+      source: 'home' | 'automation';
+      context_id: string;
+      session_id: string;
+      title: string;
+      modified_at: string;
+      snippet: string;
+    };
+
+    const hits: CandidateMatch[] = [];
+    if (query) {
+      const searchResults = await Promise.all(
+        [...candidateContexts].map(async (contextId) => {
+          const res = (await this.agentRuntime
+            .call({
+              type: 'sessions.search',
+              owner_id: 'builtin.personal',
+              context_id: contextId,
+              query,
+            })
+            .catch(() => ({ results: [] }))) as {
+            results?: Array<{ id: string; title: string; modified_at: string; snippet: string }>;
+          };
+          const source: 'home' | 'automation' = contextId === homeContextId ? 'home' : 'automation';
+          return (res.results ?? []).map((item) => ({
+            source,
+            context_id: contextId,
+            session_id: item.id,
+            title: item.title,
+            modified_at: item.modified_at,
+            snippet: item.snippet,
+          }));
+        }),
+      );
+      for (const batch of searchResults) {
+        hits.push(...batch);
+      }
+    } else {
+      const listResults = await Promise.all(
+        [...candidateContexts].map(async (contextId) => {
+          const res = (await this.agentRuntime
+            .call({
+              type: 'sessions.list',
+              owner_id: 'builtin.personal',
+              context_id: contextId,
+            })
+            .catch(() => ({ sessions: [] }))) as {
+            sessions?: Array<{ id: string; title: string; updated_at?: string; message_count?: number }>;
+          };
+          const source: 'home' | 'automation' = contextId === homeContextId ? 'home' : 'automation';
+          return (res.sessions ?? [])
+            .filter((s) => (s.message_count ?? 0) >= 2)
+            .map((item) => ({
+              source,
+              context_id: contextId,
+              session_id: item.id,
+              title: item.title || (source === 'automation' ? '定时巡检' : '历史对话'),
+              modified_at: item.updated_at || '',
+              snippet: item.title || '',
+            }));
+        }),
+      );
+      for (const batch of listResults) {
+        hits.push(...batch);
+      }
+      hits.sort((a, b) => Date.parse(b.modified_at) - Date.parse(a.modified_at));
+    }
+
+    const topHits = hits.slice(0, limit);
+    const enriched = await Promise.all(
+      topHits.map(async (hit, idx) => {
+        if (idx >= 3) {
+          return { ...hit, excerpts: [] as Array<{ role: string; text: string }> };
+        }
+        const detail = (await this.agentRuntime
+          .call({
+            type: 'sessions.get',
+            owner_id: 'builtin.personal',
+            context_id: hit.context_id,
+            session_id: hit.session_id,
+          })
+          .catch(() => null)) as {
+          messages?: Array<{ role?: string; text?: string }>;
+        } | null;
+        const excerpts = (detail?.messages ?? [])
+          .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
+          .slice(-6)
+          .map((m) => ({
+            role: m.role!,
+            text: m.text!.trim().slice(0, 500),
+          }));
+        return { ...hit, excerpts };
+      }),
+    );
+
+    return { query, matches: enriched };
   }
 
   private async executePersonalScheduledTask(
     task: import('../shared/home-contracts').PersonalAutomationTask,
+    context?: PersonalTaskRunContext,
   ): Promise<{ text: string }> {
     const contextId = `${this.workbenchAssistantScopePrefix()}personal-auto:${task.id}`;
     const cwd = app.getPath('userData');
@@ -9790,6 +10613,8 @@ export class SeedRuntime {
     const extraPrompt = await this.buildPersonalContextPrompt(
       [
         `当前正在后台自动执行用户配置的个人定时任务：「${task.title}」（类型：${task.kind}）。`,
+        ...(context?.delayedFrom ? [`本次为设备恢复在线后的延迟补执行（原定触发时间：${context.delayedFrom}）。`] : []),
+        '后台无人值守模式仅允许只读探查与分析，禁止调用需要用户确认的发送搭子消息、批复回执或删除任务等写操作；如判断需要对外通知或行动，请在输出简报中写出具体建议等待用户拍板。',
         '如果巡检后确实没有任何异常、逾期或值得打扰用户的新信息，请仅回复 HEARTBEAT_OK。',
         '如果有需要用户知晓或处理的事项，请用简洁清晰的 Markdown 输出核心结论与具体单据/行动建议。',
       ].join('\n'),
@@ -9809,6 +10634,7 @@ export class SeedRuntime {
 
     let cursor = 0;
     let collected = '';
+    let lastStatus = submitted.status;
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       const polled = (await this.agentRuntime.call({
@@ -9823,6 +10649,7 @@ export class SeedRuntime {
         next_cursor: number;
       };
       cursor = polled.next_cursor;
+      lastStatus = polled.run.status;
       for (const ev of polled.events) {
         const payload = ev.payload ?? {};
         if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
@@ -9839,6 +10666,16 @@ export class SeedRuntime {
       }
     }
 
+    if (lastStatus === 'running') {
+      await this.agentRuntime
+        .call({
+          type: 'runs.cancel',
+          owner_id: 'builtin.personal',
+          run_id: submitted.run_id,
+        })
+        .catch(() => undefined);
+    }
+
     if (!collected.trim()) {
       const history = (await this.agentRuntime.call({
         type: 'sessions.get',
@@ -9850,7 +10687,18 @@ export class SeedRuntime {
       if (lastAssistant?.text) collected = lastAssistant.text;
     }
 
-    return { text: collected.trim() || 'HEARTBEAT_OK' };
+    const finalText = collected.trim() || 'HEARTBEAT_OK';
+    if (finalText !== 'HEARTBEAT_OK') {
+      void this.recordPersonalRecentEpisode({
+        sessionId: opened.session_id,
+        runId: submitted.run_id,
+        prompt: `定时巡检「${task.title}」`,
+        reply: finalText,
+        toolNames: ['personal_list_automations'],
+        patternKey: `personal.auto:${task.id}`,
+      });
+    }
+    return { text: finalText };
   }
 
   async homePersonalRun(input: {
@@ -9899,6 +10747,12 @@ export class SeedRuntime {
       this.activeAgentRuns.add(result.run_id);
       this.syncPreventSystemSleep();
     }
+    this.pendingPersonalEpisodes.set(result.run_id, {
+      sessionId: opened.session_id,
+      prompt: input.prompt,
+      toolNames: new Set(),
+      reply: '',
+    });
     return result;
   }
 
@@ -9921,6 +10775,7 @@ export class SeedRuntime {
   }
 
   async homePersonalCancel(runId: string) {
+    this.pendingPersonalEpisodes.delete(runId);
     const cancelled = (await this.agentRuntime.call({
       type: 'runs.cancel',
       owner_id: 'builtin.personal',
@@ -9939,7 +10794,8 @@ export class SeedRuntime {
     model?: string;
     thinking?: string;
   }) {
-    return (await this.agentRuntime.call({
+    const previousEpisode = this.pendingPersonalEpisodes.get(input.runId);
+    const res = (await this.agentRuntime.call({
       type: 'runs.answer_question',
       owner_id: 'builtin.personal',
       run_id: input.runId,
@@ -9954,6 +10810,16 @@ export class SeedRuntime {
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
     })) as { ok: true; resumed_run_id?: string };
+    if (previousEpisode && res.resumed_run_id) {
+      this.pendingPersonalEpisodes.delete(input.runId);
+      this.pendingPersonalEpisodes.set(res.resumed_run_id, {
+        sessionId: previousEpisode.sessionId,
+        prompt: previousEpisode.prompt,
+        toolNames: new Set(previousEpisode.toolNames),
+        reply: '',
+      });
+    }
+    return res;
   }
 
   async homePersonalResolveApproval(input: {
@@ -9969,6 +10835,31 @@ export class SeedRuntime {
       auth_id: this.workbenchApprovalAuthId,
       allowed: input.allowed,
     })) as { ok: true };
+  }
+
+  async homePersonalSpeak(input: {
+    streamId?: string;
+    text: string;
+    voice?: string;
+  }): Promise<{ streamId: string; spokenText: string }> {
+    return await this.personalSpeech.speak(input);
+  }
+
+  async homePersonalSpeakEnqueue(input: {
+    streamId: string;
+    text: string;
+    voice?: string;
+  }): Promise<{ streamId: string; seq: number; queuedText: string }> {
+    return await this.personalSpeech.enqueue(input);
+  }
+
+  async homePersonalSpeakFinish(streamId: string): Promise<{ ok: true }> {
+    return await this.personalSpeech.finish(streamId);
+  }
+
+  async homePersonalSpeakStop(streamId?: string): Promise<{ ok: true }> {
+    await this.personalSpeech.stop(streamId);
+    return { ok: true };
   }
 
   async homeAutomationsList() {
@@ -9997,14 +10888,56 @@ export class SeedRuntime {
     return await this.personalScheduler.runTaskNow(taskId);
   }
 
+  async homeProactiveState(): Promise<
+    import('../shared/home-contracts').PersonalProactiveStateSnapshot
+  > {
+    const now = new Date();
+    const [policy, targets] = await Promise.all([
+      Promise.resolve(this.personalScheduler.getProactivePolicy(now)),
+      this.listExternalPushTargets().catch(() => []),
+    ]);
+    return {
+      policy,
+      targets,
+      pushes_sent_today: this.personalScheduler.countPushesSentToday(now),
+      deferred_push_count: this.personalScheduler.countPendingDeferredPushes(),
+      in_quiet_hours: isWithinQuietHours(policy, now),
+    };
+  }
+
+  async homeProactiveUpdatePolicy(
+    patch: import('../shared/home-contracts').PersonalProactivePolicyPatch,
+  ): Promise<import('../shared/home-contracts').PersonalProactiveStateSnapshot> {
+    this.personalScheduler.updateProactivePolicy(patch);
+    return await this.homeProactiveState();
+  }
+
   async homeSignalAction(input: HomeSignalActionInput): Promise<{ ok: boolean }> {
+    this.homeProviderCache.clear();
     if (input.source_kind === 'automation') {
-      if (input.action_id === 'dismiss' || input.action_id === 'resolve' || input.action_id === 'acknowledge') {
+      if (input.action_id === 'run_missed_task') {
+        const taskId = this.personalScheduler.getBriefingCardTaskId(input.signal_id);
+        this.personalScheduler.dismissBriefingCard(input.signal_id);
+        if (taskId) {
+          await this.personalScheduler.runTaskNow(taskId);
+        }
+      } else if (input.action_id === 'dismiss' || input.action_id === 'resolve' || input.action_id === 'acknowledge') {
         this.personalScheduler.dismissBriefingCard(input.signal_id);
       }
-    } else if (input.source_kind === 'meeting' || input.source_kind === 'local') {
+    } else if (input.source_kind === 'meeting') {
+      if (input.action_id === 'complete_meeting_action' || input.action_id === 'resolve') {
+        const completed = this.meetingManager.completeHomeActionItem(input.signal_id);
+        if (!completed) {
+          this.personalScheduler.markLocalSignalDismissed(input.signal_id, input.source_kind);
+        } else {
+          this.emit({ type: 'home.changed' });
+        }
+      } else if (input.action_id === 'dismiss' || input.action_id === 'acknowledge') {
+        this.personalScheduler.markLocalSignalDismissed(input.signal_id, input.source_kind);
+      }
+    } else if (input.source_kind === 'local') {
       if (input.action_id === 'dismiss' || input.action_id === 'resolve' || input.action_id === 'acknowledge') {
-        this.dismissedLocalHomeSignalIds.add(input.signal_id);
+        this.personalScheduler.markLocalSignalDismissed(input.signal_id, input.source_kind);
       }
     } else if (input.provider_plugin_id) {
       const actionMethod = this.listAnnotatedHomeMethods('home.signal_action').find(
@@ -10033,17 +10966,25 @@ export class SeedRuntime {
     const kind =
       input.action_id === 'dismiss'
         ? 'signal.dismissed'
-        : input.action_id === 'resolve' || input.action_id === 'acknowledge'
+        : input.action_id === 'resolve' ||
+            input.action_id === 'acknowledge' ||
+            input.action_id === 'complete_meeting_action'
           ? 'signal.resolved'
           : 'signal.action';
+    const patternKey = buildStableSignalPatternKey(kind, input);
+    const label = input.source_label || input.label || input.signal_id;
     await this.behaviorObserver
       .record({
         kind,
-        pattern_key: `${kind}:${input.signal_id.slice(0, 64)}`,
-        label: input.label || input.signal_id,
+        pattern_key: patternKey,
+        label,
         metadata: { action_id: input.action_id, source_kind: input.source_kind },
       })
       .catch(() => undefined);
+    // Automatically run 0-token consolidation when user dismisses/resolves so proposed rules surface without manual clicks
+    if (kind === 'signal.dismissed' || kind === 'signal.resolved') {
+      void this.maybeAutoConsolidateMemory(true);
+    }
     return { ok: true };
   }
 
@@ -10343,7 +11284,12 @@ export class SeedRuntime {
 
   async stop() {
     this.stopping = true;
+    if (this.autoConsolidateTimer) {
+      clearTimeout(this.autoConsolidateTimer);
+      this.autoConsolidateTimer = null;
+    }
     await this.meetingManager.destroy().catch(() => undefined);
+    this.personalSpeech.dispose();
     this.personalScheduler.dispose();
     this.workmateManager.dispose();
     this.obsidianBridge.dispose();

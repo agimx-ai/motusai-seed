@@ -1464,7 +1464,14 @@ export function WorkbenchPage({
   }, [active, activeSelectionId, cloudOpen, copilotOpen, editMode, historyOpen, importDraft, initialBuild, propertiesOpen, renameDraft, selectMode, themeOpen]);
 
   const handleSelectApp = useCallback(
-    async (appId: string, assistantProfile?: WorkbenchAssistantProfile) => {
+    async (
+      appId: string,
+      assistantProfile?: WorkbenchAssistantProfile,
+      handoffPrompt?: string,
+    ) => {
+      const normalizedHandoff = handoffPrompt?.trim() || '';
+      const effectiveProfile: WorkbenchAssistantProfile | undefined =
+        assistantProfile ?? (normalizedHandoff ? 'workbench-copilot' : undefined);
       suppressedRestoreIdsRef.current.delete(appId);
       const isClarifyingDraft = workbenchSidebar.snapshot().clarifyingAppIds.includes(appId);
       const shouldRestoreEdit =
@@ -1494,7 +1501,7 @@ export function WorkbenchPage({
       setSnapshot((prev) =>
         prev ? { ...prev, manifest: { ...prev.manifest, activeAppId: appId } } : prev,
       );
-      if (assistantProfile === 'workbench-build') {
+      if (effectiveProfile === 'workbench-build') {
         if (isClarifyingDraft || isUnbuiltCentered || optimisticLayout === 'centered') {
           setInitialBuild({ appId, prompt: '', stageRevealed: false });
           workbenchSidebar.setAppClarifying(appId, true);
@@ -1506,7 +1513,7 @@ export function WorkbenchPage({
         setEditMode(true);
         workbenchSidebar.setEditMode(true);
         setBuilderPanelOpen(true);
-      } else if (assistantProfile === 'workbench-copilot') {
+      } else if (effectiveProfile === 'workbench-copilot') {
         setInitialBuild(null);
         workbenchSidebar.setAppClarifying(appId, false);
         setEditMode(false);
@@ -1539,12 +1546,18 @@ export function WorkbenchPage({
             initialBuildRef.current?.appId === appId && initialBuildRef.current.stageRevealed
           );
           const nextIsUnbuiltCentered = nextStillUnrevealed && isCenteredUnbuiltApp(appId, nextSnap);
-          if (assistantProfile === 'workbench-copilot') {
+          if (effectiveProfile === 'workbench-copilot') {
             setInitialBuild(null);
             workbenchSidebar.setAppClarifying(appId, false);
             setEditMode(false);
             workbenchSidebar.setEditMode(false);
             setCopilotOpen(true);
+            if (normalizedHandoff) {
+              setPendingPrompt({
+                id: `handoff-${Date.now()}`,
+                text: normalizedHandoff,
+              });
+            }
           } else if (nextIsUnbuiltCentered) {
             setInitialBuild((prev) =>
               prev && prev.appId === appId && !prev.stageRevealed
@@ -2108,7 +2121,7 @@ export function WorkbenchPage({
           void handlePickAndInspectSeedApp();
         }
       } else if (action.type === 'select') {
-        void handleSelectApp(action.appId, action.assistantProfile);
+        void handleSelectApp(action.appId, action.assistantProfile, action.handoffPrompt);
       } else if (action.type === 'enter-edit') {
         enterEditMode();
       } else if (action.type === 'exit-edit') {

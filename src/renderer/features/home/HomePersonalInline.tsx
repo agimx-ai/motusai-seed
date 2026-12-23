@@ -1,14 +1,12 @@
 import {
   ArrowDown,
   Check,
-  CheckCircle2,
-  ChevronDown,
   ChevronRight,
-  Loader2,
   ShieldAlert,
   Square,
+  Volume2,
+  VolumeX,
   X,
-  XCircle,
 } from 'lucide-react';
 import {
   useCallback,
@@ -38,39 +36,26 @@ export type PersonalToolStep = {
 export type PersonalTurn = {
   id: string;
   prompt: string;
+  displayPrompt?: string;
+  /** Transient natural narration spoken by the Agent itself while checking tools in the background */
+  liveNote?: string;
   reply: string;
   steps: PersonalToolStep[];
   error?: string;
 };
 
-const TOOL_LABELS: Record<string, string> = {
-  personal_home_briefing: '读取今日简报',
-  personal_list_workbenches: '读取工作台列表',
-  personal_query_workbench: '查询工作台数据',
-  personal_open_workbench: '打开工作台',
-  personal_list_workmate_rooms: '读取搭子群聊',
-  personal_read_workmate_room: '读取群聊上下文',
-  personal_send_workmate_message: '发送搭子消息',
-  personal_decide_workmate_receipt: '处理搭子回执',
-  personal_list_meetings: '读取最近面聊',
-  personal_read_meeting: '读取面聊纪要',
-  personal_list_automations: '读取定时任务',
-  personal_create_automation: '创建定时任务',
-  personal_update_automation: '更新定时任务',
-  personal_delete_automation: '删除定时任务',
-  get_current_time: '校对当前时间',
-  search_memories: '检索个人记忆',
-  load_plugin_tools: '加载插件工具',
-};
-
-function labelForTool(name: string): string {
-  return TOOL_LABELS[name] || name.replace(/^personal_/, '').replace(/_/g, ' ');
-}
-
 export function useHomePersonalAgent({
   onOutcomeMutated,
+  onTurnStarted,
+  onAssistantDelta,
+  onAssistantMessage,
+  onTurnFinished,
 }: {
   onOutcomeMutated: () => void;
+  onTurnStarted?: (turnId: string) => void;
+  onAssistantDelta?: (turnId: string, delta: string) => void;
+  onAssistantMessage?: (turnId: string, text: string, stopReason?: string) => void;
+  onTurnFinished?: (turnId: string) => void;
 }) {
   const [turns, setTurns] = useState<PersonalTurn[]>([]);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
@@ -84,6 +69,14 @@ export function useHomePersonalAgent({
   const pollAbortRef = useRef<AbortController | null>(null);
   const onOutcomeMutatedRef = useRef(onOutcomeMutated);
   onOutcomeMutatedRef.current = onOutcomeMutated;
+  const onTurnStartedRef = useRef(onTurnStarted);
+  onTurnStartedRef.current = onTurnStarted;
+  const onAssistantDeltaRef = useRef(onAssistantDelta);
+  onAssistantDeltaRef.current = onAssistantDelta;
+  const onAssistantMessageRef = useRef(onAssistantMessage);
+  onAssistantMessageRef.current = onAssistantMessage;
+  const onTurnFinishedRef = useRef(onTurnFinished);
+  onTurnFinishedRef.current = onTurnFinished;
 
   const stopPolling = useCallback(() => {
     pollAbortRef.current?.abort();
@@ -113,31 +106,72 @@ export function useHomePersonalAgent({
           setPendingQuestion(polled.run.pending_question ?? null);
 
           if (polled.events.length > 0) {
+            // Dispatch live streaming callbacks outside setState updater so they fire exactly once per event
+            for (const ev of polled.events) {
+              const payload = ev.payload ?? {};
+              if (ev.type === 'assistant.delta' && typeof payload.delta === 'string' && payload.delta) {
+                onAssistantDeltaRef.current?.(turnId, payload.delta);
+              } else if (
+                ev.type === 'assistant.message' &&
+                typeof payload.text === 'string' &&
+                payload.text.trim()
+              ) {
+                const stopReason = typeof payload.stop_reason === 'string' ? payload.stop_reason : undefined;
+                onAssistantMessageRef.current?.(turnId, payload.text.trim(), stopReason);
+              }
+            }
             setTurns((prev) =>
               prev.map((turn) => {
                 if (turn.id !== turnId) return turn;
                 let reply = turn.reply;
+                let liveNote = turn.liveNote;
                 const steps = [...turn.steps];
                 let error = turn.error;
 
                 for (const ev of polled.events) {
                   const payload = ev.payload ?? {};
-                  if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
+                  if (ev.type === 'assistant.started') {
+                    // Preserve any pre-tool narration as liveNote and start a fresh buffer for the new assistant turn
+                    if (reply.trim() && steps.some((s) => s.name !== 'ask_user')) {
+                      liveNote = reply.trim();
+                      reply = '';
+                    }
+                  } else if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
                     reply += payload.delta;
+                    if (reply.trim()) {
+                      liveNote = undefined;
+                    }
                   } else if (
                     ev.type === 'assistant.message' &&
                     typeof payload.text === 'string' &&
                     payload.text.trim()
                   ) {
-                    reply = payload.text;
+                    const text = payload.text.trim();
+                    const stopReason = typeof payload.stop_reason === 'string' ? payload.stop_reason : '';
+                    if (stopReason === 'toolUse' && !polled.run.pending_question) {
+                      liveNote = text;
+                      reply = '';
+                    } else {
+                      reply = text;
+                      liveNote = undefined;
+                    }
                   } else if (ev.type === 'tool.started') {
                     const toolId = String(payload.tool_call_id ?? `${Date.now()}-${steps.length}`);
                     const toolName = String(payload.tool_name ?? 'tool');
+                    if (toolName === 'ask_user') {
+                      if (!reply.trim() && liveNote) {
+                        reply = liveNote;
+                        liveNote = undefined;
+                      }
+                    } else if (reply.trim()) {
+                      liveNote = reply.trim();
+                      reply = '';
+                    }
                     if (!steps.some((s) => s.id === toolId)) {
                       steps.push({
                         id: toolId,
                         name: toolName,
-                        label: labelForTool(toolName),
+                        label: toolName,
                         status: 'running',
                       });
                     }
@@ -152,19 +186,39 @@ export function useHomePersonalAgent({
                     error = payload.error;
                   }
                 }
-                return { ...turn, reply, steps, ...(error ? { error } : {}) };
+                return {
+                  ...turn,
+                  reply,
+                  ...(liveNote ? { liveNote } : { liveNote: undefined }),
+                  steps,
+                  ...(error ? { error } : {}),
+                };
               }),
             );
           }
 
+          if (polled.run.pending_question && polled.run.pending_question.questions.length > 0) {
+            onTurnFinishedRef.current?.(turnId);
+          }
+
           if (polled.run.status !== 'running') {
-            if (polled.run.status === 'failed' && polled.run.error) {
-              setTurns((prev) =>
-                prev.map((turn) =>
-                  turn.id === turnId ? { ...turn, error: polled.run.error || '执行失败' } : turn,
-                ),
-              );
-            }
+            onTurnFinishedRef.current?.(turnId);
+            setTurns((prev) =>
+              prev.map((turn) => {
+                if (turn.id !== turnId) return turn;
+                const finalReply = turn.reply.trim() || turn.liveNote || '';
+                const finalError =
+                  polled.run.status === 'failed' && polled.run.error
+                    ? polled.run.error || '执行失败'
+                    : turn.error;
+                return {
+                  ...turn,
+                  reply: finalReply,
+                  liveNote: undefined,
+                  ...(finalError ? { error: finalError } : {}),
+                };
+              }),
+            );
             setRunning(false);
             setActiveRunId(null);
             setPendingApproval(null);
@@ -187,18 +241,23 @@ export function useHomePersonalAgent({
   );
 
   const runPrompt = useCallback(
-    async (text: string, continueSession = false) => {
+    async (text: string, continueSession = false, displayText?: string) => {
       const clean = text.trim();
       if (!clean) return;
+      const cleanDisplay = displayText?.trim();
       const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setTurns((prev) =>
-        continueSession
-          ? [...prev, { id: turnId, prompt: clean, reply: '', steps: [] }]
-          : [{ id: turnId, prompt: clean, reply: '', steps: [] }],
-      );
+      const nextTurn: PersonalTurn = {
+        id: turnId,
+        prompt: clean,
+        ...(cleanDisplay ? { displayPrompt: cleanDisplay } : {}),
+        reply: '',
+        steps: [],
+      };
+      setTurns((prev) => (continueSession ? [...prev, nextTurn] : [nextTurn]));
       setRunning(true);
       setPendingApproval(null);
       setPendingQuestion(null);
+      onTurnStartedRef.current?.(turnId);
       void window.motusSeed
         .homeRecordEvent({
           kind: 'home.chat_prompt',
@@ -267,20 +326,42 @@ export function useHomePersonalAgent({
   );
 
   const answerQuestion = useCallback(
-    async (questionItemId: string, questionText: string, optionLabel: string) => {
+    async (
+      questionItemId: string,
+      questionText: string,
+      answer: { optionLabel?: string; otherText?: string },
+    ) => {
       if (!activeRunId || !pendingQuestion || busyAction) return;
+      const selected = answer.optionLabel?.trim() ? [answer.optionLabel.trim()] : [];
+      const otherText = answer.otherText?.trim() || '';
+      if (selected.length === 0 && !otherText) return;
       setBusyAction(true);
       try {
         const res = await window.motusSeed.homePersonalAnswerQuestion({
           runId: activeRunId,
           questionId: pendingQuestion.question_id,
-          answers: [{ question_id: questionItemId, question: questionText, selected: [optionLabel] }],
+          answers: [
+            {
+              question_id: questionItemId,
+              question: questionText,
+              selected,
+              ...(otherText ? { other_text: otherText } : {}),
+            },
+          ],
         });
         setPendingQuestion(null);
         if (res.resumed_run_id && turns.length > 0) {
+          const targetTurnId = turns[turns.length - 1]!.id;
+          setTurns((prev) =>
+            prev.map((turn) =>
+              turn.id === targetTurnId
+                ? { ...turn, reply: '', liveNote: undefined }
+                : turn,
+            ),
+          );
           setActiveRunId(res.resumed_run_id);
           setRunning(true);
-          void pollRun(res.resumed_run_id, turns[turns.length - 1]!.id);
+          void pollRun(res.resumed_run_id, targetTurnId);
         }
       } finally {
         setBusyAction(false);
@@ -455,48 +536,17 @@ export function HomeComposerBeamPill({
   return <div className="flex w-full justify-center">{pillContent}</div>;
 }
 
-function StepsDisclosure({ steps, running }: { steps: PersonalToolStep[]; running: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  if (steps.length === 0) return null;
-
-  const activeStep = steps.find((s) => s.status === 'running');
-  const failedCount = steps.filter((s) => s.status === 'error').length;
-  const summaryLabel = activeStep
-    ? `正在${activeStep.label}…`
-    : failedCount > 0
-      ? `执行了 ${steps.length} 步（${failedCount} 步异常）`
-      : `已完成 ${steps.length} 项调度`;
-
+function AmbientPresenceLine({ note }: { note?: string }) {
   return (
-    <div className="text-[12px]">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="inline-flex items-center gap-1.5 rounded-lg py-0.5 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        {activeStep || running ? (
-          <Loader2 size={12} className="animate-spin text-foreground/70" />
-        ) : (
-          <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400" />
-        )}
-        <span>{summaryLabel}</span>
-        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-      </button>
-
-      {expanded && (
-        <ul className="mt-1.5 mb-0 list-none space-y-1 border-l border-border/70 pl-3">
-          {steps.map((step) => (
-            <li key={step.id} className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
-              {step.status === 'running' && <Loader2 size={10} className="animate-spin" />}
-              {step.status === 'done' && (
-                <CheckCircle2 size={10} className="text-emerald-600 dark:text-emerald-400" />
-              )}
-              {step.status === 'error' && <XCircle size={10} className="text-red-500" />}
-              <span>{step.label}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+    <div
+      data-testid="home-ambient-presence"
+      className="flex items-start gap-2.5 py-0.5 text-[13.5px] leading-relaxed text-muted-foreground"
+    >
+      <span
+        aria-hidden="true"
+        className="mt-[8px] size-[6px] shrink-0 animate-pulse rounded-full bg-foreground/45"
+      />
+      <span className="min-w-0 flex-1">{note || '稍等一下，我在帮你核对情况…'}</span>
     </div>
   );
 }
@@ -508,6 +558,8 @@ export function HomeInlineReplyCard({
   pendingApproval,
   pendingQuestion,
   busyAction,
+  speechState = 'idle',
+  onToggleSpeech,
   onStop,
   onDismiss,
   onResolveApproval,
@@ -519,22 +571,38 @@ export function HomeInlineReplyCard({
   pendingApproval: BuiltinAgentPendingCapabilityApproval | null;
   pendingQuestion: BuiltinAgentPendingQuestion | null;
   busyAction: boolean;
+  speechState?: 'idle' | 'loading' | 'speaking';
+  onToggleSpeech?: () => void;
   onStop: () => void;
   onDismiss: () => void;
   onResolveApproval: (allowed: boolean) => void;
-  onAnswerQuestion: (qId: string, qText: string, optionLabel: string) => void;
+  onAnswerQuestion: (
+    qId: string,
+    qText: string,
+    answer: { optionLabel?: string; otherText?: string },
+  ) => void;
 }) {
   const latest = turns[turns.length - 1];
   const latestId = latest?.id;
   const latestReply = latest?.reply ?? '';
-  const latestStepsCount = latest?.steps.length ?? 0;
+  const latestLiveNote = latest?.liveNote ?? '';
   const latestError = latest?.error;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const stickyRef = useRef(true);
+  const stickyRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const [promptExpanded, setPromptExpanded] = useState(false);
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setPromptExpanded(false);
+  }, [latestId]);
+
+  useEffect(() => {
+    setCustomAnswers({});
+  }, [pendingQuestion?.question_id]);
 
   const syncScrollIndicator = useCallback(() => {
     const el = scrollRef.current;
@@ -556,9 +624,10 @@ export function HomeInlineReplyCard({
     }
   }, [syncScrollIndicator]);
 
-  // Reset sticky tracking & scroll position whenever a new turn replaces the foreground card
+  // Anchor new replies at the top so the opening judgment never scrolls out of sight;
+  // scrolling down to the bottom re-pins sticky tracking seamlessly.
   useLayoutEffect(() => {
-    stickyRef.current = true;
+    stickyRef.current = false;
     lastScrollTopRef.current = 0;
     setShowScrollDown(false);
     if (scrollRef.current) {
@@ -573,7 +642,7 @@ export function HomeInlineReplyCard({
     followBottomIfPinned,
     latestId,
     latestReply,
-    latestStepsCount,
+    latestLiveNote,
     latestError,
     pendingApproval,
     pendingQuestion,
@@ -648,6 +717,9 @@ export function HomeInlineReplyCard({
   if (!latest) return null;
 
   const beamId = resolvedTheme === 'dark' ? 'home-composer-dark' : 'home-composer-light';
+  const promptText = latest.displayPrompt ?? latest.prompt;
+  const isLongPrompt = promptText.length > 76;
+  const awaitingUserAction = Boolean(pendingApproval || (pendingQuestion && pendingQuestion.questions.length > 0));
 
   return (
     <article
@@ -658,14 +730,48 @@ export function HomeInlineReplyCard({
     >
       <div data-beam-bloom="" aria-hidden="true" />
 
-      {/* Minimal Siri-style Header: Full current prompt + crisp close icon */}
-      <div className="relative z-[2] flex shrink-0 items-start justify-between gap-3 px-4 pt-3 pb-1.5">
-        <p className="m-0 min-w-0 flex-1 text-[12.5px] leading-relaxed text-muted-foreground">
-          「{latest.prompt}」
-        </p>
+      {/* Zone 1: Visually distinct, clamped Prompt Header (never blends into or crushes the body) */}
+      <div className="relative z-[2] flex shrink-0 items-start justify-between gap-3 border-b border-border/65 bg-muted/30 px-4 py-2.5 dark:bg-white/[0.025]">
+        <div className="min-w-0 flex-1">
+          <p
+            className={`m-0 text-[12.5px] leading-relaxed text-muted-foreground ${
+              promptExpanded ? '' : 'line-clamp-2'
+            }`}
+          >
+            「{promptText}」
+          </p>
+          {isLongPrompt && (
+            <button
+              type="button"
+              onClick={() => setPromptExpanded((v) => !v)}
+              className="mt-0.5 text-[11px] font-medium text-muted-foreground/80 transition-colors hover:text-foreground"
+            >
+              {promptExpanded ? '收起指令' : '展开完整指令'}
+            </button>
+          )}
+        </div>
 
         <div className="-mr-1 -mt-0.5 flex shrink-0 items-center gap-1">
-          {running && (
+          {(speechState !== 'idle' || (!running && Boolean(latest.reply))) && onToggleSpeech && (
+            <button
+              type="button"
+              onClick={onToggleSpeech}
+              title={speechState === 'idle' ? '朗读这条回复' : '停止朗读'}
+              aria-label={speechState === 'idle' ? '朗读这条回复' : '停止朗读'}
+              className={`grid size-[26px] place-items-center rounded-lg transition-colors ${
+                speechState !== 'idle'
+                  ? 'bg-emerald-500/12 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              {speechState !== 'idle' ? (
+                <VolumeX size={13.5} className={speechState === 'loading' ? 'animate-pulse' : ''} />
+              ) : (
+                <Volume2 size={13.5} />
+              )}
+            </button>
+          )}
+          {running && !awaitingUserAction && (
             <button
               type="button"
               onClick={onStop}
@@ -687,88 +793,27 @@ export function HomeInlineReplyCard({
         </div>
       </div>
 
-      {/* Single scroll container in reply mode: edge-aligned scrollbar, sticky-to-bottom while streaming */}
+      {/* Zone 2: Dedicated Scrollable Output Body (cleanly separated from header and action dock) */}
       <div className="relative z-[2] flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           data-testid="home-reply-scroll"
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          <div ref={contentRef} className="space-y-2 px-4 pt-0.5 pb-3.5">
-            <StepsDisclosure steps={latest.steps} running={running} />
-
-            {latest.reply ? (
+          <div ref={contentRef} className="space-y-2.5 px-4 py-3.5">
+            {latest.reply || (awaitingUserAction && latest.liveNote) ? (
               <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_ul]:my-2">
-                <MarkdownContent streaming={running}>{latest.reply}</MarkdownContent>
+                <MarkdownContent streaming={running && !awaitingUserAction}>
+                  {latest.reply || latest.liveNote || ''}
+                </MarkdownContent>
               </div>
-            ) : running && !latest.error ? (
-              <div className="flex items-center gap-2 py-1 text-[13px] text-muted-foreground">
-                <Loader2 size={13} className="animate-spin" />
-                <span>正在整理结果…</span>
-              </div>
+            ) : running && !latest.error && !awaitingUserAction ? (
+              <AmbientPresenceLine note={latest.liveNote} />
             ) : null}
 
             {latest.error && (
               <div className="break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/8 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-red-600 dark:text-red-400">
                 {userFacingErrorMessage(latest.error)}
-              </div>
-            )}
-
-            {/* Inline Capability Approval */}
-            {pendingApproval && (
-              <div className="rounded-xl border border-amber-500/35 bg-amber-500/[0.06] p-3.5">
-                <div className="flex items-center gap-2 text-[12.5px] font-semibold text-amber-700 dark:text-amber-300">
-                  <ShieldAlert size={14} />
-                  <span>需要你确认执行：{pendingApproval.method_label || pendingApproval.method}</span>
-                </div>
-                {Object.keys(pendingApproval.arguments ?? {}).length > 0 && (
-                  <pre className="mt-2 mb-0 max-h-32 overflow-auto rounded-lg bg-background/80 p-2.5 font-mono text-[11px] text-foreground/85 select-text">
-                    {JSON.stringify(pendingApproval.arguments, null, 2)}
-                  </pre>
-                )}
-                <div className="mt-2.5 flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => onResolveApproval(true)}
-                    className="inline-flex h-[30px] items-center gap-1.5 rounded-[9px] bg-foreground px-3 text-[12px] font-medium text-background hover:opacity-88 disabled:opacity-50"
-                  >
-                    <Check size={12} />
-                    允许执行
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => onResolveApproval(false)}
-                    className="inline-flex h-[30px] items-center rounded-[9px] border border-border/80 bg-background px-3 text-[12px] text-foreground hover:bg-muted disabled:opacity-50"
-                  >
-                    拒绝
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Inline Clarification Question */}
-            {pendingQuestion && pendingQuestion.questions.length > 0 && (
-              <div className="space-y-2.5 rounded-xl border border-border/75 bg-muted/25 p-3.5">
-                {pendingQuestion.questions.map((q) => (
-                  <div key={q.id} className="space-y-2">
-                    <p className="m-0 text-[13px] font-medium text-foreground">{q.question}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {q.options.map((opt) => (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => onAnswerQuestion(q.id, q.question, opt.label)}
-                          className="rounded-lg border border-border/80 bg-background px-3 py-1.5 text-[12px] text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
               </div>
             )}
           </div>
@@ -786,6 +831,113 @@ export function HomeInlineReplyCard({
           </button>
         )}
       </div>
+
+      {/* Zone 3: Pinned Interactive Action Dock (Approval / Clarification Question — never clipped mid-scroll) */}
+      {pendingApproval && (
+        <div
+          data-approval-dock
+          className="relative z-[2] max-h-[46%] shrink-0 overflow-y-auto border-t border-amber-500/30 bg-amber-500/[0.06] px-4 py-3"
+        >
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-amber-700 dark:text-amber-300">
+            <ShieldAlert size={14} />
+            <span>需要你确认执行：{pendingApproval.method_label || pendingApproval.method}</span>
+          </div>
+          {Object.keys(pendingApproval.arguments ?? {}).length > 0 && (
+            <pre className="mt-2 mb-0 max-h-28 overflow-auto rounded-lg bg-background/85 p-2.5 font-mono text-[11px] text-foreground/85 select-text">
+              {JSON.stringify(pendingApproval.arguments, null, 2)}
+            </pre>
+          )}
+          <div className="mt-2.5 flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => onResolveApproval(true)}
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-[9px] bg-foreground px-3 text-[12px] font-medium text-background hover:opacity-88 disabled:opacity-50"
+            >
+              <Check size={12} />
+              允许执行
+            </button>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => onResolveApproval(false)}
+              className="inline-flex h-[30px] items-center rounded-[9px] border border-border/80 bg-background px-3 text-[12px] text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              拒绝
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!pendingApproval && pendingQuestion && pendingQuestion.questions.length > 0 && (
+        <div
+          data-question-card
+          className="relative z-[2] max-h-[62%] shrink-0 overflow-y-auto border-t border-border/75 bg-muted/25 px-4 py-2.5 dark:bg-white/[0.03]"
+        >
+          <div className="space-y-2.5">
+            {pendingQuestion.questions.map((q) => {
+              const customVal = customAnswers[q.id] ?? '';
+              return (
+                <div key={q.id} className="space-y-1.5">
+                  <p className="m-0 text-[12.5px] font-semibold leading-snug text-foreground">
+                    {q.question}
+                  </p>
+                  {q.options.length > 0 && (
+                    <div className="flex flex-col gap-1.5">
+                      {q.options.map((opt, idx) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => onAnswerQuestion(q.id, q.question, { optionLabel: opt.label })}
+                          className="group flex w-full items-start gap-2.5 rounded-xl border border-border/75 bg-background/90 px-3 py-1.5 text-left text-[12.5px] leading-snug text-foreground transition-colors hover:border-foreground/35 hover:bg-muted/70 disabled:opacity-50 dark:bg-white/[0.04] dark:hover:bg-white/[0.09]"
+                        >
+                          <span className="mt-[1px] grid size-[18px] shrink-0 place-items-center rounded-md bg-muted font-mono text-[10.5px] font-semibold text-muted-foreground transition-colors group-hover:bg-foreground group-hover:text-background">
+                            {idx + 1}
+                          </span>
+                          <span className="min-w-0 flex-1">{opt.label}</span>
+                          <ChevronRight
+                            size={13}
+                            className="mt-[2px] shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {q.allow_other !== false && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!customVal.trim()) return;
+                        onAnswerQuestion(q.id, q.question, { otherText: customVal });
+                      }}
+                      className="flex items-center gap-1.5 pt-0.5"
+                    >
+                      <input
+                        type="text"
+                        disabled={busyAction}
+                        value={customVal}
+                        onChange={(e) =>
+                          setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                        }
+                        placeholder="或直接输入你的决定，回车确认…"
+                        className="h-[30px] min-w-0 flex-1 rounded-lg border border-border/75 bg-background/90 px-2.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-foreground/40 dark:bg-white/[0.04]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction || !customVal.trim()}
+                        className="inline-flex h-[30px] shrink-0 items-center rounded-lg bg-foreground px-3 text-[11.5px] font-medium text-background transition-opacity hover:opacity-88 disabled:opacity-35"
+                      >
+                        确认
+                      </button>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </article>
   );
 }

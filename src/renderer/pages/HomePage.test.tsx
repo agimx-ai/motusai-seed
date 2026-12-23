@@ -70,12 +70,63 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
         snapshot: vi.fn(async () => buildSnapshot()),
         homeBriefing: vi.fn(async () => buildBriefing(3)),
         agentSettingsSnapshot: vi.fn(async () => ({ memory: { entries: [] } })),
-        homeAutomationsList: vi.fn(async () => ({ tasks: [] })),
+        homeAutomationsList: vi.fn(async () => ({ tasks: [], runs: [] })),
+        homeProactiveState: vi.fn(async () => ({
+          policy: {
+            quiet_hours_enabled: true,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '08:00',
+            urgent_breaks_quiet_hours: true,
+            cooldown_minutes: 240,
+            daily_push_cap: 6,
+            morning_briefing_enabled: false,
+            morning_briefing_time: '08:45',
+            morning_briefing_weekdays_only: true,
+            push_enabled_targets: [],
+            push_min_severity: 'high',
+            updated_at: new Date().toISOString(),
+          },
+          targets: [],
+          pushes_sent_today: 0,
+          deferred_push_count: 0,
+          in_quiet_hours: false,
+        })),
+        homeProactiveUpdatePolicy: vi.fn(async () => ({
+          policy: {
+            quiet_hours_enabled: true,
+            quiet_hours_start: '22:00',
+            quiet_hours_end: '08:00',
+            urgent_breaks_quiet_hours: true,
+            cooldown_minutes: 240,
+            daily_push_cap: 6,
+            morning_briefing_enabled: true,
+            morning_briefing_time: '08:45',
+            morning_briefing_weekdays_only: true,
+            push_enabled_targets: [],
+            push_min_severity: 'high',
+            updated_at: new Date().toISOString(),
+          },
+          targets: [],
+          pushes_sent_today: 0,
+          deferred_push_count: 0,
+          in_quiet_hours: false,
+        })),
         homeRecordEvent: vi.fn(async () => ({ ok: true })),
         homePersonalRun: mockRun,
         homePersonalPoll: mockPoll,
         homePersonalCancel: mockCancel,
         homePersonalResolveApproval: vi.fn(async () => ({ ok: true })),
+        homePersonalSpeak: vi.fn(async (input: { streamId?: string; text: string }) => ({
+          streamId: input.streamId || 'speech-1',
+          spokenText: input.text,
+        })),
+        homePersonalSpeakEnqueue: vi.fn(async (input: { streamId: string; text: string }) => ({
+          streamId: input.streamId,
+          seq: 0,
+          queuedText: input.text,
+        })),
+        homePersonalSpeakFinish: vi.fn(async () => ({ ok: true })),
+        homePersonalSpeakStop: vi.fn(async () => ({ ok: true })),
         homePersonalAnswerQuestion: vi.fn(async () => ({ ok: true })),
         workbenchVoiceStart: mockVoiceStart,
         workbenchVoiceStop: mockVoiceStop,
@@ -219,7 +270,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/你好，Yeuolir/)).toBeTruthy();
+      expect(screen.getByText(/(你好|早上好|中午好|下午好|晚上好)，Yeuolir/)).toBeTruthy();
     });
     expect(screen.queryByText('今日清朗，无需打扰。')).toBeNull();
     expect(screen.queryByLabelText('今日待办与信号卡片')).toBeNull();
@@ -292,5 +343,266 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     fireEvent.click(scrollDownBtn);
     expect(scrollEl.scrollTop).toBe(960);
     expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+  });
+
+  it('pins ask_user questions outside the scrollable body with left-aligned options and free-text custom answer', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+    const mockAnswer = window.motusSeed.homePersonalAnswerQuestion as ReturnType<typeof vi.fn>;
+
+    mockRun.mockResolvedValue({ run_id: 'run-ask', session_id: 'sess-ask' });
+    mockPoll
+      .mockResolvedValueOnce({
+        next_cursor: 2,
+        run: {
+          status: 'running',
+          pending_question: {
+            question_id: 'q-batch-1',
+            questions: [
+              {
+                id: 'q-1',
+                question: '这项迁移待办你希望怎么处理？',
+                allow_other: true,
+                options: [
+                  { label: '设明早 10:00 提醒确认方案' },
+                  { label: '先让项目台核查卡点' },
+                ],
+              },
+            ],
+          },
+        },
+        events: [{ type: 'assistant.message', payload: { text: '已核对原面聊记录和关联项目。' } }],
+      })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    mockAnswer.mockResolvedValue({ ok: true });
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="dark"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: 'Space' });
+      fireEvent.keyUp(window, { code: 'Space' });
+    });
+    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    fireEvent.change(input, { target: { value: '帮我跟进迁移待办' } });
+    fireEvent.submit(input.closest('form')!);
+
+    const questionTitle = await screen.findByText('这项迁移待办你希望怎么处理？');
+    const scrollBody = screen.getByTestId('home-reply-scroll');
+    // Pinned question dock must live outside the scrollable markdown body so options are never clipped by scroll
+    expect(scrollBody.contains(questionTitle)).toBe(false);
+    expect(screen.getByText('小黑需要你做个决定 · 请在下方选择处理方式。')).toBeTruthy();
+
+    // Free-text custom answer works cleanly
+    const customInput = screen.getByPlaceholderText('或直接输入你的决定，回车确认…');
+    fireEvent.change(customInput, { target: { value: '推迟到周五下午讨论' } });
+    fireEvent.submit(customInput.closest('form')!);
+
+    await waitFor(() => {
+      expect(mockAnswer).toHaveBeenCalledWith({
+        runId: 'run-ask',
+        questionId: 'q-batch-1',
+        answers: [
+          {
+            question_id: 'q-1',
+            question: '这项迁移待办你希望怎么处理？',
+            selected: [],
+            other_text: '推迟到周五下午讨论',
+          },
+        ],
+      });
+    });
+  });
+
+  it('shows Agent-generated live narration during tool calls and renders pure prose without workflow step traces on completion', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+
+    let resolveSecondPoll!: (value: unknown) => void;
+    const secondPollPromise = new Promise((resolve) => {
+      resolveSecondPoll = resolve;
+    });
+
+    mockRun.mockResolvedValue({ run_id: 'run-narrate', session_id: 'sess-narrate' });
+    mockPoll
+      .mockResolvedValueOnce({
+        next_cursor: 3,
+        run: { status: 'running' },
+        events: [
+          { type: 'assistant.started', payload: {} },
+          {
+            type: 'assistant.message',
+            payload: {
+              text: '好，我先帮你把华南新能源和广汽精密的回款、物料对照一遍。',
+              stop_reason: 'toolUse',
+            },
+          },
+          {
+            type: 'tool.started',
+            payload: { tool_call_id: 'tc-1', tool_name: 'personal_consult_workbench' },
+          },
+        ],
+      })
+      .mockImplementationOnce(() => secondPollPromise);
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="dark"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: 'Space' });
+      fireEvent.keyUp(window, { code: 'Space' });
+    });
+    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    fireEvent.change(input, { target: { value: '对比两家客户风险' } });
+    fireEvent.submit(input.closest('form')!);
+
+    // While tool executes: Agent's own live spoken narration is shown, with zero hardcoded workflow jargon
+    const ambient = await screen.findByTestId('home-ambient-presence');
+    expect(ambient.textContent).toContain('好，我先帮你把华南新能源和广汽精密的回款、物料对照一遍。');
+    expect(screen.queryByText(/委派工作台业务助手/)).toBeNull();
+    expect(screen.queryByText(/正在整理结果/)).toBeNull();
+
+    // When final reply arrives: narration cleanly gives way to pure final prose without concatenation or step badges
+    await act(async () => {
+      resolveSecondPoll({
+        next_cursor: 6,
+        run: { status: 'completed' },
+        events: [
+          { type: 'tool.completed', payload: { tool_call_id: 'tc-1', is_error: false } },
+          { type: 'assistant.started', payload: {} },
+          { type: 'assistant.delta', payload: { delta: '建议先盯华南新能源，三项都在亮红灯。' } },
+          {
+            type: 'assistant.message',
+            payload: { text: '建议先盯华南新能源，三项都在亮红灯。', stop_reason: 'stop' },
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('建议先盯华南新能源，三项都在亮红灯。')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('home-ambient-presence')).toBeNull();
+    expect(screen.queryByText(/好，我先帮你把华南新能源/)).toBeNull();
+    expect(screen.queryByText(/已核对/)).toBeNull();
+
+    // Mode 1: Typed prompt stays quiet (no automatic TTS), while clicking the speaker icon triggers TTS on demand
+    const mockSpeak = window.motusSeed.homePersonalSpeak as ReturnType<typeof vi.fn>;
+    expect(mockSpeak).not.toHaveBeenCalled();
+    const speakBtn = screen.getByRole('button', { name: '朗读这条回复' });
+    fireEvent.click(speakBtn);
+    await waitFor(() => {
+      expect(mockSpeak).toHaveBeenCalledWith(
+        expect.objectContaining({ text: '建议先盯华南新能源，三项都在亮红灯。' }),
+      );
+    });
+  });
+
+  it('enqueues first clause to MiMo TTS live during streaming assistant.delta on voice prompts before run completes', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+    const mockEnqueue = window.motusSeed.homePersonalSpeakEnqueue as ReturnType<typeof vi.fn>;
+    const mockFinish = window.motusSeed.homePersonalSpeakFinish as ReturnType<typeof vi.fn>;
+
+    let releaseFinalPoll!: (value: unknown) => void;
+    const secondPoll = new Promise((resolve) => {
+      releaseFinalPoll = resolve;
+    });
+
+    mockRun.mockResolvedValue({ run_id: 'run-voice-stream', session_id: 'sess-voice' });
+    mockPoll
+      .mockResolvedValueOnce({
+        next_cursor: 2,
+        run: { status: 'running' },
+        events: [
+          { type: 'assistant.started', payload: {} },
+          { type: 'assistant.delta', payload: { delta: '先盯华南新能源科技，它的回款和物料都卡住了。' } },
+        ],
+      })
+      .mockImplementationOnce(() => secondPoll);
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    // Simulate hold-Space voice prompt (> 220ms hold -> stop voice -> onTranscript fires)
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+      await act(async () => {
+        vi.advanceTimersByTime(260);
+      });
+      fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // First clause MUST enqueue to MiMo TTS WHILE run is STILL 'running' (without waiting for completion!)
+    await waitFor(() => {
+      expect(mockEnqueue).toHaveBeenCalledWith(
+        expect.objectContaining({ text: '先盯华南新能源科技，' }),
+      );
+    });
+    expect(mockFinish).not.toHaveBeenCalled();
+
+    // Now finish the run -> trailing clause flushes and session finishes cleanly
+    await act(async () => {
+      releaseFinalPoll({
+        next_cursor: 4,
+        run: { status: 'completed' },
+        events: [
+          { type: 'assistant.delta', payload: { delta: '今天先联系李明。' } },
+          {
+            type: 'assistant.message',
+            payload: {
+              text: '先盯华南新能源科技，它的回款和物料都卡住了。今天先联系李明。',
+              stop_reason: 'stop',
+            },
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(mockFinish).toHaveBeenCalledTimes(1);
+    });
   });
 });

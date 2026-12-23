@@ -16,8 +16,10 @@ describe('buildPersonalAgentTools', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'personal_home_briefing',
+        'personal_resolve_home_signal',
         'personal_list_workbenches',
         'personal_query_workbench',
+        'personal_consult_workbench',
         'personal_open_workbench',
         'personal_list_workmate_rooms',
         'personal_read_workmate_room',
@@ -29,6 +31,9 @@ describe('buildPersonalAgentTools', () => {
         'personal_create_automation',
         'personal_update_automation',
         'personal_delete_automation',
+        'personal_get_proactive_policy',
+        'personal_update_proactive_policy',
+        'personal_recall_history',
       ]),
     );
 
@@ -68,6 +73,47 @@ describe('buildPersonalAgentTools', () => {
     expect(invokePersonal).toHaveBeenCalledWith(
       'workmate.send_message',
       { room_id: 'room-1', body: '请核对 MO-26042 交期' },
+      undefined,
+    );
+
+    // Underwater history recall is read-only (zero approval gate)
+    const recallTool = tools.find((t) => t.name === 'personal_recall_history')!;
+    await recallTool.execute('tc-3', { query: 'MO-26042 交期', limit: 3 }, undefined, undefined, {} as never);
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(invokePersonal).toHaveBeenCalledWith(
+      'history.recall',
+      { query: 'MO-26042 交期', limit: 3 },
+      undefined,
+    );
+
+    // Consulting a workbench copilot runs headlessly without approval gate
+    const consultTool = tools.find((t) => t.name === 'personal_consult_workbench')!;
+    await consultTool.execute(
+      'tc-4',
+      { app_id: 'wb-1', question: '统计本月各车间逾期订单数 Top 5' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(invokePersonal).toHaveBeenCalledWith(
+      'workbench.consult',
+      { app_id: 'wb-1', question: '统计本月各车间逾期订单数 Top 5' },
+      undefined,
+    );
+
+    // Foreground handoff passes handoff_prompt cleanly
+    const openTool = tools.find((t) => t.name === 'personal_open_workbench')!;
+    await openTool.execute(
+      'tc-5',
+      { app_id: 'wb-1', handoff_prompt: '筛选出逾期订单并打开变更草稿' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invokePersonal).toHaveBeenCalledWith(
+      'workbench.open',
+      { app_id: 'wb-1', handoff_prompt: '筛选出逾期订单并打开变更草稿' },
       undefined,
     );
   });

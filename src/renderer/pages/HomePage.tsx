@@ -1,4 +1,4 @@
-import { AlertTriangle, Brain, Clock3 } from 'lucide-react';
+import { AlertTriangle, Brain, Clock3, Volume2, VolumeX } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -27,6 +27,7 @@ import {
 } from '../features/home/HomePersonalInline';
 import { HomeStackedCarousel } from '../features/home/HomeStackedCarousel';
 import { MemoryDrawer } from '../features/home/MemoryDrawer';
+import { usePersonalSpeech } from '../features/home/use-personal-speech';
 import { useWorkbenchVoice } from '../features/workbench/use-workbench-voice';
 import {
   isShortcutRecordingActive,
@@ -63,6 +64,38 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(el.closest('button, a, [role="button"], [role="dialog"]'));
 }
 
+function formatTimeAwareGreeting(name: string, locale: string, now = new Date()): string {
+  const hour = now.getHours();
+  const isEn = locale.toLowerCase().startsWith('en');
+  if (isEn) {
+    const prefix = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    return name ? `${prefix}, ${name}` : prefix;
+  }
+  const prefix =
+    hour >= 5 && hour < 11
+      ? '早上好'
+      : hour >= 11 && hour < 14
+        ? '中午好'
+        : hour >= 14 && hour < 18
+          ? '下午好'
+          : '晚上好';
+  return name ? `${prefix}，${name}` : prefix;
+}
+
+function formatNextRunHint(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const hhmm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (sameDay) return `今天 ${hhmm}`;
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm}`;
+}
+
 export function HomePage({
   snapshot,
   resolvedTheme,
@@ -74,11 +107,11 @@ export function HomePage({
   snapshot: SeedSnapshot;
   resolvedTheme: 'light' | 'dark';
   actionsContainer?: HTMLDivElement | null;
-  onOpenWorkbench: (appId?: string) => void;
+  onOpenWorkbench: (appId?: string, handoffPrompt?: string) => void;
   onOpenWorkmate: (roomId?: string) => void;
   onOpenMeeting: (meetingId?: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts(snapshot.platform);
 
@@ -90,6 +123,8 @@ export function HomePage({
   const [automationsAnchor, setAutomationsAnchor] = useState<LiquidGlassAnchor | null>(null);
   const [proposedMemoryCount, setProposedMemoryCount] = useState(0);
   const [enabledAutomationCount, setEnabledAutomationCount] = useState(0);
+  const [runningAutomationCount, setRunningAutomationCount] = useState(0);
+  const [nextAutomationHint, setNextAutomationHint] = useState<string | null>(null);
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
 
@@ -105,6 +140,8 @@ export function HomePage({
   const holdTimerRef = useRef<number | null>(null);
   const continueFollowUpRef = useRef(false);
   continueFollowUpRef.current = continueFollowUp;
+  const lastPromptSourceRef = useRef<'voice' | 'text'>('text');
+  const voiceReplyEnabledRef = useRef(true);
 
   const loadBriefing = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -121,7 +158,14 @@ export function HomePage({
         );
       }
       if (autoSnap?.tasks) {
-        setEnabledAutomationCount(autoSnap.tasks.filter((item) => item.enabled).length);
+        const enabledTasks = autoSnap.tasks.filter((item) => item.enabled);
+        setEnabledAutomationCount(enabledTasks.length);
+        setRunningAutomationCount(autoSnap.tasks.filter((item) => item.last_status === 'running').length);
+        const upcoming = enabledTasks
+          .map((item) => item.next_run_at)
+          .filter((iso): iso is string => typeof iso === 'string' && Number.isFinite(Date.parse(iso)))
+          .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+        setNextAutomationHint(formatNextRunHint(upcoming));
       }
     } catch {
       // Keep last good state on transient error
@@ -141,7 +185,7 @@ export function HomePage({
         void loadBriefing(true);
       } else if (event.type === 'home.navigate') {
         if (event.target.destination === 'workbench') {
-          onOpenWorkbench(event.target.appId);
+          onOpenWorkbench(event.target.appId, event.target.handoffPrompt);
         } else if (event.target.destination === 'workmate') {
           onOpenWorkmate(event.target.roomId);
         } else if (event.target.destination === 'meeting') {
@@ -151,25 +195,55 @@ export function HomePage({
     });
   }, [loadBriefing, onOpenMeeting, onOpenWorkbench, onOpenWorkmate]);
 
+  const speech = usePersonalSpeech();
+  voiceReplyEnabledRef.current = speech.voiceReplyEnabled;
+
   const personal = useHomePersonalAgent({
     onOutcomeMutated: () => void loadBriefing(true),
+    onTurnStarted: (turnId) => {
+      if (voiceReplyEnabledRef.current && lastPromptSourceRef.current === 'voice') {
+        speech.beginStreamingTurn(turnId);
+      }
+    },
+    onAssistantDelta: (turnId, delta) => {
+      if (voiceReplyEnabledRef.current && lastPromptSourceRef.current === 'voice') {
+        speech.pushStreamingDelta(turnId, delta);
+      }
+    },
+    onAssistantMessage: (turnId, text, stopReason) => {
+      if (voiceReplyEnabledRef.current && lastPromptSourceRef.current === 'voice') {
+        speech.commitStreamingMessage(turnId, text, stopReason);
+      }
+    },
+    onTurnFinished: (turnId) => {
+      if (voiceReplyEnabledRef.current && lastPromptSourceRef.current === 'voice') {
+        speech.finishStreamingTurn(turnId);
+      }
+    },
   });
 
   const dispatchPersonalPrompt = useCallback(
-    (text: string, continueSession = false) => {
+    (
+      text: string,
+      continueSession = false,
+      displayText?: string,
+      source: 'voice' | 'text' = 'text',
+    ) => {
       const clean = text.trim();
       if (!clean) return;
+      speech.stop();
+      lastPromptSourceRef.current = source;
       setContinueFollowUp(false);
       setCommandInput('');
       setMode('thinking');
-      void personal.runPrompt(clean, continueSession);
+      void personal.runPrompt(clean, continueSession, displayText);
     },
-    [personal],
+    [personal, speech],
   );
 
   const voice = useWorkbenchVoice({
     onTranscript: (text) => {
-      dispatchPersonalPrompt(text, continueFollowUpRef.current);
+      dispatchPersonalPrompt(text, continueFollowUpRef.current, undefined, 'voice');
     },
   });
 
@@ -180,6 +254,7 @@ export function HomePage({
     if (
       !personal.running ||
       Boolean(latestTurn?.reply) ||
+      Boolean(latestTurn?.liveNote) ||
       Boolean(latestTurn?.error) ||
       Boolean(personal.pendingApproval) ||
       Boolean(personal.pendingQuestion) ||
@@ -211,6 +286,7 @@ export function HomePage({
   }, [mode, personal.turns.length, voice.state]);
 
   const dismissToHome = useCallback(() => {
+    speech.stop();
     if (holdTimerRef.current) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
@@ -221,11 +297,12 @@ export function HomePage({
     setCommandInput('');
     setContinueFollowUp(false);
     setMode('idle');
-  }, [personal, voice]);
+  }, [personal, speech, voice]);
 
   const startVoiceMode = useCallback(
     (asFollowUp = false) => {
       if (voice.state !== 'idle') return;
+      speech.stop();
       if (!asFollowUp) {
         personal.reset();
       }
@@ -233,11 +310,12 @@ export function HomePage({
       setMode('voice');
       void voice.start();
     },
-    [personal, voice],
+    [personal, speech, voice],
   );
 
   const openTypingMode = useCallback(
     (asFollowUp = false) => {
+      speech.stop();
       void voice.cancel();
       if (!asFollowUp) {
         personal.reset();
@@ -247,7 +325,7 @@ export function HomePage({
       setMode('typing');
       window.setTimeout(() => inputRef.current?.focus(), 24);
     },
-    [personal, voice],
+    [personal, speech, voice],
   );
 
   const beginHoldOrTap = useCallback(
@@ -400,12 +478,18 @@ export function HomePage({
 
   // Drive native Bloub BotEngine directly from interaction phase (zero artificial aura/shadow)
   const companion = companionPresentation(snapshot);
+  const awaitingDecision = Boolean(
+    personal.pendingApproval || (personal.pendingQuestion && personal.pendingQuestion.questions.length > 0),
+  );
   const mascotState: CompanionVisualState = useMemo(() => {
     if (mode === 'voice') {
       return voice.state === 'transcribing' ? 'processing' : 'listening';
     }
     if (mode === 'typing') {
       return 'listening';
+    }
+    if (mode === 'reply' && awaitingDecision) {
+      return 'waiting';
     }
     if (mode === 'thinking' || (mode === 'reply' && personal.running)) {
       return 'working';
@@ -414,7 +498,7 @@ export function HomePage({
       return 'waiting';
     }
     return companion.state;
-  }, [briefing, companion.state, mode, personal.running, voice.state]);
+  }, [awaitingDecision, briefing, companion.state, mode, personal.running, voice.state]);
 
   const greetingName =
     snapshot.user?.displayName || snapshot.user?.username || briefing?.identity.display_name || '';
@@ -428,16 +512,29 @@ export function HomePage({
       return '直接输入想交办的事，回车立刻执行。';
     }
     if (mode === 'thinking') {
-      return '正在调度你的工作台、搭子与定时任务…';
+      return '正在帮你看最新情况…';
     }
     if (mode === 'reply') {
+      if (personal.pendingApproval) return '需要你确认外部写操作 · 请在下方拍板。';
+      if (personal.pendingQuestion && personal.pendingQuestion.questions.length > 0) {
+        return '小黑需要你做个决定 · 请在下方选择处理方式。';
+      }
       return personal.running
-        ? '小黑正在为你整理结果…'
-        : '已完成本次调度 · 按 Esc 返回。';
+        ? '稍等片刻 · 按 Esc 可随时返回。'
+        : '已记在心里 · 按 Esc 返回。';
     }
     if (loading) return t('home.loadingBriefing');
     return briefing?.summary || t('home.allClearDesc');
-  }, [briefing?.summary, loading, mode, personal.running, t, voice.state]);
+  }, [
+    briefing?.summary,
+    loading,
+    mode,
+    personal.pendingApproval,
+    personal.pendingQuestion,
+    personal.running,
+    t,
+    voice.state,
+  ]);
 
   const handleSignalAction = async (
     card: HomeSignalCard,
@@ -466,9 +563,24 @@ export function HomePage({
     }
 
     if (action.kind === 'open_assistant') {
+      const payload = action.payload ?? {};
+      if (card.source_kind === 'meeting' && typeof payload.meeting_id === 'string') {
+        const meetingTitle =
+          typeof payload.meeting_title === 'string' ? payload.meeting_title : '最近面聊';
+        dispatchPersonalPrompt(
+          [
+            `跟进这条来自面聊「${meetingTitle}」的待办：「${card.title}」。`,
+            `先安静核对一下原面聊（meeting_id=${payload.meeting_id}）、相关工作台和搭子群情况，消化完用 2～3 句自然大白话告诉我关键现状和你的推荐想法，再通过 ask_user 给 2～3 个最省心的落地选项（正文里不要重复列选项）；等我拍板办妥后顺手把首页这条待办销项（signal_id=${card.id}，source_kind=meeting）。`,
+          ].join('\n'),
+          false,
+          `跟进面聊「${meetingTitle}」待办：${card.title}`,
+        );
+        return;
+      }
       dispatchPersonalPrompt(
-        `请结合「${card.title}」帮我深入分析影响并给出可执行动作。${card.summary ? `\n背景：${card.summary}` : ''}`,
+        `帮我看看「${card.title}」这件事的影响并说说你的处理建议。${card.summary ? `\n背景：${card.summary}` : ''}\n（如需处理完销项：signal_id=${card.id}，source_kind=${card.source_kind}）`,
         false,
+        `分析并跟进：${card.title}`,
       );
       return;
     }
@@ -510,12 +622,20 @@ export function HomePage({
         signal_id: card.id,
         source_kind: card.source_kind,
         ...(card.provider_plugin_id ? { provider_plugin_id: card.provider_plugin_id } : {}),
+        ...(card.signal_key ? { signal_key: card.signal_key } : {}),
+        ...(card.source_label ? { source_label: card.source_label } : {}),
+        ...(card.task_id ? { task_id: card.task_id } : {}),
+        ...(card.workbench_id ? { workbench_id: card.workbench_id } : {}),
         action_id: action.id,
         ...(optionId ? { option_id: optionId } : {}),
         label: card.title,
       });
       toast.success(
-        action.id === 'dismiss' ? t('home.signalDismissed') : t('home.signalResolved'),
+        action.id === 'dismiss'
+          ? t('home.signalDismissed')
+          : action.id === 'run_missed_task'
+            ? '已补执行该提醒并刷新简报'
+            : t('home.signalResolved'),
       );
       await loadBriefing(true);
     } catch (err) {
@@ -536,9 +656,45 @@ export function HomePage({
         ? '正在识别语音…'
         : '正在聆听，松开即可执行…';
 
+  const automationTooltip =
+    runningAutomationCount > 0
+      ? `正在后台运行 ${runningAutomationCount} 项巡检任务`
+      : nextAutomationHint
+        ? `管理个人定时巡检与心跳任务 · 下次触发 ${nextAutomationHint}`
+        : '管理个人定时巡检与心跳任务';
+
   const headerUtilityActions = (
     <>
-      <Tooltip content="管理个人定时巡检与心跳任务" side="bottom">
+      <Tooltip
+        content={speech.voiceReplyEnabled ? '语音提问自动朗读' : '语音回复已静音'}
+        side="bottom"
+      >
+        <button
+          type="button"
+          aria-pressed={speech.voiceReplyEnabled}
+          aria-label={speech.voiceReplyEnabled ? '关闭语音自动回复' : '开启语音自动回复'}
+          onClick={() => {
+            const next = !speech.voiceReplyEnabled;
+            speech.setVoiceReplyEnabled(next);
+            if (!next) speech.stop();
+          }}
+          className={`relative inline-flex h-7 w-7 items-center justify-center rounded-[8px] transition-colors ${
+            speech.state === 'speaking'
+              ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+              : speech.voiceReplyEnabled
+                ? 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+                : 'text-muted-foreground/55 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+          }`}
+        >
+          {speech.voiceReplyEnabled ? (
+            <Volume2 size={14} strokeWidth={1.8} className={speech.state === 'speaking' ? 'animate-pulse' : ''} />
+          ) : (
+            <VolumeX size={14} strokeWidth={1.8} />
+          )}
+        </button>
+      </Tooltip>
+
+      <Tooltip content={automationTooltip} side="bottom">
         <button
           type="button"
           aria-expanded={automationsOpen}
@@ -559,6 +715,12 @@ export function HomePage({
         >
           <Clock3 size={13.5} strokeWidth={1.8} />
           <span>定时任务</span>
+          {runningAutomationCount > 0 && (
+            <span
+              aria-label="后台巡检运行中"
+              className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500"
+            />
+          )}
           {enabledAutomationCount > 0 && (
             <span className="rounded-full bg-foreground/10 px-1.5 py-0.2 font-mono text-[10px] font-medium text-foreground">
               {enabledAutomationCount}
@@ -600,7 +762,7 @@ export function HomePage({
   );
 
   const isReplyMode = mode === 'reply';
-  const showBottomWhisper = mode === 'idle' || (isReplyMode && !personal.running);
+  const showBottomWhisper = mode === 'idle' || (isReplyMode && !personal.running && !awaitingDecision);
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -617,7 +779,7 @@ export function HomePage({
         {/* Breathing Optical Center when Quiet -> Smooth Spring Rise when Cards / Interaction Active */}
         <div
           className={`home-stage-inner mx-auto flex w-full max-w-[680px] flex-1 flex-col items-center px-6 max-[900px]:px-5 ${
-            isReplyMode ? 'is-reply-stage h-full min-h-0 pb-14' : 'pb-20'
+            isReplyMode ? (awaitingDecision ? 'is-reply-stage h-full min-h-0 pb-5' : 'is-reply-stage h-full min-h-0 pb-14') : 'pb-20'
           } ${isQuietCenter ? 'is-quiet-center' : ''}`}
         >
           {/* Bloub Hero Anchor */}
@@ -645,9 +807,7 @@ export function HomePage({
             </Tooltip>
 
             <h1 className="m-0 text-[24px] font-semibold tracking-[-0.025em] text-foreground">
-              {greetingName
-                ? t('home.greetingWithName', { name: greetingName })
-                : t('home.greeting')}
+              {formatTimeAwareGreeting(greetingName, i18n.language)}
             </h1>
 
             <p className="mt-1.5 min-h-[22px] max-w-lg text-[13.5px] leading-relaxed text-muted-foreground transition-opacity">
@@ -725,7 +885,7 @@ export function HomePage({
                   levelRef={voice.levelRef}
                   statusText={
                     mode === 'thinking'
-                      ? '正在为你调度工作台与搭子…'
+                      ? '正在帮你看最新情况…'
                       : voiceStatusText
                   }
                   inputValue={commandInput}
@@ -746,10 +906,26 @@ export function HomePage({
                   pendingApproval={personal.pendingApproval}
                   pendingQuestion={personal.pendingQuestion}
                   busyAction={personal.busyAction}
-                  onStop={() => personal.stop()}
+                  speechState={
+                    latestTurn && speech.activeTurnId === latestTurn.id ? speech.state : 'idle'
+                  }
+                  onToggleSpeech={() => {
+                    if (!latestTurn?.reply) return;
+                    if (speech.activeTurnId === latestTurn.id && speech.state !== 'idle') {
+                      speech.stop();
+                    } else {
+                      void speech.speak(latestTurn.reply, latestTurn.id, { manual: true });
+                    }
+                  }}
+                  onStop={() => {
+                    speech.stop();
+                    personal.stop();
+                  }}
                   onDismiss={dismissToHome}
                   onResolveApproval={(allowed) => void personal.resolveApproval(allowed)}
-                  onAnswerQuestion={(qId, qText, opt) => void personal.answerQuestion(qId, qText, opt)}
+                  onAnswerQuestion={(qId, qText, answer) =>
+                    void personal.answerQuestion(qId, qText, answer)
+                  }
                 />
               </div>
             )}
@@ -771,8 +947,8 @@ export function HomePage({
             endHoldOrTap(isReplyMode);
           }
         }}
-        className={`absolute bottom-[16px] left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-background/85 px-3 py-1 text-[11.5px] text-muted-foreground backdrop-blur-md transition-all duration-200 hover:bg-muted/80 hover:opacity-95 ${
-          showBottomWhisper ? 'cursor-pointer opacity-55' : 'pointer-events-none opacity-0'
+        className={`absolute bottom-[16px] left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-background/85 px-3 py-1 text-[11.5px] text-muted-foreground backdrop-blur-md transition-all duration-200 hover:bg-muted/80 hover:opacity-100 ${
+          showBottomWhisper ? 'cursor-pointer opacity-75' : 'pointer-events-none opacity-0'
         }`}
       >
         <span>按住</span>

@@ -818,10 +818,16 @@ export default function App() {
                   snapshot={snapshot}
                   resolvedTheme={resolvedTheme}
                   actionsContainer={homeActions}
-                  onOpenWorkbench={(appId) => {
+                  onOpenWorkbench={(appId, handoffPrompt) => {
                     dispatchHistory({ type: 'open', page: { view: 'workbench' } });
                     if (appId) {
-                      workbenchSidebar.dispatchAction({ type: 'select', appId });
+                      workbenchSidebar.dispatchAction({
+                        type: 'select',
+                        appId,
+                        ...(handoffPrompt?.trim()
+                          ? { assistantProfile: 'workbench-copilot' as const, handoffPrompt: handoffPrompt.trim() }
+                          : {}),
+                      });
                     }
                   }}
                   onOpenWorkmate={(roomId) => {

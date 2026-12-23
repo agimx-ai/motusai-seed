@@ -708,6 +708,10 @@ export function registerIpc(runtime: SeedRuntime) {
         signal_id: z.string().min(1).max(240),
         source_kind: z.enum(['provider', 'meeting', 'workmate', 'automation', 'local']),
         provider_plugin_id: z.string().max(160).optional(),
+        signal_key: z.string().max(160).optional(),
+        source_label: z.string().max(160).optional(),
+        task_id: z.string().max(160).optional(),
+        workbench_id: z.string().max(160).optional(),
         action_id: z.string().min(1).max(80),
         option_id: z.string().max(80).optional(),
         note: z.string().max(2000).optional(),
@@ -777,6 +781,34 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.homePersonalResolveApproval(parsed);
   });
+  handle(ipcChannels.homePersonalSpeak, (_event, input) => {
+    const parsed = z
+      .object({
+        streamId: z.string().trim().min(1).max(160).optional(),
+        text: z.string().trim().min(1).max(12_000),
+        voice: z.string().trim().min(1).max(80).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homePersonalSpeak(parsed);
+  });
+  handle(ipcChannels.homePersonalSpeakEnqueue, (_event, input) => {
+    const parsed = z
+      .object({
+        streamId: z.string().trim().min(1).max(160),
+        text: z.string().trim().min(1).max(1_000),
+        voice: z.string().trim().min(1).max(80).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.homePersonalSpeakEnqueue(parsed);
+  });
+  handle(ipcChannels.homePersonalSpeakFinish, (_event, streamId) =>
+    runtime.homePersonalSpeakFinish(z.string().trim().min(1).max(160).parse(streamId)),
+  );
+  handle(ipcChannels.homePersonalSpeakStop, (_event, streamId) =>
+    runtime.homePersonalSpeakStop(z.string().min(1).max(160).optional().parse(streamId)),
+  );
   handle(ipcChannels.homeAutomationsList, () => runtime.homeAutomationsList());
   handle(ipcChannels.homeAutomationsCreate, (_event, input) => {
     const parsed = z
@@ -812,6 +844,27 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.homeAutomationsRunNow, (_event, taskId) =>
     runtime.homeAutomationsRunNow(z.string().min(1).max(160).parse(taskId)),
   );
+  handle(ipcChannels.homeProactiveState, () => runtime.homeProactiveState());
+  handle(ipcChannels.homeProactiveUpdatePolicy, (_event, patch) => {
+    const hhmm = z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    const parsed = z
+      .object({
+        quiet_hours_enabled: z.boolean().optional(),
+        quiet_hours_start: hhmm.optional(),
+        quiet_hours_end: hhmm.optional(),
+        urgent_breaks_quiet_hours: z.boolean().optional(),
+        cooldown_minutes: z.number().int().min(0).max(1440).optional(),
+        daily_push_cap: z.number().int().min(1).max(50).optional(),
+        morning_briefing_enabled: z.boolean().optional(),
+        morning_briefing_time: hhmm.optional(),
+        morning_briefing_weekdays_only: z.boolean().optional(),
+        push_enabled_targets: z.array(z.string().min(1).max(240)).max(32).optional(),
+        push_min_severity: z.enum(['urgent', 'high', 'normal']).optional(),
+      })
+      .strict()
+      .parse(patch);
+    return runtime.homeProactiveUpdatePolicy(parsed);
+  });
   handle(ipcChannels.workmateUpsertShareCard, (_event, input) => {
     const parsed = z
       .object({

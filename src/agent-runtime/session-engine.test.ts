@@ -4416,4 +4416,176 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('scores multi-term Chinese queries in searchSessions and blocks unattended write actions in personal task mode', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'motusai-seed-personal-phase1-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'qwen-custom',
+          profiles: [
+            {
+              id: 'qwen-custom',
+              provider: 'openai-completions',
+              model: 'custom-small-model',
+              base_url: 'https://example.invalid/v1',
+              api_key: 'sk-test',
+              context_window: 128_000,
+              max_output_tokens: 4096,
+            },
+          ],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const invokePersonal = vi.fn(async () => ({ ok: true }));
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        vi.fn(async () => ({})),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        invokePersonal,
+      );
+      await engine.initialize();
+
+      const openSessionManager = Reflect.get(engine, 'openSessionManager').bind(engine) as (
+        record: unknown,
+        sessionId: string,
+      ) => Promise<SessionManager>;
+
+      // Create two personal:home sessions and verify multi-term Chinese ranking
+      const s1 = await engine.openSession({
+        owner_id: 'builtin.personal',
+        profile: 'personal',
+        context_id: 'personal:home',
+        create_new: true,
+        cwd: dataPath,
+      });
+      const record = Reflect.get(engine, 'requireContext').call(engine, 'builtin.personal', 'personal:home');
+      const sm1 = await openSessionManager(record, s1.session_id);
+      sm1.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '今天先看一眼生产交期概览' }],
+        timestamp: Date.now() - 20_000,
+      } as never);
+
+      const s2 = await engine.openSession({
+        owner_id: 'builtin.personal',
+        profile: 'personal',
+        context_id: 'personal:home',
+        create_new: true,
+        cwd: dataPath,
+      });
+      const sm2 = await openSessionManager(record, s2.session_id);
+      sm2.appendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '客户华东重工的 MO-26042 交期已经逾期三天' }],
+        timestamp: Date.now() - 10_000,
+      } as never);
+
+      const searchRes = await engine.searchSessions({
+        owner_id: 'builtin.personal',
+        context_id: 'personal:home',
+        query: '交期 华东重工',
+      });
+      expect(searchRes.results).toHaveLength(2);
+      expect(searchRes.results[0]?.id).toBe(s2.session_id);
+      expect(searchRes.results[0]?.snippet).toContain('华东重工');
+
+      // Unattended personal task run (mode='task', no auth_id) must block write tools instead of silently executing them
+      const autoOpened = await engine.openSession({
+        owner_id: 'builtin.personal',
+        profile: 'personal',
+        context_id: 'personal-auto:task-1',
+        create_new: true,
+        cwd: dataPath,
+      });
+
+      let turn = 0;
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model) => {
+        turn += 1;
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          if (turn === 1) {
+            const toolCallMsg = {
+              role: 'assistant' as const,
+              content: [
+                {
+                  type: 'toolCall' as const,
+                  id: 'tc-unattended-send',
+                  name: 'personal_send_workmate_message',
+                  arguments: { room_id: 'room-1', body: '自动群发测试' },
+                },
+              ],
+              api: model.api,
+              provider: model.provider,
+              model: model.id,
+              usage: { input: 50, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 70, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+              stopReason: 'toolUse' as const,
+              timestamp: Date.now(),
+            };
+            stream.push({ type: 'start', partial: toolCallMsg as never });
+            stream.push({ type: 'done', reason: 'toolUse', message: toolCallMsg as never });
+            stream.end();
+            return;
+          }
+          const doneMsg = {
+            role: 'assistant' as const,
+            content: [{ type: 'text' as const, text: '发现异常，建议由你确认后发往搭子群。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 80, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: 'stop' as const,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: doneMsg as never });
+          stream.push({ type: 'done', reason: 'stop', message: doneMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const submitted = await engine.submitMessage({
+        owner_id: 'builtin.personal',
+        profile: 'personal',
+        context_id: autoOpened.context_id,
+        session_id: autoOpened.session_id,
+        mode: 'task',
+        text: '巡检交期并直接通知搭子群',
+        cwd: dataPath,
+      });
+      const terminal = await engine.waitForRun('builtin.personal', submitted.run_id, 5_000);
+      expect(terminal.status).toBe('completed');
+      expect(invokePersonal).not.toHaveBeenCalledWith('workmate.send_message', expect.anything(), expect.anything());
+
+      const eventsPage = await engine.readRunEvents({
+        owner_id: 'builtin.personal',
+        run_id: submitted.run_id,
+        after: 0,
+      });
+      const completedTool = eventsPage.events.find(
+        (ev) => ev.type === 'tool.completed' && ev.payload?.tool_call_id === 'tc-unattended-send',
+      );
+      expect(completedTool?.payload?.is_error).toBe(true);
+
+      streamSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

@@ -1,3 +1,4 @@
+import type { BuiltinAgentMemoryEntry } from '../../shared/agent-runtime';
 import type { WorkmateReceipt } from '../../shared/workmate-contracts';
 import type {
   HomeBriefingSnapshot,
@@ -15,6 +16,88 @@ const SEVERITY_RANK: Record<HomeSignalSeverity, number> = {
   normal: 2,
   info: 1,
 };
+
+export type HomePreferenceRule = {
+  kind: 'demote' | 'promote';
+  pattern_key: string;
+};
+
+/**
+ * Extracts deterministic ranking rules from user-confirmed memory entries produced by BehaviorObserver.
+ * Unconfirmed (`proposed`) entries are strictly ignored until explicitly accepted by the user.
+ */
+export function extractHomePreferenceRules(
+  entries: readonly BuiltinAgentMemoryEntry[],
+): HomePreferenceRule[] {
+  const rules: HomePreferenceRule[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (entry.status === 'proposed') continue;
+    const key = entry.source?.pattern_key?.trim();
+    if (!key || seen.has(key)) continue;
+    if (key.startsWith('signal.dismissed:')) {
+      seen.add(key);
+      rules.push({ kind: 'demote', pattern_key: key });
+    } else if (key.startsWith('signal.resolved:') || key.startsWith('workbench.opened:')) {
+      seen.add(key);
+      rules.push({ kind: 'promote', pattern_key: key });
+    }
+  }
+  return rules;
+}
+
+function cardMatchesPreferenceRule(card: HomeSignalCard, rule: HomePreferenceRule): boolean {
+  const key = rule.pattern_key;
+  if (key.startsWith('workbench.opened:')) {
+    const target = key.slice('workbench.opened:'.length).trim();
+    if (!target) return false;
+    return (
+      card.workbench_id === target ||
+      card.deep_link?.appId === target ||
+      card.workbench_name === target ||
+      card.source_label === target
+    );
+  }
+  const colonIdx = key.indexOf(':');
+  if (colonIdx < 0) return false;
+  const suffix = key.slice(colonIdx + 1);
+  if (suffix.startsWith('provider:') && card.source_kind === 'provider') {
+    const expected = `provider:${(card.provider_plugin_id ?? 'plugin').trim().slice(0, 48)}:${(card.signal_key || card.id).trim().slice(0, 48)}`;
+    return suffix === expected;
+  }
+  if (suffix.startsWith('automation:') && card.source_kind === 'automation') {
+    const taskId = (card.task_id || card.signal_key.replace(/^automation:/, '') || card.id).trim().slice(0, 48);
+    return suffix === `automation:${taskId}`;
+  }
+  if (suffix === 'meeting:action_item' && card.source_kind === 'meeting') {
+    return true;
+  }
+  if (suffix.startsWith('workmate:') && card.source_kind === 'workmate') {
+    const scope = (card.workbench_id || card.signal_key || 'receipt').trim().slice(0, 48);
+    return suffix === `workmate:${scope}`;
+  }
+  return suffix === card.id || suffix === card.signal_key;
+}
+
+function preferenceRankAdjustment(
+  card: HomeSignalCard,
+  rules: readonly HomePreferenceRule[] | undefined,
+): number {
+  if (!rules || rules.length === 0) return 0;
+  let score = 0;
+  for (const rule of rules) {
+    if (!cardMatchesPreferenceRule(card, rule)) continue;
+    if (rule.kind === 'demote') {
+      // Safety guardrail: never demote urgent alerts or hard cross-workbench collisions
+      if (card.severity !== 'urgent' && (card.collision_keys?.length ?? 0) === 0) {
+        score -= 1.5;
+      }
+    } else if (rule.kind === 'promote') {
+      score += 0.8;
+    }
+  }
+  return score;
+}
 
 export type HomeProviderResult = {
   provider_plugin_id: string;
@@ -36,6 +119,7 @@ export function mergeHomeBriefingSources(input: {
   automationSignals?: readonly HomeSignalCard[];
   workmateReceipts?: readonly WorkmateReceipt[];
   dismissedLocalIds?: ReadonlySet<string>;
+  preferenceRules?: readonly HomePreferenceRule[];
   dispatchers: readonly HomeDispatcherTarget[];
   now?: Date;
 }): HomeBriefingSnapshot {
@@ -144,8 +228,9 @@ export function mergeHomeBriefingSources(input: {
   }
 
   cards.sort((a, b) => {
-    const sevDiff = SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity];
-    if (sevDiff !== 0) return sevDiff;
+    const rankA = SEVERITY_RANK[a.severity] + preferenceRankAdjustment(a, input.preferenceRules);
+    const rankB = SEVERITY_RANK[b.severity] + preferenceRankAdjustment(b, input.preferenceRules);
+    if (rankB !== rankA) return rankB - rankA;
     const colDiff = ((b.collision_keys?.length ?? 0) > 0 ? 1 : 0) - ((a.collision_keys?.length ?? 0) > 0 ? 1 : 0);
     if (colDiff !== 0) return colDiff;
     return Date.parse(b.updated_at || '') - Date.parse(a.updated_at || '');
@@ -169,12 +254,25 @@ export function mergeHomeBriefingSources(input: {
   const allClear = cards.length === 0;
   let summary = '今日暂无待处理异常或待办，一切平稳有序。';
   if (!allClear) {
+    const workmateCount = cards.filter((c) => c.source_kind === 'workmate').length;
+    const automationCount = cards.filter((c) => c.source_kind === 'automation').length;
+    const meetingCount = cards.filter((c) => c.source_kind === 'meeting').length;
+    const providerCount = cards.filter((c) => c.source_kind === 'provider').length;
     const parts: string[] = [];
     if (counts.collisions > 0) parts.push(`${counts.collisions} 项跨台关联冲突`);
     if (counts.urgent > 0) parts.push(`${counts.urgent} 项紧急`);
-    if (counts.high > 0) parts.push(`${counts.high} 项高优先`);
-    if (parts.length === 0) parts.push(`${counts.total} 项待办事项`);
-    summary = `今日共有 ${counts.total} 项值得关注（${parts.join('，')}）。`;
+    if (workmateCount > 0) parts.push(`${workmateCount} 项搭子待确认`);
+    if (automationCount > 0) parts.push(`${automationCount} 项定时巡检发现`);
+    if (providerCount > 0 && counts.urgent === 0) parts.push(`${providerCount} 项业务信号`);
+    if (meetingCount > 0) parts.push(`${meetingCount} 项面聊待办`);
+
+    if (meetingCount === counts.total) {
+      summary = `今日有 ${meetingCount} 项面聊待办待跟进，随时可以交给小黑处理。`;
+    } else if (parts.length > 0) {
+      summary = `今日共有 ${counts.total} 项值得关注（${parts.join('，')}）。`;
+    } else {
+      summary = `今日共有 ${counts.total} 项待办事项。`;
+    }
   }
 
   return {

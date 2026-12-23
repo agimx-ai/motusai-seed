@@ -131,6 +131,10 @@ export type HomeSignalActionInput = {
   signal_id: string;
   source_kind: HomeSignalCard['source_kind'];
   provider_plugin_id?: string;
+  signal_key?: string;
+  source_label?: string;
+  task_id?: string;
+  workbench_id?: string;
   action_id: string;
   option_id?: string;
   note?: string;
@@ -201,4 +205,44 @@ export type PersonalAutomationUpdateInput = {
   cron_expr?: string | null;
   run_at?: string | null;
   enabled?: boolean;
+};
+
+export type PersonalPushChannelTarget = {
+  target_key: string;
+  kind: 'notification_delivery' | 'home_notifier';
+  plugin_id: string;
+  plugin_name: string;
+  capability: string;
+  method: string;
+  target_id?: string;
+  label: string;
+  available: boolean;
+  reason?: string;
+};
+
+export type PersonalProactivePolicy = {
+  quiet_hours_enabled: boolean;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  urgent_breaks_quiet_hours: boolean;
+  cooldown_minutes: number;
+  daily_push_cap: number;
+  morning_briefing_enabled: boolean;
+  morning_briefing_time: string;
+  morning_briefing_weekdays_only: boolean;
+  push_enabled_targets: string[];
+  push_min_severity: 'urgent' | 'high' | 'normal';
+  updated_at: string;
+};
+
+export type PersonalProactivePolicyPatch = Partial<
+  Omit<PersonalProactivePolicy, 'updated_at'>
+>;
+
+export type PersonalProactiveStateSnapshot = {
+  policy: PersonalProactivePolicy;
+  targets: PersonalPushChannelTarget[];
+  pushes_sent_today: number;
+  deferred_push_count: number;
+  in_quiet_hours: boolean;
 };

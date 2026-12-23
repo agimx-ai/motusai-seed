@@ -600,30 +600,50 @@ export class MeetingManager {
   listHomeSignals(limit = 10): import('../../shared/home-contracts').HomeSignalCard[] {
     const cutoffMs = Date.now() - 7 * 86_400_000;
     const meetings = this.meetingStore.list();
+    const anonymousSpeakerRe = /^(?:说话人|发言人|参会人|speaker)\s*\d*$/i;
     const cards: import('../../shared/home-contracts').HomeSignalCard[] = [];
     for (const meeting of meetings) {
       if (cards.length >= limit) break;
       if (meeting.status !== 'completed' || !meeting.summary) continue;
       const updatedMs = Date.parse(meeting.ended_at || meeting.updated_at || meeting.created_at);
       if (!Number.isFinite(updatedMs) || updatedMs < cutoffMs) continue;
-      const pendingItems = (meeting.summary.action_items ?? []).filter((item) => !item.done && item.text?.trim());
-      if (pendingItems.length === 0) continue;
-      for (let idx = 0; idx < pendingItems.length; idx += 1) {
+      const allItems = meeting.summary.action_items ?? [];
+      for (let rawIdx = 0; rawIdx < allItems.length; rawIdx += 1) {
         if (cards.length >= limit) break;
-        const item = pendingItems[idx]!;
+        const item = allItems[rawIdx];
+        if (!item || item.done || !item.text?.trim()) continue;
+        const rawOwner = item.owner?.trim() ?? '';
+        const ownerName = rawOwner && !anonymousSpeakerRe.test(rawOwner) ? rawOwner : undefined;
+        const title = item.text.trim().slice(0, 120);
+        const signalId = `meeting:${meeting.id}:action:${rawIdx}`;
         cards.push({
-          id: `meeting:${meeting.id}:action:${idx}`,
+          id: signalId,
           source_kind: 'meeting',
-          signal_key: `meeting_action_${idx}`,
+          signal_key: 'meeting_action',
           mode: 'action_queue',
           severity: 'normal',
-          title: item.text.trim().slice(0, 120),
+          title,
           summary: `来自面聊「${meeting.title}」的待办事项`,
           source_label: '面聊纪要',
-          ...(item.owner?.trim() ? { owner_name: item.owner.trim() } : {}),
-          certainty: 'verified',
+          ...(ownerName ? { owner_name: ownerName } : {}),
+          certainty: 'estimated',
           actions: [
-            { id: 'open_meeting', label: '前往面聊', kind: 'open_meeting', primary: true },
+            {
+              id: 'delegate_assistant',
+              label: '交给小黑跟进',
+              kind: 'open_assistant',
+              primary: true,
+              payload: {
+                signal_id: signalId,
+                meeting_id: meeting.id,
+                meeting_title: meeting.title,
+                action_index: rawIdx,
+                action_text: title,
+                ...(ownerName ? { owner_name: ownerName } : {}),
+              },
+            },
+            { id: 'complete_meeting_action', label: '已完成', kind: 'resolve' },
+            { id: 'open_meeting', label: '前往面聊', kind: 'open_meeting' },
             { id: 'dismiss', label: '忽略', kind: 'dismiss' },
           ],
           deep_link: { target: 'meeting', meetingId: meeting.id },
@@ -632,6 +652,32 @@ export class MeetingManager {
       }
     }
     return cards;
+  }
+
+  completeHomeActionItem(signalId: string): boolean {
+    const match = /^meeting:([^:]+):action:(\d+)$/.exec(signalId.trim());
+    if (!match) return false;
+    const meetingId = match[1]!;
+    const actionIdx = Number.parseInt(match[2]!, 10);
+    if (!Number.isInteger(actionIdx) || actionIdx < 0) return false;
+    const detail = this.meetingStore.get(meetingId);
+    const summary = detail?.meeting.summary;
+    if (!summary || !Array.isArray(summary.action_items) || actionIdx >= summary.action_items.length) {
+      return false;
+    }
+    const targetItem = summary.action_items[actionIdx];
+    if (!targetItem) return false;
+    if (targetItem.done) return true;
+    const nextItems = summary.action_items.map((item, idx) =>
+      idx === actionIdx ? { ...item, done: true } : item,
+    );
+    this.meetingStore.update(meetingId, {
+      summary: {
+        ...summary,
+        action_items: nextItems,
+      },
+    });
+    return true;
   }
 
   private defaultMeetingTitle(): string {

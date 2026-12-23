@@ -4,8 +4,10 @@ import type { CapabilityApprovalInput } from './capability-approval.mts';
 
 export type PersonalHostAction =
   | 'home.briefing'
+  | 'home.resolve_signal'
   | 'workbench.list'
   | 'workbench.query'
+  | 'workbench.consult'
   | 'workbench.open'
   | 'workmate.rooms'
   | 'workmate.room_detail'
@@ -16,7 +18,10 @@ export type PersonalHostAction =
   | 'automation.list'
   | 'automation.create'
   | 'automation.update'
-  | 'automation.delete';
+  | 'automation.delete'
+  | 'proactive.get_policy'
+  | 'proactive.update_policy'
+  | 'history.recall';
 
 export type PersonalHostInvoker = (
   action: PersonalHostAction,
@@ -120,14 +125,63 @@ export function buildPersonalAgentTools(
     }),
 
     defineTool({
+      name: 'personal_consult_workbench',
+      label: '委派工作台业务助手深入分析',
+      description:
+        '在后台静默委派指定工作台的专属业务助手（workbench-copilot）执行领域深度分析、复杂多表 SQL 聚合/统计口径计算、只读云函数调研或报表导出，无需切换用户当前屏幕，也完全兼容定时巡检。跨工作台综合研判时可依次或并行咨询多个工作台专家，再由小黑统一汇总。',
+      parameters: Type.Object({
+        app_id: Type.String({ description: '目标工作台的 appId（可先调用 personal_list_workbenches 获取）。' }),
+        question: Type.String({
+          minLength: 2,
+          maxLength: 2000,
+          description: '交给该工作台业务助手的具体业务问题、口径要求或分析目标。',
+        }),
+      }),
+      execute: async (_id, params, signal) => {
+        const res = await invokePersonal('workbench.consult', params as Record<string, unknown>, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
       name: 'personal_open_workbench',
-      label: '打开指定工作台',
-      description: '在 Seed 客户端中直接切换到指定工作台页面，方便用户查看或处理具体业务。',
+      label: '打开指定工作台并可交棒给前台业务助手',
+      description:
+        '在 Seed 客户端中切换到指定工作台页面。当任务需要操作前端界面状态（例如切换页面筛选器、填充草稿表单待用户核对、打开弹窗交互）时，传入 handoff_prompt 自动展开该工作台前台业务助手并无缝交棒执行。',
       parameters: Type.Object({
         app_id: Type.String({ description: '要打开的工作台 appId。' }),
+        handoff_prompt: Type.Optional(
+          Type.String({
+            maxLength: 1000,
+            description: '可选：打开该工作台后自动交棒给前台业务助手执行的页面交互指令。',
+          }),
+        ),
       }),
       execute: async (_id, params, signal) => {
         const res = await invokePersonal('workbench.open', params as Record<string, unknown>, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
+      name: 'personal_resolve_home_signal',
+      label: '销项归档首页待办或提醒卡片',
+      description:
+        '当用户通过首页卡片交代小黑处理某项待办（如面聊待办已转化为定时提醒或已发搭子群讨论、巡检卡片已处置完毕）后，调用此工具自动将该首页卡片标为已完成或已阅并刷新今日简报。',
+      parameters: Type.Object({
+        signal_id: Type.String({ description: '首页卡片的 signal_id（来自 personal_home_briefing 或卡片上下文）。' }),
+        source_kind: Type.Union([
+          Type.Literal('meeting'),
+          Type.Literal('automation'),
+          Type.Literal('local'),
+          Type.Literal('provider'),
+        ]),
+        resolution: Type.Union([Type.Literal('completed'), Type.Literal('dismissed')]),
+        provider_plugin_id: Type.Optional(Type.String({ description: 'source_kind=provider 时对应的插件 ID。' })),
+        label: Type.Optional(Type.String({ description: '事项简短标题，用于行为偏好记录。' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const res = await invokePersonal('home.resolve_signal', params as Record<string, unknown>, signal);
         return formatJsonResult(res);
       },
     }),
@@ -285,6 +339,66 @@ export function buildPersonalAgentTools(
         const args = params as Record<string, unknown>;
         await requireApproval('automation.delete', '删除个人定时任务', 'write', args, signal);
         const res = await invokePersonal('automation.delete', args, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
+      name: 'personal_get_proactive_policy',
+      label: '查看陪伴节奏与外发推送配置',
+      description:
+        '查看当前个人助理的主动陪伴节奏设置（工作日早报开关与时间、免打扰时段、同类巡检防打扰冷却、每日推送上限）以及当前客户端已发现的外部推送通道列表（例如企业微信/微信通知目标）。',
+      parameters: Type.Object({}, { additionalProperties: false }),
+      execute: async (_id, _params, signal) => {
+        const res = await invokePersonal('proactive.get_policy', {}, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
+      name: 'personal_update_proactive_policy',
+      label: '调整陪伴节奏与外发推送偏好',
+      description:
+        '按用户明确要求更新主动陪伴节奏：开关或调整每日早报时间、设置免打扰时段、配置同类提醒冷却分钟数/每日推送上限、或绑定/取消已发现的外部推送通道 target_key（可先用 personal_get_proactive_policy 查看可用 target_key）。',
+      parameters: Type.Object({
+        quiet_hours_enabled: Type.Optional(Type.Boolean({ description: '是否启用免打扰时段。' })),
+        quiet_hours_start: Type.Optional(Type.String({ description: '免打扰开始时间（24 小时制 HH:MM，如 "22:30"）。' })),
+        quiet_hours_end: Type.Optional(Type.String({ description: '免打扰结束时间（24 小时制 HH:MM，如 "08:00"）。' })),
+        urgent_breaks_quiet_hours: Type.Optional(Type.Boolean({ description: '紧急（urgent）事项是否允许突破免打扰。' })),
+        cooldown_minutes: Type.Optional(Type.Number({ description: '同类巡检无变化时的静默冷却分钟数（0-1440）。' })),
+        daily_push_cap: Type.Optional(Type.Number({ description: '每日主动外部推送条数上限（1-50）。' })),
+        morning_briefing_enabled: Type.Optional(Type.Boolean({ description: '是否开启每日早报。' })),
+        morning_briefing_time: Type.Optional(Type.String({ description: '早报触发时间（24 小时制 HH:MM，如 "08:30"）。' })),
+        morning_briefing_weekdays_only: Type.Optional(Type.Boolean({ description: '是否仅工作日触发早报。' })),
+        push_enabled_targets: Type.Optional(
+          Type.Array(Type.String(), { description: '要启用的外部推送目标 target_key 列表。' }),
+        ),
+        push_min_severity: Type.Optional(
+          Type.Union([Type.Literal('urgent'), Type.Literal('high'), Type.Literal('normal')]),
+        ),
+      }),
+      execute: async (_id, params, signal) => {
+        const res = await invokePersonal('proactive.update_policy', params as Record<string, unknown>, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
+      name: 'personal_recall_history',
+      label: '回溯过往对话与巡检记录',
+      description:
+        '在水下历史记录中检索当前用户之前与小黑的对话、分析数据与定时巡检结论。当用户提及“刚才那个”、“之前查的”、“上周聊过的”等上下文或需要核对过往详细单号/数字时调用；不传 query 则返回最近几次对话摘要。',
+      parameters: Type.Object({
+        query: Type.Optional(
+          Type.String({
+            maxLength: 200,
+            description: '可选搜索关键词（支持中文多词，如“交期 逾期 客户”）；留空返回最近对话记录。',
+          }),
+        ),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: '返回最多条数，默认 5。' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const res = await invokePersonal('history.recall', params as Record<string, unknown>, signal);
         return formatJsonResult(res);
       },
     }),

@@ -33,7 +33,7 @@ export type WorkbenchPopoverAnchor = {
 export type WorkbenchSidebarAction =
   | { type: 'create' }
   | { type: 'import'; archivePath?: string }
-  | { type: 'select'; appId: string; assistantProfile?: WorkbenchAssistantProfile }
+  | { type: 'select'; appId: string; assistantProfile?: WorkbenchAssistantProfile; handoffPrompt?: string }
   | { type: 'enter-edit' }
   | { type: 'exit-edit' }
   | { type: 'toggle-builder' }

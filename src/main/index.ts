@@ -420,7 +420,7 @@ function bootPrimaryInstance() {
     runtime = new SeedRuntime(() => mainWindow, setLanguagePreference, () => { quitting = true }, updateTrayMenu, store)
     registerIpc(runtime)
     await runtime.initialize()
-    powerMonitor.on('resume', () => runtime?.resumeNetworkConnections())
+    powerMonitor.on('resume', () => runtime?.handleSystemResume())
     if (pendingOAuthCallback) {
       const callback = pendingOAuthCallback
       pendingOAuthCallback = ''

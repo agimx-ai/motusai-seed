@@ -107,4 +107,68 @@ describe('builtin memory store', () => {
     const afterReject = await store.reject(proposed.id, store.view().revision);
     expect(afterReject.entries.some((e) => e.id === proposed.id)).toBe(false);
   });
+
+  it('filters proposed/expired entries from search/recall, prioritizes recent episodes, updates in place, and bounds recent count', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-builtin-memory-underwater-'));
+    tempDirs.push(root);
+    const file = join(root, 'memory', 'state.json');
+
+    const store = new BuiltinMemoryStore(file);
+    await store.initialize('manual');
+
+    // Unconfirmed proposed principle must never leak into search or recall
+    await store.upsertEntry({
+      content: '候选规则：跳过例行库存通知',
+      category: 'preference',
+      layer: 'principle',
+      status: 'proposed',
+      source: { kind: 'observer', pattern_key: 'dismiss:inventory' },
+    });
+    // Expired recent entry must never leak into search or recall
+    await store.upsertEntry({
+      content: '过期的订单排查记录 MO-OLD',
+      category: 'fact',
+      layer: 'recent',
+      expires_at: '2020-01-01T00:00:00.000Z',
+      source: { kind: 'conversation', pattern_key: 'personal.episode:expired' },
+    });
+    expect(store.search('库存').entries).toHaveLength(0);
+    expect(store.search('MO-OLD').entries).toHaveLength(0);
+    expect(store.recall('库存 MO-OLD').entries).toHaveLength(0);
+
+    // Recent episode with stable pattern_key updates in place and is always recalled even for zero-keyword follow-ups
+    await store.upsertEntry({
+      content: '[12-22 18:10] 查询交期风险 → 发现 MO-26042 逾期 2 天',
+      category: 'fact',
+      layer: 'recent',
+      source: { kind: 'conversation', session_id: 'sess-1', pattern_key: 'personal.episode:sess-1' },
+    });
+    await store.upsertEntry({
+      content: '[12-22 18:12] 查询交期风险 → MO-26042 确认由老张跟进',
+      category: 'fact',
+      layer: 'recent',
+      source: { kind: 'conversation', session_id: 'sess-1', pattern_key: 'personal.episode:sess-1' },
+    });
+    const recentAfterUpdate = store.view().entries.filter((e) => e.layer === 'recent');
+    expect(recentAfterUpdate).toHaveLength(1);
+    expect(recentAfterUpdate[0]!.content).toContain('老张跟进');
+    expect(recentAfterUpdate[0]!.revision).toBe(2);
+
+    // Anaphoric prompt with zero lexical overlap still recalls the recent episode
+    const recalled = store.recall('把刚才那个发给他');
+    expect(recalled.entries.some((e) => e.content.includes('MO-26042'))).toBe(true);
+
+    // Sliding cap bounds recent entries to 30
+    for (let i = 0; i < 34; i += 1) {
+      await store.upsertEntry({
+        content: `近期事项 #${i}`,
+        category: 'fact',
+        layer: 'recent',
+        source: { kind: 'conversation', pattern_key: `personal.episode:bulk-${i}` },
+      });
+    }
+    const boundedRecent = store.view().entries.filter((e) => e.layer === 'recent');
+    expect(boundedRecent.length).toBeLessThanOrEqual(30);
+    expect(boundedRecent.some((e) => e.content === '近期事项 #33')).toBe(true);
+  });
 });

@@ -10,6 +10,42 @@ export type BehaviorEventKind =
   | 'workbench.opened'
   | 'home.chat_prompt';
 
+/**
+ * Computes a stable category-level pattern key for home signal feedback so repeated user actions
+ * across different instances of the same signal family (e.g. multiple low-priority reminders from
+ * the same plugin/task/source) consolidate properly instead of fragmenting by per-item UUID.
+ */
+export function buildStableSignalPatternKey(
+  kind: 'signal.dismissed' | 'signal.resolved' | 'signal.action',
+  input: {
+    signal_id: string;
+    source_kind: string;
+    provider_plugin_id?: string;
+    signal_key?: string;
+    task_id?: string;
+    workbench_id?: string;
+  },
+): string {
+  const clean = (value?: string) => (value ?? '').trim().slice(0, 48);
+  if (input.source_kind === 'provider') {
+    const provider = clean(input.provider_plugin_id) || 'plugin';
+    const key = clean(input.signal_key) || clean(input.signal_id);
+    return `${kind}:provider:${provider}:${key}`;
+  }
+  if (input.source_kind === 'automation') {
+    const taskId = clean(input.task_id) || clean(input.signal_key).replace(/^automation:/, '') || clean(input.signal_id);
+    return `${kind}:automation:${taskId}`;
+  }
+  if (input.source_kind === 'meeting') {
+    return `${kind}:meeting:action_item`;
+  }
+  if (input.source_kind === 'workmate') {
+    const scope = clean(input.workbench_id) || clean(input.signal_key) || 'receipt';
+    return `${kind}:workmate:${scope}`;
+  }
+  return `${kind}:local:${clean(input.signal_key) || clean(input.signal_id)}`;
+}
+
 export type BehaviorEventRecord = {
   id: string;
   kind: BehaviorEventKind;

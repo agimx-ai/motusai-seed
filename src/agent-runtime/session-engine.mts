@@ -1793,6 +1793,16 @@ export class BuiltinAgentSessionEngine {
     if (!record || !normalizedQuery) {
       return { results: [] };
     }
+    const queryTerms = [
+      ...new Set(
+        Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(normalizedQuery))
+          .filter((part) => part.isWordLike)
+          .map((part) => part.segment.trim())
+          .filter((term) => term.length > 0),
+      ),
+    ].slice(0, 16);
+    const terms = queryTerms.length > 0 ? queryTerms : [normalizedQuery];
+
     const sessionDir = this.sessionDirFor(record);
     const matches: Array<{
       id: string;
@@ -1800,45 +1810,93 @@ export class BuiltinAgentSessionEngine {
       modified_at: string;
       message_count: number;
       snippet: string;
+      score: number;
     }> = [];
     for (const sessionId of Object.keys(record.session_files)) {
       const meta = await this.inspectSessionMeta(record, sessionId);
       if (!meta) continue;
       const titleLower = meta.title.toLocaleLowerCase();
-      let snippet = '';
+      const matchedTerms = new Set<string>();
+      let exactHit = false;
+      let bestSnippet = '';
+      let bestSnippetScore = 0;
+
       if (titleLower.includes(normalizedQuery)) {
-        snippet = meta.title;
-      } else {
-        const filePath = record.session_files[sessionId];
-        if (!filePath) continue;
+        exactHit = true;
+        bestSnippet = meta.title;
+        bestSnippetScore = 100;
+      }
+      for (const term of terms) {
+        if (titleLower.includes(term)) {
+          matchedTerms.add(term);
+          if (!bestSnippet) {
+            bestSnippet = meta.title;
+            bestSnippetScore = 2;
+          }
+        }
+      }
+
+      const filePath = record.session_files[sessionId];
+      if (filePath) {
         try {
           const manager = SessionManager.open(filePath, sessionDir);
           for (const msg of extractSessionMessages(manager)) {
             if (msg.role !== 'user' && msg.role !== 'assistant') continue;
             const lowerText = msg.text.toLocaleLowerCase();
-            const idx = lowerText.indexOf(normalizedQuery);
-            if (idx >= 0) {
-              const start = Math.max(0, idx - 32);
-              const end = Math.min(msg.text.length, idx + normalizedQuery.length + 64);
-              snippet = msg.text.slice(start, end).replace(/\s+/g, ' ').trim();
-              break;
+            let msgScore = 0;
+            let anchorIdx = -1;
+            let anchorLen = normalizedQuery.length;
+
+            const exactIdx = lowerText.indexOf(normalizedQuery);
+            if (exactIdx >= 0) {
+              exactHit = true;
+              msgScore += 10;
+              anchorIdx = exactIdx;
+            }
+            for (const term of terms) {
+              const idx = lowerText.indexOf(term);
+              if (idx >= 0) {
+                matchedTerms.add(term);
+                msgScore += term.length >= 2 ? 2 : 1;
+                if (anchorIdx < 0) {
+                  anchorIdx = idx;
+                  anchorLen = term.length;
+                }
+              }
+            }
+            if (msgScore > bestSnippetScore && anchorIdx >= 0) {
+              const start = Math.max(0, anchorIdx - 32);
+              const end = Math.min(msg.text.length, anchorIdx + anchorLen + 72);
+              bestSnippet = msg.text.slice(start, end).replace(/\s+/g, ' ').trim();
+              bestSnippetScore = msgScore;
             }
           }
         } catch {
-          continue;
+          // Ignore unreadable session file
         }
       }
-      if (!snippet) continue;
+
+      const score = (exactHit ? 10 : 0) + matchedTerms.size * 2;
+      if (score <= 0 || !bestSnippet) continue;
       matches.push({
         id: sessionId,
         title: meta.title,
         modified_at: meta.updated_at,
         message_count: meta.message_count,
-        snippet,
+        snippet: bestSnippet,
+        score,
       });
     }
-    matches.sort((a, b) => Date.parse(b.modified_at) - Date.parse(a.modified_at));
-    return { results: matches };
+    matches.sort((a, b) => b.score - a.score || Date.parse(b.modified_at) - Date.parse(a.modified_at));
+    return {
+      results: matches.map(({ id, title, modified_at, message_count, snippet }) => ({
+        id,
+        title,
+        modified_at,
+        message_count,
+        snippet,
+      })),
+    };
   }
 
   private cancelPendingNextPrompt(ownerId: string, contextId: string, sessionId?: string): void {
@@ -2610,18 +2668,38 @@ export class BuiltinAgentSessionEngine {
       }
     } else if (input.profile === 'personal') {
       if (this.invokePersonal) {
+        const personalApprove =
+          approveDynamicTool ??
+          (input.mode === 'task'
+            ? async (req: CapabilityApprovalInput) => {
+                throw new Error(
+                  `后台定时任务处于无人值守模式，禁止自动执行「${req.methodLabel}」等写操作；请将具体行动建议写入简报卡片，等待用户确认后再执行。`,
+                );
+              }
+            : undefined);
         customTools = buildPersonalAgentTools(this.invokePersonal, {
           ...(authId ? { authId } : {}),
-          ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+          ...(personalApprove ? { approve: personalApprove } : {}),
         });
       }
       if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
         dynamicDescriptors = await this.listDynamicTools();
+        const personalDynamicBuildOptions =
+          !approveDynamicTool && input.mode === 'task'
+            ? {
+                ...toolBuildOptions,
+                approve: async (req: CapabilityApprovalInput) => {
+                  throw new Error(
+                    `后台定时任务处于无人值守模式，禁止自动执行「${req.methodLabel}」等外部写操作；请将具体行动建议写入简报卡片，等待用户确认后再执行。`,
+                  );
+                },
+              }
+            : toolBuildOptions;
         const dynamicTools = buildSeedAgentTools(
           dynamicDescriptors,
           effectiveToolPolicy,
           this.invokeDynamicTool,
-          toolBuildOptions,
+          personalDynamicBuildOptions,
         );
         const existingNames = new Set(customTools.map((tool) => tool.name));
         for (const tool of dynamicTools) {

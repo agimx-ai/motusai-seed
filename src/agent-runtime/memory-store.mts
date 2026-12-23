@@ -38,6 +38,7 @@ type MemoryFileState = {
 const MAXIMUM_FILE_BYTES = 4 * 1024 * 1024;
 const MAXIMUM_ENTRIES = 1000;
 const MAXIMUM_CONTENT_LENGTH = 2000;
+const MAX_RECENT_ENTRIES = 30;
 const CATEGORIES = new Set<string>(['preference', 'fact', 'convention']);
 const LAYERS = new Set<string>(['identity', 'principle', 'recent']);
 const STATUSES = new Set<string>(['proposed', 'confirmed']);
@@ -272,12 +273,15 @@ export class BuiltinMemoryStore {
     return isExpiredRecent(normalizedEntry, Date.now()) ? undefined : structuredClone(normalizedEntry);
   }
 
-  formatForSystemPrompt(): string {
-    if (this.unavailable || this.mode === 'off' || !this.state.entries.length) return '';
-    const nowMs = Date.now();
-    const active = this.state.entries
+  private liveConfirmedEntries(nowMs = Date.now()): BuiltinAgentMemoryEntry[] {
+    return this.state.entries
       .map((entry) => normalizeEntry(entry))
       .filter((entry) => entry.status !== 'proposed' && !isExpiredRecent(entry, nowMs));
+  }
+
+  formatForSystemPrompt(): string {
+    if (this.unavailable || this.mode === 'off' || !this.state.entries.length) return '';
+    const active = this.liveConfirmedEntries();
     if (!active.length) return '';
     const lines = active.map((entry) => `- [${entry.layer}/${entry.category}] ${entry.content}`);
     return `\n\n## Shared Memory\n${lines.join('\n')}`;
@@ -306,7 +310,7 @@ export class BuiltinMemoryStore {
     ]
       .filter(Boolean)
       .slice(0, 24);
-    const scored = this.state.entries
+    const scored = this.liveConfirmedEntries()
       .map((entry) => {
         const text = normalized(entry.content);
         return {
@@ -331,20 +335,50 @@ export class BuiltinMemoryStore {
 
   recall(query: string, maximumCharacters = 4000) {
     this.assertAvailable();
-    const common = this.state.entries
-      .filter((entry) => entry.category === 'preference' || entry.locked)
-      .sort((a, b) => Number(b.locked) - Number(a.locked) || b.updated_at.localeCompare(a.updated_at))
+    const active = this.liveConfirmedEntries();
+    // Bucket 1: durable identity, locked rules, and core principles/preferences
+    const core = active
+      .filter(
+        (entry) =>
+          entry.layer !== 'recent' &&
+          (entry.locked || entry.layer === 'identity' || entry.layer === 'principle' || entry.category === 'preference'),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.locked) - Number(a.locked) ||
+          Number(b.layer === 'identity') - Number(a.layer === 'identity') ||
+          b.updated_at.localeCompare(a.updated_at),
+      )
       .slice(0, 6);
+    // Bucket 2: underwater short-term working memory (`recent`), always injected so
+    // anaphoric follow-ups ("把刚才那个发给老张") work even with zero keyword overlap
+    const recent = active
+      .filter((entry) => entry.layer === 'recent')
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 4);
+    // Bucket 3: query-relevant matches across remaining active memories
     const relevant = query.trim() ? this.search(query.slice(0, 200), 10).entries : [];
+
     const selected: BuiltinAgentMemoryEntry[] = [];
+    const seen = new Set<string>();
     let length = 0;
-    for (const entry of [...common, ...relevant]) {
-      if (selected.some((item) => item.id === entry.id)) continue;
-      const size = JSON.stringify(entry.content).length + 100;
-      if (length + size > maximumCharacters) continue;
-      selected.push(entry);
-      length += size;
-    }
+
+    const pushWithinBudget = (entries: readonly BuiltinAgentMemoryEntry[], cap: number) => {
+      for (const entry of entries) {
+        if (seen.has(entry.id)) continue;
+        const size = JSON.stringify(entry.content).length + 120;
+        if (length + size > cap) continue;
+        seen.add(entry.id);
+        selected.push(entry);
+        length += size;
+      }
+    };
+
+    // Reserve dedicated room so long identity/principle entries never starve recent context
+    const coreCap = recent.length > 0 ? Math.max(800, Math.floor(maximumCharacters * 0.55)) : maximumCharacters;
+    pushWithinBudget(core, coreCap);
+    pushWithinBudget(recent, maximumCharacters);
+    pushWithinBudget(relevant, maximumCharacters);
     return { revision: this.state.revision, entries: structuredClone(selected) };
   }
 
@@ -550,19 +584,45 @@ export class BuiltinMemoryStore {
         .map((entry) => normalizeEntry(entry))
         .filter((entry) => !isExpiredRecent(entry, nowMs));
 
-      const duplicate = liveEntries.find(
-        (entry) =>
-          normalized(entry.content) === normalized(content) ||
-          (source.pattern_key && entry.source?.pattern_key === source.pattern_key),
-      );
-      if (duplicate) return this.view();
-
       const expiresAt =
         input.expires_at !== undefined
           ? input.expires_at
           : layer === 'recent'
             ? new Date(nowMs + DEFAULT_RECENT_TTL_MS).toISOString()
             : null;
+
+      // For `recent` episodic digests with a stable pattern_key (e.g. `personal.episode:<sessionId>`),
+      // update the existing entry in place so multi-turn follow-ups refresh instead of duplicating.
+      const existingByPattern =
+        layer === 'recent' && source.pattern_key
+          ? liveEntries.find((entry) => entry.layer === 'recent' && entry.source?.pattern_key === source.pattern_key)
+          : undefined;
+      if (existingByPattern) {
+        const updatedEntry: BuiltinAgentMemoryEntry = {
+          ...existingByPattern,
+          content,
+          category,
+          layer: 'recent',
+          status,
+          expires_at: expiresAt,
+          revision: existingByPattern.revision + 1,
+          updated_at: nowIso,
+          source,
+        };
+        const updatedList = liveEntries.map((item) => (item.id === existingByPattern.id ? updatedEntry : item));
+        await this.commitState({
+          ...this.state,
+          entries: updatedList,
+        });
+        return this.view();
+      }
+
+      const duplicate = liveEntries.find(
+        (entry) =>
+          normalized(entry.content) === normalized(content) ||
+          (source.pattern_key && entry.source?.pattern_key === source.pattern_key),
+      );
+      if (duplicate) return this.view();
 
       const entry: BuiltinAgentMemoryEntry = {
         id: randomUUID(),
@@ -577,12 +637,22 @@ export class BuiltinMemoryStore {
         updated_at: nowIso,
         source,
       };
-      if (liveEntries.length + 1 > MAXIMUM_ENTRIES) {
+      let nextEntries = [...liveEntries, entry];
+      if (layer === 'recent') {
+        const recentEntries = nextEntries
+          .filter((item) => item.layer === 'recent')
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        if (recentEntries.length > MAX_RECENT_ENTRIES) {
+          const dropIds = new Set(recentEntries.slice(MAX_RECENT_ENTRIES).map((item) => item.id));
+          nextEntries = nextEntries.filter((item) => !dropIds.has(item.id));
+        }
+      }
+      if (nextEntries.length > MAXIMUM_ENTRIES) {
         throw new Error('Global memory is full. Remove obsolete entries before saving more.');
       }
       await this.commitState({
         ...this.state,
-        entries: [...liveEntries, entry],
+        entries: nextEntries,
       });
       return this.view();
     });

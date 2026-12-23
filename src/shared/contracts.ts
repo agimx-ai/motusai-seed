@@ -139,6 +139,7 @@ export type SeedAppNavigationTarget =
       destination: 'workbench';
       appId?: string;
       profile?: import('./agent-runtime').WorkbenchAssistantProfile;
+      handoffPrompt?: string;
       create?: boolean;
       importArchivePath?: string;
     };
@@ -645,6 +646,14 @@ export type SeedEvent =
   | { type: 'workmate.changed'; roomId?: string; receiptId?: string }
   | { type: 'home.changed' }
   | { type: 'home.navigate'; target: SeedAppNavigationTarget }
+  | {
+      type: 'home.speech';
+      event:
+        | { type: 'chunk'; streamId: string; pcmBase64: string; sampleRate: number }
+        | { type: 'end'; streamId: string }
+        | { type: 'error'; streamId: string; message: string; unavailable?: boolean }
+        | { type: 'stopped'; streamId: string };
+    }
   | { type: 'agent.skills.changed' }
   | { type: 'logs.upload.progress'; progress: TerminalLogUploadProgress | null }
   | { type: 'plugin.install.progress'; pluginId: string; progress: PluginInstallProgress }
@@ -1026,6 +1035,18 @@ export type SeedApi = {
     approvalId: string;
     allowed: boolean;
   }): Promise<{ ok: true }>;
+  homePersonalSpeak(input: {
+    streamId?: string;
+    text: string;
+    voice?: string;
+  }): Promise<{ streamId: string; spokenText: string }>;
+  homePersonalSpeakEnqueue(input: {
+    streamId: string;
+    text: string;
+    voice?: string;
+  }): Promise<{ streamId: string; seq: number; queuedText: string }>;
+  homePersonalSpeakFinish(streamId: string): Promise<{ ok: true }>;
+  homePersonalSpeakStop(streamId?: string): Promise<{ ok: true }>;
   homeAutomationsList(): Promise<{
     tasks: import('./home-contracts').PersonalAutomationTask[];
     runs: import('./home-contracts').PersonalAutomationRun[];
@@ -1039,6 +1060,10 @@ export type SeedApi = {
   ): Promise<import('./home-contracts').PersonalAutomationTask>;
   homeAutomationsDelete(taskId: string): Promise<{ ok: true }>;
   homeAutomationsRunNow(taskId: string): Promise<import('./home-contracts').PersonalAutomationRun>;
+  homeProactiveState(): Promise<import('./home-contracts').PersonalProactiveStateSnapshot>;
+  homeProactiveUpdatePolicy(
+    patch: import('./home-contracts').PersonalProactivePolicyPatch,
+  ): Promise<import('./home-contracts').PersonalProactiveStateSnapshot>;
   workmateUpsertShareCard(
     input: import('./workmate-contracts').WorkmateUpsertShareCardInput,
   ): Promise<import('./workmate-contracts').WorkmateShareCard | null>;
@@ -1314,11 +1339,17 @@ export const ipcChannels = {
   homePersonalCancel: 'seed:home:personal-cancel',
   homePersonalAnswerQuestion: 'seed:home:personal-answer-question',
   homePersonalResolveApproval: 'seed:home:personal-resolve-approval',
+  homePersonalSpeak: 'seed:home:personal-speak',
+  homePersonalSpeakEnqueue: 'seed:home:personal-speak-enqueue',
+  homePersonalSpeakFinish: 'seed:home:personal-speak-finish',
+  homePersonalSpeakStop: 'seed:home:personal-speak-stop',
   homeAutomationsList: 'seed:home:automations-list',
   homeAutomationsCreate: 'seed:home:automations-create',
   homeAutomationsUpdate: 'seed:home:automations-update',
   homeAutomationsDelete: 'seed:home:automations-delete',
   homeAutomationsRunNow: 'seed:home:automations-run-now',
+  homeProactiveState: 'seed:home:proactive-state',
+  homeProactiveUpdatePolicy: 'seed:home:proactive-update-policy',
   workmateUpsertShareCard: 'seed:workmate:upsert-share-card',
   workmateGetGovernance: 'seed:workmate:get-governance',
   workmateRotateShareCode: 'seed:workmate:rotate-share-code',

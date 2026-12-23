@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildStableSignalPatternKey,
   consolidateBehaviorObservations,
   type BehaviorEventRecord,
 } from './behavior-observer';
@@ -51,5 +52,35 @@ describe('consolidateBehaviorObservations', () => {
       },
     ];
     expect(consolidateBehaviorObservations(events, existing, now)).toEqual([]);
+  });
+
+  it('builds stable category pattern keys across distinct signal instances', () => {
+    expect(
+      buildStableSignalPatternKey('signal.dismissed', {
+        signal_id: 'meeting:abc:action:0',
+        source_kind: 'meeting',
+      }),
+    ).toBe('signal.dismissed:meeting:action_item');
+    expect(
+      buildStableSignalPatternKey('signal.dismissed', {
+        signal_id: 'meeting:xyz:action:3',
+        source_kind: 'meeting',
+      }),
+    ).toBe('signal.dismissed:meeting:action_item');
+    expect(
+      buildStableSignalPatternKey('signal.dismissed', {
+        signal_id: 'automation:uuid-1',
+        source_kind: 'automation',
+        task_id: 'task-42',
+      }),
+    ).toBe('signal.dismissed:automation:task-42');
+    expect(
+      buildStableSignalPatternKey('signal.resolved', {
+        signal_id: 'sig-99',
+        source_kind: 'provider',
+        provider_plugin_id: 'com.example.edge',
+        signal_key: 'overdue_order',
+      }),
+    ).toBe('signal.resolved:provider:com.example.edge:overdue_order');
   });
 });

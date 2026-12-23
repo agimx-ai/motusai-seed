@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mergeHomeBriefingSources } from './home-aggregator';
+import type { BuiltinAgentMemoryEntry } from '../../shared/agent-runtime';
+import { extractHomePreferenceRules, mergeHomeBriefingSources } from './home-aggregator';
 
 describe('mergeHomeBriefingSources', () => {
   const now = new Date('2026-12-19T10:00:00.000Z');
@@ -185,6 +186,125 @@ describe('mergeHomeBriefingSources', () => {
       'receipt_defer',
       'receipt_reject',
       'open_workmate',
+    ]);
+  });
+
+  it('applies confirmed preference rules to rank promoted cards higher and demote dismissed categories without demoting urgent alerts', () => {
+    const memories: BuiltinAgentMemoryEntry[] = [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        revision: 1,
+        content: '降低面聊待办优先级',
+        category: 'preference',
+        layer: 'principle',
+        status: 'confirmed',
+        locked: false,
+        created_at: '2026-12-19T00:00:00.000Z',
+        updated_at: '2026-12-19T00:00:00.000Z',
+        source: { kind: 'observer', pattern_key: 'signal.dismissed:meeting:action_item' },
+      },
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        revision: 1,
+        content: '未确认的候选降权（不应生效）',
+        category: 'preference',
+        layer: 'principle',
+        status: 'proposed',
+        locked: false,
+        created_at: '2026-12-19T00:00:00.000Z',
+        updated_at: '2026-12-19T00:00:00.000Z',
+        source: { kind: 'observer', pattern_key: 'signal.dismissed:automation:auto-1' },
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333333',
+        revision: 1,
+        content: '置顶交期工作台',
+        category: 'preference',
+        layer: 'principle',
+        status: 'confirmed',
+        locked: false,
+        created_at: '2026-12-19T00:00:00.000Z',
+        updated_at: '2026-12-19T00:00:00.000Z',
+        source: { kind: 'observer', pattern_key: 'workbench.opened:wb-delivery' },
+      },
+    ];
+    const rules = extractHomePreferenceRules(memories);
+    expect(rules).toHaveLength(2);
+
+    const result = mergeHomeBriefingSources({
+      fallbackIdentity: { display_name: 'Yeuolir', role_tier: 'manager', source: 'local' },
+      providerResults: [
+        {
+          provider_plugin_id: 'com.example.edge',
+          provider_name: 'Edge',
+          cards: [
+            {
+              id: 'sig-normal-promoted',
+              source_kind: 'provider',
+              workbench_id: 'wb-delivery',
+              signal_key: 'delay',
+              mode: 'execution',
+              severity: 'normal',
+              title: '交期风险波动',
+              summary: '交付风险',
+              source_label: '生产交期风险追踪',
+              certainty: 'computed',
+              updated_at: '2026-12-19T08:00:00.000Z',
+            },
+          ],
+        },
+      ],
+      meetingSignals: [
+        {
+          id: 'meeting:m1:action:0',
+          source_kind: 'meeting',
+          signal_key: 'meeting_action',
+          mode: 'action_queue',
+          severity: 'normal',
+          title: '较新的面聊待办',
+          summary: '来自面聊',
+          source_label: '面聊纪要',
+          certainty: 'estimated',
+          updated_at: '2026-12-19T09:50:00.000Z',
+        },
+        {
+          id: 'meeting:m1:action:urgent',
+          source_kind: 'meeting',
+          signal_key: 'meeting_action',
+          mode: 'action_queue',
+          severity: 'urgent',
+          title: '紧急客户升级',
+          summary: '必须置顶不被降权',
+          source_label: '面聊纪要',
+          certainty: 'estimated',
+          updated_at: '2026-12-19T07:00:00.000Z',
+        },
+      ],
+      automationSignals: [
+        {
+          id: 'automation:1',
+          source_kind: 'automation',
+          task_id: 'auto-1',
+          signal_key: 'automation:auto-1',
+          mode: 'execution',
+          severity: 'normal',
+          title: '普通定时巡检',
+          summary: '巡检结果',
+          source_label: '小黑定时巡检',
+          certainty: 'computed',
+          updated_at: '2026-12-19T09:00:00.000Z',
+        },
+      ],
+      preferenceRules: rules,
+      dispatchers: [],
+      now,
+    });
+
+    expect(result.cards.map((c) => c.id)).toEqual([
+      'meeting:m1:action:urgent', // urgent never demoted
+      'sig-normal-promoted',      // promoted by workbench.opened:wb-delivery
+      'automation:1',             // proposed demote rule ignored -> stays normal
+      'meeting:m1:action:0',      // confirmed demote pushes meeting card to bottom despite newer timestamp
     ]);
   });
 });

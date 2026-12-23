@@ -181,6 +181,8 @@ export class BuiltinCapabilityRegistry {
         { match: { method_annotation: 'home.signal_provider', equals: true } },
         { match: { method_annotation: 'home.signal_action', equals: true } },
         { match: { method_annotation: 'home.dispatcher', equals: true } },
+        { match: { method_annotation: 'home.notifier', equals: true } },
+        { capability: 'notification_delivery', methods: ['targets.list', 'messages.send'] },
       ],
       capabilities: [],
     });
