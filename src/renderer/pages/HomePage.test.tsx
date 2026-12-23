@@ -207,7 +207,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     fireEvent.keyDown(window, { code: 'Space', key: ' ' });
     fireEvent.keyUp(window, { code: 'Space', key: ' ' });
 
-    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
     expect(screen.queryByText('展开 3')).toBeNull();
 
     // Submit prompt -> runs personal agent and displays inline reply card
@@ -233,7 +233,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       fireEvent.pointerDown(followUpWhisper, { button: 0 });
       fireEvent.pointerUp(followUpWhisper);
     });
-    const followInput = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    const followInput = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
     fireEvent.change(followInput, { target: { value: '去群里催一下' } });
     fireEvent.submit(followInput.closest('form')!);
 
@@ -314,7 +314,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       fireEvent.keyDown(window, { code: 'Space' });
       fireEvent.keyUp(window, { code: 'Space' });
     });
-    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
     fireEvent.change(input, { target: { value: '详细说说' } });
     fireEvent.submit(input.closest('form')!);
 
@@ -396,7 +396,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       fireEvent.keyDown(window, { code: 'Space' });
       fireEvent.keyUp(window, { code: 'Space' });
     });
-    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
     fireEvent.change(input, { target: { value: '帮我跟进迁移待办' } });
     fireEvent.submit(input.closest('form')!);
 
@@ -478,7 +478,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       fireEvent.keyDown(window, { code: 'Space' });
       fireEvent.keyUp(window, { code: 'Space' });
     });
-    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
     fireEvent.change(input, { target: { value: '对比两家客户风险' } });
     fireEvent.submit(input.closest('form')!);
 
@@ -642,7 +642,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     // Submit typed prompt -> click speaker button -> speech enters loading/active state
     fireEvent.keyDown(window, { code: 'Space', key: ' ' });
     fireEvent.keyUp(window, { code: 'Space', key: ' ' });
-    const input = await screen.findByPlaceholderText('交代一件事给小黑，回车执行（Esc 取消）…');
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
     fireEvent.change(input, { target: { value: '先盯哪单' } });
     fireEvent.submit(input.closest('form')!);
 

@@ -676,12 +676,12 @@ export function HomePage({
     }
     if (mode === 'voice') {
       if (voice.state === 'transcribing') return '正在识别语音指令…';
-      return '小黑正在聆听你的语音指令，松手即执行…';
+      return '小黑正在听，松手发给小黑…';
     }
     if (mode === 'typing') {
       return attachedFiles.length > 0
         ? '直接输入想问的事，或直接回车让小黑提炼重点。'
-        : '直接输入想交办的事，回车立刻执行。';
+        : '直接输入想问或交办的事，回车发给小黑。';
     }
     if (mode === 'thinking') {
       return '正在帮你看最新情况…';
@@ -843,7 +843,7 @@ export function HomePage({
       ? '正在启动麦克风…'
       : voice.state === 'transcribing'
         ? '正在识别语音…'
-        : '正在聆听，松开即可执行…';
+        : '正在聆听，松开即可发送…';
 
   const automationTooltip =
     runningAutomationCount > 0

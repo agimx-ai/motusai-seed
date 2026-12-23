@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  ArrowUp,
   Check,
   ChevronRight,
   Paperclip,
@@ -525,16 +526,18 @@ export function HomeComposerBeamPill({
             placeholder={
               hasAttachments
                 ? '想让小黑怎么看这份文件？直接回车提炼重点…'
-                : '交代一件事给小黑，回车执行（Esc 取消）…'
+                : '想问什么或交代什么，直接说（Esc 取消）…'
             }
             className="min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/75"
           />
           <button
             type="submit"
             disabled={!inputValue.trim() && !hasAttachments}
-            className="inline-flex h-7 shrink-0 items-center rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background transition-opacity hover:opacity-88 disabled:opacity-35"
+            aria-label="发给小黑"
+            title="发给小黑（回车）"
+            className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:opacity-30"
           >
-            执行
+            <ArrowUp size={15} strokeWidth={2.2} />
           </button>
         </form>
       ) : (
