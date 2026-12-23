@@ -118,6 +118,7 @@ export default function App() {
   const [meetingHeader, setMeetingHeader] = useState<
     { title: string; onBack: () => void } | undefined
   >(undefined);
+  const [meetingInitialId, setMeetingInitialId] = useState<string | undefined>(undefined);
   const [workmateHeader, setWorkmateHeader] = useState<
     { title: string; scope?: 'internal' | 'cross_org' } | undefined
   >(undefined);
@@ -447,7 +448,10 @@ export default function App() {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'meeting') {
-      if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+      if (meetingEnabled) {
+        if (request.meetingId) setMeetingInitialId(request.meetingId);
+        dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+      }
     } else if (request.destination === 'workmate') {
       if (workmateEnabled) {
         if (request.roomId) setWorkmateInitialRoomId(request.roomId);
@@ -980,8 +984,10 @@ export default function App() {
                     if (roomId) setWorkmateInitialRoomId(roomId);
                     dispatchHistory({ type: 'open', page: { view: 'workmate' } });
                   }}
-                  onOpenMeeting={() => {
-                    if (meetingEnabled) dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+                  onOpenMeeting={(meetingId) => {
+                    if (!meetingEnabled) return;
+                    if (meetingId) setMeetingInitialId(meetingId);
+                    dispatchHistory({ type: 'open', page: { view: 'meeting' } });
                   }}
                 />
               </main>
@@ -1002,6 +1008,8 @@ export default function App() {
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
                 <MeetingPage
                   onHeaderChange={setMeetingHeader}
+                  initialMeetingId={meetingInitialId}
+                  onClearInitialMeetingId={() => setMeetingInitialId(undefined)}
                   onOpenPlugin={(pluginId) =>
                     dispatchHistory({
                       type: 'open',

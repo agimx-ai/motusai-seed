@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { TooltipProvider } from '@motus-ai/seed-sdk/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MeetingDetail, MeetingLiveSnapshot } from '../../shared/meeting';
+import { SeedI18nProvider } from '../i18n';
+import { MeetingPage } from './MeetingPage';
+
+function buildMeetingDetail(id: string, title: string): MeetingDetail {
+  const now = new Date().toISOString();
+  return {
+    meeting: {
+      id,
+      title,
+      status: 'completed',
+      source: 'mixed',
+      language: 'auto',
+      translation_language: '',
+      keep_audio: false,
+      origin: 'desktop',
+      audio_file_path: null,
+      duration_ms: 167_000,
+      exports: [],
+      error_message: null,
+      created_at: now,
+      updated_at: now,
+      ended_at: now,
+      summary: {
+        title,
+        overview: '讨论了组织拆分时的单据归属方案。',
+        topics: [
+          {
+            heading: '组织拆分',
+            items: [{ label: '账号调整', detail: '组织拆分时同步调整账号归属' }],
+          },
+        ],
+        action_items: [{ text: '明确告知相关人员单据移转到哪个组织', done: false }],
+        generated_at: now,
+      },
+    },
+    segments: [
+      {
+        id: 'seg-1',
+        meeting_id: id,
+        seq: 1,
+        speaker_index: 1,
+        speaker_user_id: null,
+        speaker_name: '说话人 1',
+        start_ms: 0,
+        end_ms: 4000,
+        text: '组织拆分时要明确告知相关人员单据移转到哪个组织。',
+        translated_text: null,
+        is_final: true,
+      },
+    ],
+    suggestions: [],
+  };
+}
+
+describe('MeetingPage deep-link initialMeetingId', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const liveSnap: MeetingLiveSnapshot = {
+      activeMeeting: null,
+      partialText: '',
+      partialSpeakerIndex: 1,
+      lowDiskWarning: false,
+      summarizing: false,
+      settings: { preferredExportTarget: 'markdown', defaultSource: 'mixed' },
+      exporters: [],
+      voiceprint: { ready: false, localCount: 0, members: [], hasOwnVoiceprint: false },
+    } as unknown as MeetingLiveSnapshot;
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        snapshot: vi.fn(async () => ({ locale: 'zh-CN' })),
+        meetingSnapshot: vi.fn(async () => liveSnap),
+        meetingList: vi.fn(async () => []),
+        meetingGet: vi.fn(async (id: string) =>
+          id === 'meeting-0949' ? buildMeetingDetail('meeting-0949', '面聊记录 09:49') : null,
+        ),
+        meetingReadAudio: vi.fn(async () => null),
+        subscribe: vi.fn(() => () => {}),
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('automatically opens the target meeting detail when navigated with initialMeetingId', async () => {
+    const onHeaderChange = vi.fn();
+    const onClearSpy = vi.fn();
+
+    function Host() {
+      const [initialMeetingId, setInitialMeetingId] = useState<string | undefined>('meeting-0949');
+      return (
+        <SeedI18nProvider>
+          <TooltipProvider>
+            <MeetingPage
+              initialMeetingId={initialMeetingId}
+              onHeaderChange={onHeaderChange}
+              onClearInitialMeetingId={() => {
+                onClearSpy();
+                setInitialMeetingId(undefined);
+              }}
+            />
+          </TooltipProvider>
+        </SeedI18nProvider>
+      );
+    }
+
+    render(<Host />);
+
+    await waitFor(() => {
+      expect(onClearSpy).toHaveBeenCalledTimes(1);
+      expect(window.motusSeed.meetingGet).toHaveBeenCalledWith('meeting-0949');
+      expect(onHeaderChange).toHaveBeenCalledWith(
+        expect.objectContaining({ title: '面聊记录 09:49' }),
+      );
+      expect(screen.getByText(/组织拆分时要明确告知相关人员单据移转到哪个组织/)).toBeTruthy();
+    });
+  });
+});

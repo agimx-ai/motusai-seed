@@ -18,13 +18,20 @@ import { userFacingErrorMessage } from '../lib/errors';
 type MeetingPageProps = {
   onHeaderChange?: (header: { title: string; onBack: () => void } | undefined) => void;
   onOpenPlugin?: (pluginId?: string) => void;
+  initialMeetingId?: string;
+  onClearInitialMeetingId?: () => void;
 };
 
 function computeSummaryWidth(containerWidth: number): number {
   return Math.round(Math.min(560, Math.max(320, containerWidth * 0.46)));
 }
 
-export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps = {}) {
+export function MeetingPage({
+  onHeaderChange,
+  onOpenPlugin,
+  initialMeetingId,
+  onClearInitialMeetingId,
+}: MeetingPageProps = {}) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [liveSnapshot, setLiveSnapshot] = useState<MeetingLiveSnapshot | null>(null);
@@ -42,6 +49,13 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
   const audioLevelRef = useRef(0);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedDetail?.meeting.id ?? null;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadSnapshotAndList = useCallback(async (query?: string) => {
     const api = window.motusSeed;
@@ -54,6 +68,22 @@ export function MeetingPage({ onHeaderChange, onOpenPlugin }: MeetingPageProps =
   useEffect(() => {
     void loadSnapshotAndList(searchQuery);
   }, [loadSnapshotAndList, searchQuery]);
+
+  useEffect(() => {
+    if (!initialMeetingId || !window.motusSeed) return;
+    const targetId = initialMeetingId;
+    onClearInitialMeetingId?.();
+    void window.motusSeed
+      .meetingGet(targetId)
+      .then((detail) => {
+        if (mountedRef.current && detail) {
+          setSelectedDetail(detail);
+        }
+      })
+      .catch((error) => {
+        if (mountedRef.current) toast.error(userFacingErrorMessage(error));
+      });
+  }, [initialMeetingId, onClearInitialMeetingId]);
 
   useEffect(() => {
     const api = window.motusSeed;
