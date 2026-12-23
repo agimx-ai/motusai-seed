@@ -10838,9 +10838,17 @@ export class SeedRuntime {
     sessionId?: string;
     model?: string;
     thinking?: string;
+    attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
   }) {
     const contextId = `${this.workbenchAssistantScopePrefix()}personal:home`;
     const cwd = app.getPath('userData');
+    const attachments = Array.isArray(input.attachments) && input.attachments.length > 0 ? input.attachments : undefined;
+    const rawPrompt = input.prompt.trim();
+    const effectivePrompt =
+      rawPrompt ||
+      (attachments && attachments.length > 1
+        ? '请帮我查看并提炼这几份附件的核心要点与需要注意的地方。'
+        : '请帮我查看并提炼这份附件的核心要点与需要注意的地方。');
     const [opened, extraSystemPrompt] = await Promise.all([
       this.agentRuntime.call({
         type: 'sessions.open',
@@ -10859,9 +10867,10 @@ export class SeedRuntime {
       profile: 'personal',
       context_id: opened.context_id,
       session_id: opened.session_id,
-      text: input.prompt,
+      text: effectivePrompt,
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
+      ...(attachments ? { attachments } : {}),
       ...(extraSystemPrompt ? { append_system_prompt: extraSystemPrompt } : {}),
       auth_id: this.workbenchApprovalAuthId,
       approval_mode:
@@ -10879,9 +10888,16 @@ export class SeedRuntime {
       this.activeAgentRuns.add(result.run_id);
       this.syncPreventSystemSleep();
     }
+    const attachedNames = (attachments ?? [])
+      .map((item) => ('name' in item && typeof item.name === 'string' ? item.name.trim() : ''))
+      .filter(Boolean);
+    const episodePrompt =
+      attachedNames.length > 0
+        ? `[附件：${attachedNames.slice(0, 3).join('、')}${attachedNames.length > 3 ? ` 等${attachedNames.length}个` : ''}] ${effectivePrompt}`
+        : effectivePrompt;
     this.pendingPersonalEpisodes.set(result.run_id, {
       sessionId: opened.session_id,
-      prompt: input.prompt,
+      prompt: episodePrompt,
       toolNames: new Set(),
       reply: '',
     });

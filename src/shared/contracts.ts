@@ -1010,6 +1010,7 @@ export type SeedApi = {
     sessionId?: string;
     model?: string;
     thinking?: string;
+    attachments?: WorkbenchBuildAttachment[];
   }): Promise<{
     run_id: string;
     session_id: string;

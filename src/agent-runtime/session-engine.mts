@@ -111,6 +111,7 @@ import {
   buildPresentPlanTool,
   buildWorkbenchBuildTools,
   buildWorkbenchCopilotTools,
+  buildWorkbenchLocalFileTools,
   buildWorkbenchUpdateStepsTool,
   formatAskUserToolPayload,
   formatPresentPlanToolPayload,
@@ -2682,6 +2683,16 @@ export class BuiltinAgentSessionEngine {
           ...(personalApprove ? { approve: personalApprove } : {}),
         });
       }
+      if (this.invokeWorkbench && effectiveToolPolicy !== 'none') {
+        const localFileTools = buildWorkbenchLocalFileTools(this.invokeWorkbench, supportsImageInput);
+        const existingNames = new Set(customTools.map((tool) => tool.name));
+        for (const tool of localFileTools) {
+          if (!existingNames.has(tool.name)) {
+            customTools.push(tool);
+            existingNames.add(tool.name);
+          }
+        }
+      }
       if (effectiveToolPolicy !== 'none' && this.invokeDynamicTool) {
         dynamicDescriptors = await this.listDynamicTools();
         const personalDynamicBuildOptions =
@@ -3133,7 +3144,7 @@ export class BuiltinAgentSessionEngine {
       input.text,
       rawAttachments,
       '',
-      input.profile.startsWith('workbench-'),
+      input.profile.startsWith('workbench-') || input.profile === 'personal',
       workbenchReferenceMode,
     );
 
@@ -3167,7 +3178,7 @@ export class BuiltinAgentSessionEngine {
       input.text,
       rawAttachments,
       prepared.turnContextBlock,
-      input.profile.startsWith('workbench-'),
+      input.profile.startsWith('workbench-') || input.profile === 'personal',
       workbenchReferenceMode,
     );
     const textWithPromptAttachments = prepared.attachmentContextBlock
@@ -3806,7 +3817,7 @@ export class BuiltinAgentSessionEngine {
       input.text,
       input.attachments,
       '',
-      slot.state.profile.startsWith('workbench-'),
+      slot.state.profile.startsWith('workbench-') || slot.state.profile === 'personal',
       steerRefMode,
     );
     if (promptImages.length > 0 && slot.supportsImageInput === false) {

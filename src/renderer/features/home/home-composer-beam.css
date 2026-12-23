@@ -517,3 +517,25 @@
   animation: none !important;
 }
 
+@keyframes homeSnapshotCatch {
+  0% {
+    opacity: 0;
+    transform: translate(-10px, -10px) scale(0.68) rotate(-14deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translate(1px, 1px) scale(1.04) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(-6deg);
+  }
+}
+
+.home-file-snapshot-enter {
+  animation: homeSnapshotCatch 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-reduced-motion='true'] .home-file-snapshot-enter {
+  animation: none !important;
+}

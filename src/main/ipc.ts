@@ -726,12 +726,16 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.homePersonalRun, (_event, input) => {
     const parsed = z
       .object({
-        prompt: z.string().trim().min(1).max(20_000),
+        prompt: z.string().trim().max(20_000),
         sessionId: z.string().max(160).optional(),
         model: z.string().max(160).optional(),
         thinking: z.string().max(32).optional(),
+        attachments: z.array(workbenchAttachmentSchema).max(24).optional(),
       })
       .strict()
+      .refine((v) => v.prompt.length > 0 || (v.attachments?.length ?? 0) > 0, {
+        message: '请输入指令或附加至少一个文件。',
+      })
       .parse(input);
     return runtime.homePersonalRun(parsed);
   });

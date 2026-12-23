@@ -683,4 +683,120 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       expect(screen.getByText('展开 3')).toBeTruthy();
     });
   });
+
+  it('catches dropped files onto Bloub upper-left snapshot, submits attachments with prompt, and clears on Esc in idle', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+
+    mockRun.mockResolvedValue({ run_id: 'run-file', session_id: 'sess-file' });
+    mockPoll.mockResolvedValueOnce({
+      next_cursor: 1,
+      run: { status: 'completed' },
+      events: [
+        {
+          type: 'assistant.message',
+          payload: { text: '这份报价单里有 1 处单价合计异常。', stop_reason: 'stop' },
+        },
+      ],
+    });
+
+    const { container } = render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    const stage = container.firstElementChild as HTMLElement;
+    const csvFile = new File(['客户,金额\n华南新能源,120000'], '报价单.csv', { type: 'text/csv' });
+    Object.defineProperty(csvFile, 'text', {
+      value: async () => '客户,金额\n华南新能源,120000',
+    });
+
+    await act(async () => {
+      fireEvent.drop(stage, {
+        dataTransfer: {
+          types: ['Files'],
+          files: [csvFile],
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('home-attached-files-snapshot')).toBeTruthy();
+      expect(screen.getByText(/小黑接住了「报价单\.csv」/)).toBeTruthy();
+    });
+
+    // Drop a second file -> fanned multi-file stack with +1 badge
+    const mdFile = new File(['# 交付说明\n重点关注验收节点'], '交付说明.md', { type: 'text/markdown' });
+    Object.defineProperty(mdFile, 'text', {
+      value: async () => '# 交付说明\n重点关注验收节点',
+    });
+    await act(async () => {
+      fireEvent.drop(stage, {
+        dataTransfer: {
+          types: ['Files'],
+          files: [mdFile],
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('+1')).toBeTruthy();
+      expect(screen.getByText(/小黑接住了 2 个文件/)).toBeTruthy();
+    });
+
+    // Tap Space -> submit with empty text allowed when files are attached
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+    const input = await screen.findByPlaceholderText('想让小黑怎么看这份文件？直接回车提炼重点…');
+    fireEvent.submit(input.closest('form')!);
+
+    await waitFor(() => {
+      expect(mockRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: '',
+          attachments: expect.arrayContaining([
+            expect.objectContaining({ kind: 'text', name: '报价单.csv' }),
+            expect.objectContaining({ kind: 'text', name: '交付说明.md' }),
+          ]),
+        }),
+      );
+      expect(screen.getByText(/这份报价单里有 1 处单价合计异常/)).toBeTruthy();
+    });
+
+    // Shoulder snapshot cleared after submit while reply card header shows attached filename chips
+    expect(screen.queryByTestId('home-attached-files-snapshot')).toBeNull();
+    expect(screen.getByText('报价单.csv')).toBeTruthy();
+    expect(screen.getByText('交付说明.md')).toBeTruthy();
+
+    // Return to idle, drop again, press Esc in idle -> releases held file cleanly
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    await act(async () => {
+      fireEvent.drop(stage, {
+        dataTransfer: {
+          types: ['Files'],
+          files: [csvFile],
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('home-attached-files-snapshot')).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(screen.queryByTestId('home-attached-files-snapshot')).toBeNull();
+  });
 });

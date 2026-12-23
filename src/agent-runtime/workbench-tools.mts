@@ -265,7 +265,7 @@ function resolveReadOnlyDataScope(
  * Shared zero-copy local file inspection tools (`workbench_list_local_file`, `workbench_read_local_file`)
  * that read user-attached or authorized local paths directly from disk without copying into a staging folder.
  */
-function buildWorkbenchLocalFileTools(invoke: WorkbenchHostInvoker, supportsImageInput: boolean): ToolDefinition[] {
+export function buildWorkbenchLocalFileTools(invoke: WorkbenchHostInvoker, supportsImageInput: boolean): ToolDefinition[] {
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
     return {

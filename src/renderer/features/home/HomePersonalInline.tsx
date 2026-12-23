@@ -2,6 +2,7 @@ import {
   ArrowDown,
   Check,
   ChevronRight,
+  Paperclip,
   ShieldAlert,
   Square,
   Volume2,
@@ -22,6 +23,7 @@ import type {
   BuiltinAgentPendingCapabilityApproval,
   BuiltinAgentPendingQuestion,
 } from '../../../shared/agent-runtime';
+import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchVoiceBeam } from '../workbench/WorkbenchVoiceBeam';
 import type { WorkbenchVoiceState } from '../workbench/use-workbench-voice';
@@ -37,6 +39,7 @@ export type PersonalTurn = {
   id: string;
   prompt: string;
   displayPrompt?: string;
+  attachedNames?: string[];
   /** Transient natural narration spoken by the Agent itself while checking tools in the background */
   liveNote?: string;
   reply: string;
@@ -241,15 +244,35 @@ export function useHomePersonalAgent({
   );
 
   const runPrompt = useCallback(
-    async (text: string, continueSession = false, displayText?: string) => {
+    async (
+      text: string,
+      continueSession = false,
+      displayText?: string,
+      attachments?: WorkbenchBuildAttachment[],
+      attachedNames?: string[],
+    ) => {
       const clean = text.trim();
-      if (!clean) return;
+      const outgoingAttachments = attachments && attachments.length > 0 ? attachments : undefined;
+      if (!clean && !outgoingAttachments) return;
       const cleanDisplay = displayText?.trim();
+      const names =
+        attachedNames && attachedNames.length > 0
+          ? attachedNames
+          : (outgoingAttachments ?? [])
+              .map((item) => ('name' in item && typeof item.name === 'string' ? item.name.trim() : ''))
+              .filter(Boolean);
+      const fallbackDisplay =
+        names.length === 1
+          ? `查看「${names[0]}」`
+          : names.length > 1
+            ? `查看这 ${names.length} 个文件`
+            : clean;
       const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const nextTurn: PersonalTurn = {
         id: turnId,
-        prompt: clean,
+        prompt: clean || fallbackDisplay,
         ...(cleanDisplay ? { displayPrompt: cleanDisplay } : {}),
+        ...(names.length > 0 ? { attachedNames: names } : {}),
         reply: '',
         steps: [],
       };
@@ -258,11 +281,12 @@ export function useHomePersonalAgent({
       setPendingApproval(null);
       setPendingQuestion(null);
       onTurnStartedRef.current?.(turnId);
+      const eventLabel = (clean || fallbackDisplay).slice(0, 80);
       void window.motusSeed
         .homeRecordEvent({
           kind: 'home.chat_prompt',
-          pattern_key: `home.command:${clean.slice(0, 48)}`,
-          label: clean.slice(0, 80),
+          pattern_key: `home.command:${eventLabel.slice(0, 48)}`,
+          label: eventLabel,
         })
         .catch(() => undefined);
 
@@ -270,6 +294,7 @@ export function useHomePersonalAgent({
         const res = await window.motusSeed.homePersonalRun({
           prompt: clean,
           ...(continueSession && sessionId ? { sessionId } : {}),
+          ...(outgoingAttachments ? { attachments: outgoingAttachments } : {}),
         });
         setSessionId(res.session_id);
         setActiveRunId(res.run_id);
@@ -442,7 +467,9 @@ export function HomeComposerBeamPill({
   levelRef,
   statusText,
   inputValue,
+  hasAttachments = false,
   onInputChange,
+  onPickFiles,
   onSubmitText,
   onDismiss,
   inputRef,
@@ -454,7 +481,9 @@ export function HomeComposerBeamPill({
   levelRef: RefObject<number>;
   statusText: string;
   inputValue: string;
+  hasAttachments?: boolean;
   onInputChange: (val: string) => void;
+  onPickFiles?: () => void;
   onSubmitText: (e: FormEvent) => void;
   onDismiss: () => void;
   inputRef: RefObject<HTMLInputElement | null>;
@@ -475,19 +504,34 @@ export function HomeComposerBeamPill({
       {mode === 'typing' ? (
         <form
           onSubmit={onSubmitText}
-          className="relative z-[2] flex min-h-[46px] items-center gap-2.5 px-4 py-2"
+          className="relative z-[2] flex min-h-[46px] items-center gap-2 px-3.5 py-2"
         >
+          {onPickFiles && (
+            <button
+              type="button"
+              onClick={onPickFiles}
+              title="添加文件或图片"
+              aria-label="添加文件或图片"
+              className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <Paperclip size={14} strokeWidth={1.9} />
+            </button>
+          )}
           <input
             ref={inputRef}
             type="text"
             value={inputValue}
             onChange={(e) => onInputChange(e.target.value)}
-            placeholder="交代一件事给小黑，回车执行（Esc 取消）…"
+            placeholder={
+              hasAttachments
+                ? '想让小黑怎么看这份文件？直接回车提炼重点…'
+                : '交代一件事给小黑，回车执行（Esc 取消）…'
+            }
             className="min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/75"
           />
           <button
             type="submit"
-            disabled={!inputValue.trim()}
+            disabled={!inputValue.trim() && !hasAttachments}
             className="inline-flex h-7 shrink-0 items-center rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background transition-opacity hover:opacity-88 disabled:opacity-35"
           >
             执行
@@ -740,6 +784,19 @@ export function HomeInlineReplyCard({
           >
             「{promptText}」
           </p>
+          {latest.attachedNames && latest.attachedNames.length > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              {latest.attachedNames.map((name, idx) => (
+                <span
+                  key={`${name}-${idx}`}
+                  className="inline-flex max-w-[180px] items-center gap-1 rounded-md bg-black/[0.045] px-1.5 py-0.5 text-[10.5px] text-muted-foreground dark:bg-white/[0.08]"
+                >
+                  <Paperclip size={9.5} className="shrink-0 opacity-75" />
+                  <span className="truncate">{name}</span>
+                </span>
+              ))}
+            </div>
+          )}
           {isLongPrompt && (
             <button
               type="button"

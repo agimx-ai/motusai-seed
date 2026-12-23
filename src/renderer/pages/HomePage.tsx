@@ -5,11 +5,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
+  type DragEvent,
   type FormEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
+import type { Look } from '@motus-ai/seed-sdk/companion';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import type { SeedSnapshot } from '../../shared/contracts';
 import type {
@@ -20,6 +23,7 @@ import type {
 import { SeedlingMascot } from '../components/SeedlingMascot';
 import type { LiquidGlassAnchor } from '../components/LiquidGlass';
 import { AutomationsDrawer } from '../features/home/AutomationsDrawer';
+import { HomeAttachedFilesSnapshot } from '../features/home/HomeAttachedFilesSnapshot';
 import {
   HomeComposerBeamPill,
   HomeInlineReplyCard,
@@ -29,6 +33,13 @@ import { HomeStackedCarousel } from '../features/home/HomeStackedCarousel';
 import { MemoryDrawer } from '../features/home/MemoryDrawer';
 import { usePersonalSpeech } from '../features/home/use-personal-speech';
 import { useWorkbenchVoice } from '../features/workbench/use-workbench-voice';
+import {
+  isFileDragEvent,
+  modelSupportsImageInput,
+  readWorkbenchAttachmentsFromFiles,
+  resolveActiveAgentModel,
+  type WorkbenchAttachmentDraft,
+} from '../features/workbench/workbench-attachments';
 import {
   isShortcutRecordingActive,
   matchesShortcut,
@@ -134,6 +145,15 @@ export function HomePage({
   const [continueFollowUp, setContinueFollowUp] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  // Staged local files / screenshots held at Bloub's upper-left shoulder
+  const [attachedFiles, setAttachedFiles] = useState<WorkbenchAttachmentDraft[]>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const attachedFilesRef = useRef<WorkbenchAttachmentDraft[]>([]);
+  attachedFilesRef.current = attachedFiles;
+  const dragDepthRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeModelInfoRef = useRef<{ allowImages: boolean; modelName?: string }>({ allowImages: true });
+
   // Hold-to-talk vs tap-to-type gesture refs
   const pressActiveRef = useRef(false);
   const pressStartRef = useRef(0);
@@ -156,6 +176,13 @@ export function HomePage({
         setProposedMemoryCount(
           settingsSnap.memory.entries.filter((e) => e.status === 'proposed').length,
         );
+      }
+      if (Array.isArray(settingsSnap?.models) && settingsSnap.models.length > 0) {
+        const activeModel = resolveActiveAgentModel(settingsSnap.models, '');
+        activeModelInfoRef.current = {
+          allowImages: modelSupportsImageInput(activeModel),
+          modelName: activeModel?.name,
+        };
       }
       if (autoSnap?.tasks) {
         const enabledTasks = autoSnap.tasks.filter((item) => item.enabled);
@@ -222,6 +249,105 @@ export function HomePage({
     },
   });
 
+  const appendFilesFromList = useCallback(
+    async (files: FileList | File[]) => {
+      if (!files || files.length === 0) return;
+      const { items, warnings } = await readWorkbenchAttachmentsFromFiles(files, {
+        allowImages: activeModelInfoRef.current.allowImages,
+        modelName: activeModelInfoRef.current.modelName,
+        t,
+      });
+      for (const msg of warnings) {
+        toast.warning(msg);
+      }
+      if (items.length === 0) return;
+      setAttachedFiles((prev) => {
+        const seen = new Set(
+          prev.map((d) => {
+            const pathKey = 'path' in d.attachment && d.attachment.path ? d.attachment.path : d.attachment.name;
+            return `${pathKey}:${d.attachment.size ?? 0}`;
+          }),
+        );
+        const next = [...prev];
+        for (const item of items) {
+          const pathKey =
+            'path' in item.attachment && item.attachment.path ? item.attachment.path : item.attachment.name;
+          const sig = `${pathKey}:${item.attachment.size ?? 0}`;
+          if (seen.has(sig)) continue;
+          seen.add(sig);
+          next.push(item);
+        }
+        return next.slice(0, 12);
+      });
+    },
+    [t],
+  );
+
+  const handleFileInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files;
+      if (files && files.length > 0) {
+        void appendFilesFromList(files);
+      }
+      event.target.value = '';
+    },
+    [appendFilesFromList],
+  );
+
+  const handleStageDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDraggingFiles(true);
+  }, []);
+
+  const handleStageDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!isDraggingFiles) setIsDraggingFiles(true);
+  }, [isDraggingFiles]);
+
+  const handleStageDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!isFileDragEvent(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFiles(false);
+    }
+  }, []);
+
+  const handleStageDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!isFileDragEvent(event.dataTransfer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragDepthRef.current = 0;
+      setIsDraggingFiles(false);
+      const files = event.dataTransfer?.files;
+      if (files && files.length > 0) {
+        void appendFilesFromList(files);
+      }
+    },
+    [appendFilesFromList],
+  );
+
+  // Global Cmd/Ctrl+V screenshot or file paste onto Home stage
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if (memoryOpen || automationsOpen) return;
+      const files = event.clipboardData?.files;
+      if (!files || files.length === 0) return;
+      event.preventDefault();
+      void appendFilesFromList(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [appendFilesFromList, automationsOpen, memoryOpen]);
+
   const dispatchPersonalPrompt = useCallback(
     (
       text: string,
@@ -230,13 +356,23 @@ export function HomePage({
       source: 'voice' | 'text' = 'text',
     ) => {
       const clean = text.trim();
-      if (!clean) return;
+      const staged = attachedFilesRef.current;
+      if (!clean && staged.length === 0) return;
       speech.stop();
       lastPromptSourceRef.current = source;
       setContinueFollowUp(false);
       setCommandInput('');
+      if (staged.length > 0) {
+        setAttachedFiles([]);
+      }
       setMode('thinking');
-      void personal.runPrompt(clean, continueSession, displayText);
+      void personal.runPrompt(
+        clean,
+        continueSession,
+        displayText,
+        staged.length > 0 ? staged.map((d) => d.attachment) : undefined,
+        staged.length > 0 ? staged.map((d) => d.attachment.name) : undefined,
+      );
     },
     [personal, speech],
   );
@@ -390,7 +526,7 @@ export function HomePage({
     const drawersOpen = memoryOpen || automationsOpen;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (drawersOpen || isShortcutRecordingActive()) return;
+      if (drawersOpen || event.defaultPrevented || isShortcutRecordingActive()) return;
 
       if (event.key === 'Escape') {
         // Two-stage Esc during finished voice playback:
@@ -403,6 +539,9 @@ export function HomePage({
         if (mode !== 'idle') {
           event.preventDefault();
           dismissToHome();
+        } else if (attachedFilesRef.current.length > 0) {
+          event.preventDefault();
+          setAttachedFiles([]);
         }
         return;
       }
@@ -449,7 +588,7 @@ export function HomePage({
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
-      if (drawersOpen || isShortcutRecordingActive()) return;
+      if (drawersOpen || event.defaultPrevented || isShortcutRecordingActive()) return;
       if (event.code === 'Space' && pressActiveRef.current) {
         event.preventDefault();
         endHoldOrTap(mode === 'reply');
@@ -492,7 +631,7 @@ export function HomePage({
 
   const handleTypingSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!commandInput.trim()) return;
+    if (!commandInput.trim() && attachedFilesRef.current.length === 0) return;
     dispatchPersonalPrompt(commandInput, continueFollowUp);
   };
 
@@ -520,16 +659,29 @@ export function HomePage({
     return companion.state;
   }, [awaitingDecision, briefing, companion.state, mode, personal.running, voice.state]);
 
+  // Glance up-left toward the floating file snapshot held at Bloub's upper-left shoulder
+  const mascotLook: Look | null = useMemo(() => {
+    if ((isDraggingFiles || attachedFiles.length > 0) && (mode === 'idle' || mode === 'typing')) {
+      return { yaw: -28, pitch: 26, mix: 0.9, spin: 0, wander: 0.22 };
+    }
+    return null;
+  }, [attachedFiles.length, isDraggingFiles, mode]);
+
   const greetingName =
     snapshot.user?.displayName || snapshot.user?.username || briefing?.identity.display_name || '';
 
   const heroSubtitle = useMemo(() => {
+    if (isDraggingFiles) {
+      return '松手交给小黑看…';
+    }
     if (mode === 'voice') {
       if (voice.state === 'transcribing') return '正在识别语音指令…';
       return '小黑正在聆听你的语音指令，松手即执行…';
     }
     if (mode === 'typing') {
-      return '直接输入想交办的事，回车立刻执行。';
+      return attachedFiles.length > 0
+        ? '直接输入想问的事，或直接回车让小黑提炼重点。'
+        : '直接输入想交办的事，回车立刻执行。';
     }
     if (mode === 'thinking') {
       return '正在帮你看最新情况…';
@@ -548,10 +700,21 @@ export function HomePage({
         ? '稍等片刻 · 按 Esc 可随时返回。'
         : '已记在心里 · 按 Esc 返回。';
     }
+    if (attachedFiles.length === 1) {
+      const rawName = attachedFiles[0]!.attachment.name;
+      const shortName =
+        rawName.length > 20 ? `${rawName.slice(0, 12)}…${rawName.slice(-6)}` : rawName;
+      return `小黑接住了「${shortName}」· 按住 Space 语音问，短按打字`;
+    }
+    if (attachedFiles.length > 1) {
+      return `小黑接住了 ${attachedFiles.length} 个文件 · 按住 Space 语音问，短按打字`;
+    }
     if (loading) return t('home.loadingBriefing');
     return briefing?.summary || t('home.allClearDesc');
   }, [
+    attachedFiles,
     briefing?.summary,
+    isDraggingFiles,
     loading,
     mode,
     personal.pendingApproval,
@@ -794,8 +957,32 @@ export function HomePage({
     mode === 'idle' || (isReplyMode && !awaitingDecision && (!personal.running || isSpeakingAloud));
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div
+      onDragEnter={handleStageDragEnter}
+      onDragOver={handleStageDragOver}
+      onDragLeave={handleStageDragLeave}
+      onDrop={handleStageDrop}
+      className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+    >
       {actionsContainer ? createPortal(headerUtilityActions, actionsContainer) : null}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        onChange={handleFileInputChange}
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+
+      {/* Calm crisp drag-over aura around the Home stage (stays crisp without blurring Bloub) */}
+      {isDraggingFiles && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-3 z-10 rounded-[24px] border border-foreground/15 bg-foreground/[0.018] ring-1 ring-inset ring-black/[0.04] transition-opacity dark:border-white/20 dark:bg-white/[0.025] dark:ring-white/10"
+        />
+      )}
 
       {/* Borderless Calm Personal Agent Stage: single scroll container (locked viewport in reply mode so only the card body scrolls) */}
       <div
@@ -811,29 +998,40 @@ export function HomePage({
             isReplyMode ? (awaitingDecision ? 'is-reply-stage h-full min-h-0 pb-5' : 'is-reply-stage h-full min-h-0 pb-14') : 'pb-20'
           } ${isQuietCenter ? 'is-quiet-center' : ''}`}
         >
-          {/* Bloub Hero Anchor */}
+          {/* Bloub Hero Anchor + Upper-Left Floating File Snapshot */}
           <section className="flex shrink-0 flex-col items-center text-center">
-            <Tooltip content="按住说话，短按打字">
-              <div
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  beginHoldOrTap(mode === 'reply');
-                }}
-                onPointerUp={() => endHoldOrTap(mode === 'reply')}
-                onPointerLeave={() => {
-                  if (pressActiveRef.current && Date.now() - pressStartRef.current >= HOLD_THRESHOLD_MS) {
-                    endHoldOrTap(mode === 'reply');
-                  }
-                }}
-                className="mb-1 inline-flex cursor-pointer items-center justify-center transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97] [&_.seedling-mascot-button]:[--bloub-size:128px]"
-              >
-                <SeedlingMascot
-                  state={mascotState}
-                  label={t('home.mascotLabel')}
-                  disableClickInteraction
-                />
-              </div>
-            </Tooltip>
+            <div className="relative mb-1 inline-flex items-center justify-center">
+              <HomeAttachedFilesSnapshot
+                attachments={attachedFiles}
+                isDraggingFiles={isDraggingFiles}
+                reducedMotion={reducedMotion}
+                onRemove={(id) => setAttachedFiles((prev) => prev.filter((item) => item.id !== id))}
+                onClearAll={() => setAttachedFiles([])}
+                onPickMore={() => fileInputRef.current?.click()}
+              />
+              <Tooltip content="按住说话，短按打字">
+                <div
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    beginHoldOrTap(mode === 'reply');
+                  }}
+                  onPointerUp={() => endHoldOrTap(mode === 'reply')}
+                  onPointerLeave={() => {
+                    if (pressActiveRef.current && Date.now() - pressStartRef.current >= HOLD_THRESHOLD_MS) {
+                      endHoldOrTap(mode === 'reply');
+                    }
+                  }}
+                  className="inline-flex cursor-pointer items-center justify-center transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97] [&_.seedling-mascot-button]:[--bloub-size:128px]"
+                >
+                  <SeedlingMascot
+                    state={mascotState}
+                    look={mascotLook}
+                    label={t('home.mascotLabel')}
+                    disableClickInteraction
+                  />
+                </div>
+              </Tooltip>
+            </div>
 
             <h1 className="m-0 text-[24px] font-semibold tracking-[-0.025em] text-foreground">
               {formatTimeAwareGreeting(greetingName, i18n.language)}
@@ -918,7 +1116,9 @@ export function HomePage({
                       : voiceStatusText
                   }
                   inputValue={commandInput}
+                  hasAttachments={attachedFiles.length > 0}
                   onInputChange={setCommandInput}
+                  onPickFiles={() => fileInputRef.current?.click()}
                   onSubmitText={handleTypingSubmit}
                   onDismiss={dismissToHome}
                   inputRef={inputRef}
