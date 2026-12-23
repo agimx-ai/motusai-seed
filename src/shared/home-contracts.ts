@@ -202,6 +202,7 @@ export type PersonalAutomationCreateInput = {
 export type PersonalAutomationUpdateInput = {
   title?: string;
   prompt?: string;
+  kind?: PersonalAutomationKind;
   cron_expr?: string | null;
   run_at?: string | null;
   enabled?: boolean;

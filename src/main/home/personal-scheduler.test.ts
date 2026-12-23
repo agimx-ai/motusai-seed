@@ -340,6 +340,19 @@ describe('PersonalScheduler (croner + SQLite + HEARTBEAT_OK)', () => {
     expect(scheduler.hasPushBeenDelivered('xiaohei-abc')).toBe(true);
     expect(scheduler.countPushesSentToday(day)).toBe(1);
 
+    // Updating task kind + deleting task removes its run history cleanly so no orphan runs leak
+    const switched = scheduler.updateTask(task.id, {
+      kind: 'cron',
+      cron_expr: '0 17 * * 5',
+      title: '周五下午盘点',
+    });
+    expect(switched.kind).toBe('cron');
+    expect(switched.cron_expr).toBe('0 17 * * 5');
+    expect(scheduler.listRuns().length).toBeGreaterThan(0);
+
+    scheduler.deleteTask(task.id);
+    expect(scheduler.listRuns()).toHaveLength(0);
+
     scheduler.dispose();
   });
 });

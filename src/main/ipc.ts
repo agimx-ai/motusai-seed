@@ -832,6 +832,7 @@ export function registerIpc(runtime: SeedRuntime) {
       .object({
         title: z.string().trim().min(1).max(120).optional(),
         prompt: z.string().trim().min(1).max(4000).optional(),
+        kind: z.enum(['cron', 'once', 'heartbeat']).optional(),
         cron_expr: z.string().max(120).nullable().optional(),
         run_at: z.string().max(80).nullable().optional(),
         enabled: z.boolean().optional(),

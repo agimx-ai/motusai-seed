@@ -1,5 +1,5 @@
-import { BellRing, Clock3, Moon, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Clock3, Moon, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
 import type {
   PersonalAutomationKind,
@@ -14,29 +14,180 @@ import {
   type LiquidGlassAnchor,
 } from '../../components/LiquidGlass';
 
-const CRON_PRESETS: Array<{ label: string; kind: PersonalAutomationKind; cron: string }> = [
-  { label: '工作日 9:00', kind: 'cron', cron: '0 9 * * 1-5' },
-  { label: '周五 16:00', kind: 'cron', cron: '0 16 * * 5' },
-  { label: '每 2h 心跳', kind: 'heartbeat', cron: '0 */2 * * *' },
+export type ScheduleFrequency = 'weekdays' | 'daily' | 'weekly' | 'interval' | 'once';
+
+export type ScheduleDraft = {
+  frequency: ScheduleFrequency;
+  time: string; // HH:mm
+  weekday: number; // 1 (Mon) .. 6 (Sat), 0 (Sun)
+  intervalHours: number; // 1 | 2 | 4 | 6
+  runAtLocal: string; // YYYY-MM-DDTHH:mm
+  customCron: string | null;
+};
+
+const WEEKDAY_OPTIONS: Array<{ value: number; short: string; label: string }> = [
+  { value: 1, short: '一', label: '周一' },
+  { value: 2, short: '二', label: '周二' },
+  { value: 3, short: '三', label: '周三' },
+  { value: 4, short: '四', label: '周四' },
+  { value: 5, short: '五', label: '周五' },
+  { value: 6, short: '六', label: '周六' },
+  { value: 0, short: '日', label: '周日' },
 ];
 
-const KIND_LABELS: Record<PersonalAutomationKind, string> = {
-  cron: '周期巡检',
-  once: '一次性提醒',
-  heartbeat: '静默心跳',
-};
+const INTERVAL_OPTIONS = [1, 2, 4, 6];
+
+const QUICK_PRESETS: Array<{ label: string; draft: Partial<ScheduleDraft> }> = [
+  { label: '工作日 9:00', draft: { frequency: 'weekdays', time: '09:00', customCron: null } },
+  { label: '周五 16:00', draft: { frequency: 'weekly', weekday: 5, time: '16:00', customCron: null } },
+  { label: '每 2 小时', draft: { frequency: 'interval', intervalHours: 2, customCron: null } },
+];
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function toDatetimeLocalValue(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function defaultRunAtLocal(): string {
+  const next = new Date();
+  next.setMinutes(0, 0, 0);
+  next.setHours(next.getHours() + 1);
+  return toDatetimeLocalValue(next);
+}
+
+function createDefaultDraft(): ScheduleDraft {
+  return {
+    frequency: 'weekdays',
+    time: '09:00',
+    weekday: 5,
+    intervalHours: 2,
+    runAtLocal: defaultRunAtLocal(),
+    customCron: null,
+  };
+}
+
+export function buildSchedulePayload(draft: ScheduleDraft): {
+  kind: PersonalAutomationKind;
+  cron_expr: string | null;
+  run_at: string | null;
+} {
+  if (draft.frequency === 'once') {
+    const parsedMs = Date.parse(draft.runAtLocal);
+    if (!Number.isFinite(parsedMs)) {
+      throw new Error('请选择有效的提醒时间');
+    }
+    return { kind: 'once', cron_expr: null, run_at: new Date(parsedMs).toISOString() };
+  }
+  if (draft.frequency === 'interval') {
+    const hours = Math.max(1, Math.min(12, Math.round(draft.intervalHours || 2)));
+    return { kind: 'heartbeat', cron_expr: `0 */${hours} * * *`, run_at: null };
+  }
+  if (draft.customCron) {
+    return { kind: 'cron', cron_expr: draft.customCron, run_at: null };
+  }
+  const [hRaw = '9', mRaw = '0'] = draft.time.split(':');
+  const hour = Math.max(0, Math.min(23, Number.parseInt(hRaw, 10) || 0));
+  const minute = Math.max(0, Math.min(59, Number.parseInt(mRaw, 10) || 0));
+  if (draft.frequency === 'daily') {
+    return { kind: 'cron', cron_expr: `${minute} ${hour} * * *`, run_at: null };
+  }
+  if (draft.frequency === 'weekly') {
+    const dow = draft.weekday === 7 ? 0 : draft.weekday;
+    return { kind: 'cron', cron_expr: `${minute} ${hour} * * ${dow}`, run_at: null };
+  }
+  return { kind: 'cron', cron_expr: `${minute} ${hour} * * 1-5`, run_at: null };
+}
+
+export function parseTaskToScheduleDraft(task: PersonalAutomationTask): ScheduleDraft {
+  const base = createDefaultDraft();
+  if (task.kind === 'once') {
+    const parsed = task.run_at ? new Date(task.run_at) : null;
+    return {
+      ...base,
+      frequency: 'once',
+      runAtLocal: parsed && !Number.isNaN(parsed.getTime()) ? toDatetimeLocalValue(parsed) : base.runAtLocal,
+    };
+  }
+  const expr = (task.cron_expr ?? '').trim();
+  const parts = expr.split(/\s+/);
+  if (parts.length === 5) {
+    const [min, hour, dom, mon, dow] = parts;
+    const intervalHourMatch = /^\*\/(\d+)$/.exec(hour!);
+    if ((min === '0' || min === '00') && intervalHourMatch && dom === '*' && mon === '*' && dow === '*') {
+      const h = Number.parseInt(intervalHourMatch[1]!, 10);
+      if (Number.isFinite(h) && h >= 1 && h <= 12) {
+        return { ...base, frequency: 'interval', intervalHours: h };
+      }
+    }
+    if (/^\d{1,2}$/.test(min!) && /^\d{1,2}$/.test(hour!) && dom === '*' && mon === '*') {
+      const hhmm = `${pad2(Number.parseInt(hour!, 10))}:${pad2(Number.parseInt(min!, 10))}`;
+      if (dow === '*') {
+        return { ...base, frequency: 'daily', time: hhmm };
+      }
+      if (dow === '1-5') {
+        return { ...base, frequency: 'weekdays', time: hhmm };
+      }
+      if (/^[0-7]$/.test(dow!)) {
+        const dayNum = Number.parseInt(dow!, 10) % 7;
+        return { ...base, frequency: 'weekly', weekday: dayNum, time: hhmm };
+      }
+    }
+  }
+  return { ...base, frequency: 'weekdays', customCron: expr || null };
+}
+
+export function formatTaskScheduleHuman(task: Pick<PersonalAutomationTask, 'kind' | 'cron_expr' | 'run_at'>): string {
+  if (task.kind === 'once') {
+    return formatTimeShort(task.run_at);
+  }
+  const expr = (task.cron_expr ?? '').trim();
+  const parts = expr.split(/\s+/);
+  if (parts.length === 5) {
+    const [min, hour, dom, mon, dow] = parts;
+    const everyMin = /^\*\/(\d+)$/.exec(min!);
+    if (everyMin && hour === '*' && dom === '*' && mon === '*' && dow === '*') {
+      return `每隔 ${everyMin[1]} 分钟`;
+    }
+    const everyHour = /^\*\/(\d+)$/.exec(hour!);
+    if ((min === '0' || min === '00') && everyHour && dom === '*' && mon === '*' && dow === '*') {
+      return `每隔 ${everyHour[1]} 小时`;
+    }
+    if (/^\d{1,2}$/.test(min!) && /^\d{1,2}$/.test(hour!) && mon === '*') {
+      const hhmm = `${pad2(Number.parseInt(hour!, 10))}:${pad2(Number.parseInt(min!, 10))}`;
+      if (dom === '*') {
+        if (dow === '*') return `每天 ${hhmm}`;
+        if (dow === '1-5') return `工作日 ${hhmm}`;
+        if (dow === '0,6' || dow === '6,0' || dow === '6-7') return `周末 ${hhmm}`;
+        if (/^[0-7]$/.test(dow!)) {
+          const dayNum = Number.parseInt(dow!, 10) % 7;
+          const label = WEEKDAY_OPTIONS.find((item) => item.value === dayNum)?.label ?? '每周';
+          return `每${label} ${hhmm}`;
+        }
+      }
+      if (/^\d{1,2}$/.test(dom!) && dow === '*') {
+        return `每月 ${dom} 日 ${hhmm}`;
+      }
+    }
+  }
+  return '自定义计划';
+}
 
 function formatTimeShort(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((targetStart - todayStart) / 86_400_000);
+  const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (dayDiff === 0) return `今天 ${hhmm}`;
+  if (dayDiff === 1) return `明天 ${hhmm}`;
+  if (dayDiff === -1) return `昨天 ${hhmm}`;
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${hhmm}`;
 }
 
 function statusPill(status: PersonalAutomationTask['last_status']) {
@@ -44,13 +195,13 @@ function statusPill(status: PersonalAutomationTask['last_status']) {
     case 'running':
       return { text: '运行中', cls: 'bg-blue-500/12 text-blue-600 dark:text-blue-400' };
     case 'ok':
-      return { text: '已推送简报', cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400' };
+      return { text: '已提醒', cls: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400' };
     case 'heartbeat_ok':
-      return { text: '静默通过', cls: 'bg-black/[0.06] text-muted-foreground dark:bg-white/[0.09]' };
+      return { text: '无异常', cls: 'bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]' };
     case 'error':
       return { text: '执行异常', cls: 'bg-red-500/12 text-red-600 dark:text-red-400' };
     default:
-      return { text: '待触发', cls: 'bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]' };
+      return null;
   }
 }
 
@@ -72,13 +223,13 @@ export function AutomationsDrawer({
   const [loading, setLoading] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
 
+  // Create / Edit state
+  const [showForm, setShowForm] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
-  const [kind, setKind] = useState<PersonalAutomationKind>('cron');
-  const [cronExpr, setCronExpr] = useState('0 9 * * 1-5');
-  const [runAt, setRunAt] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [schedule, setSchedule] = useState<ScheduleDraft>(createDefaultDraft);
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -121,33 +272,86 @@ export function AutomationsDrawer({
   );
 
   useEffect(() => {
-    if (open) void loadData();
+    if (!open) {
+      setShowForm(false);
+      setEditingTaskId(null);
+      return;
+    }
+    void loadData();
+    if (typeof window.motusSeed?.subscribe !== 'function') return;
+    return window.motusSeed.subscribe((event) => {
+      if (event.type === 'home.changed') {
+        void loadData();
+      }
+    });
   }, [open, loadData]);
 
-  const handleCreate = async (event: FormEvent) => {
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingTaskId(null);
+    setTitle('');
+    setPrompt('');
+    setSchedule(createDefaultDraft());
+  };
+
+  const openCreateForm = () => {
+    setEditingTaskId(null);
+    setTitle('');
+    setPrompt('');
+    setSchedule(createDefaultDraft());
+    setActiveTab('tasks');
+    setShowForm(true);
+  };
+
+  const openEditForm = (task: PersonalAutomationTask) => {
+    setEditingTaskId(task.id);
+    setTitle(task.title);
+    setPrompt(task.prompt);
+    setSchedule(parseTaskToScheduleDraft(task));
+    setActiveTab('tasks');
+    setShowForm(true);
+  };
+
+  const handleSubmitForm = async (event: FormEvent) => {
     event.preventDefault();
     if (!title.trim() || !prompt.trim()) return;
     setSaving(true);
     try {
-      const runAtIso =
-        kind === 'once' && runAt.trim() ? new Date(runAt).toISOString() : null;
-      await window.motusSeed.homeAutomationsCreate({
-        title: title.trim(),
-        prompt: prompt.trim(),
-        kind,
-        cron_expr: kind === 'once' ? null : cronExpr.trim(),
-        run_at: runAtIso,
-      });
-      toast.success('已创建个人定时任务');
-      setTitle('');
-      setPrompt('');
-      setShowForm(false);
+      const payload = buildSchedulePayload(schedule);
+      if (editingTaskId) {
+        await window.motusSeed.homeAutomationsUpdate(editingTaskId, {
+          title: title.trim(),
+          prompt: prompt.trim(),
+          kind: payload.kind,
+          cron_expr: payload.cron_expr,
+          run_at: payload.run_at,
+        });
+        toast.success('已更新定时任务');
+      } else {
+        await window.motusSeed.homeAutomationsCreate({
+          title: title.trim(),
+          prompt: prompt.trim(),
+          kind: payload.kind,
+          cron_expr: payload.cron_expr,
+          run_at: payload.run_at,
+        });
+        toast.success('已创建个人定时任务');
+      }
+      closeForm();
       await loadData();
       onChanged?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '创建定时任务失败');
+      toast.error(err instanceof Error ? err.message : editingTaskId ? '更新定时任务失败' : '创建定时任务失败');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleFormKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeForm();
     }
   };
 
@@ -164,6 +368,7 @@ export function AutomationsDrawer({
   const handleDelete = async (task: PersonalAutomationTask) => {
     try {
       await window.motusSeed.homeAutomationsDelete(task.id);
+      if (editingTaskId === task.id) closeForm();
       toast.success(`已删除「${task.title}」`);
       await loadData();
       onChanged?.();
@@ -177,9 +382,9 @@ export function AutomationsDrawer({
     try {
       const run = await window.motusSeed.homeAutomationsRunNow(task.id);
       if (run.status === 'heartbeat_ok') {
-        toast.success('巡检完成：无异常，保持静默（HEARTBEAT_OK）');
+        toast.success('巡检完成，一切正常，已保持静默');
       } else if (run.status === 'ok') {
-        toast.success('执行完成，结果已推送至「小黑」简报');
+        toast.success('执行完成，结果已推送到首页');
       } else if (run.status === 'error') {
         toast.error(run.error || '任务执行失败');
       }
@@ -192,52 +397,53 @@ export function AutomationsDrawer({
     }
   };
 
+  // Show only recent runs belonging to live tasks (never surface orphaned "已删除任务" rows)
+  const liveRuns = useMemo(() => {
+    const taskTitleById = new Map(tasks.map((item) => [item.id, item.title]));
+    return runs
+      .filter((run) => taskTitleById.has(run.task_id))
+      .slice(0, 5)
+      .map((run) => ({
+        run,
+        taskTitle: taskTitleById.get(run.task_id)!,
+      }));
+  }, [runs, tasks]);
+
+  const quietCrossesMidnight = proactive
+    ? proactive.policy.quiet_hours_start >= proactive.policy.quiet_hours_end
+    : true;
+
   return (
     <LiquidGlassPopover
       open={open}
       anchor={anchor}
-      width={412}
+      width={408}
       onClose={onClose}
-      ariaLabel="定时任务与心跳"
+      ariaLabel="定时任务与陪伴节奏"
       headerLeft={
         <>
           <Clock3 size={14} className="shrink-0 text-muted-foreground" />
           <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
             定时任务
           </span>
-          {tasks.length > 0 && (
-            <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground dark:bg-white/[0.1]">
-              {tasks.length}
-            </span>
-          )}
         </>
       }
       headerRight={
-        <div className="flex items-center gap-1">
-          {activeTab === 'tasks' && (
-            <button
-              type="button"
-              onClick={() => setShowForm((v) => !v)}
-              className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
-                showForm
-                  ? 'bg-foreground text-background'
-                  : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
-              }`}
-            >
-              <Plus size={12} />
-              <span>{showForm ? '收起' : '新建'}</span>
-            </button>
-          )}
+        activeTab === 'tasks' ? (
           <button
             type="button"
-            disabled={loading}
-            onClick={() => void loadData()}
-            aria-label="刷新定时任务"
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+            onClick={() => (showForm ? closeForm() : openCreateForm())}
+            aria-expanded={showForm}
+            className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
+              showForm
+                ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
+                : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+            }`}
           >
-            <RefreshCw size={12.5} className={loading ? 'animate-spin' : ''} />
+            {showForm ? <X size={11.5} /> : <Plus size={12} />}
+            <span>{showForm ? '取消' : '新建'}</span>
           </button>
-        </div>
+        ) : null
       }
       bodyClassName="p-0"
     >
@@ -246,21 +452,24 @@ export function AutomationsDrawer({
           <button
             type="button"
             onClick={() => setActiveTab('tasks')}
-            className={`rounded-md py-1 font-medium transition-colors ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1 font-medium transition-colors ${
               activeTab === 'tasks'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            巡检与提醒
+            <span>巡检与提醒</span>
+            {tasks.length > 0 && (
+              <span className="text-[10.5px] font-normal text-muted-foreground">{tasks.length}</span>
+            )}
           </button>
           <button
             type="button"
             onClick={() => {
               setActiveTab('rhythm');
-              setShowForm(false);
+              closeForm();
             }}
-            className={`inline-flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1 font-medium transition-colors ${
               activeTab === 'rhythm'
                 ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
@@ -282,7 +491,7 @@ export function AutomationsDrawer({
             </LiquidGlassSection>
           ) : (
             <>
-              {/* Morning Briefing */}
+              {/* Morning Briefing (collapses schedule controls when disabled) */}
               <LiquidGlassSection className="space-y-2.5 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -291,7 +500,7 @@ export function AutomationsDrawer({
                       <span>每日早报</span>
                     </div>
                     <p className="mt-0.5 mb-0 text-[11px] leading-relaxed text-muted-foreground">
-                      汇总今日待办、面聊截止、工作台风险及已连外部邮箱/日程，清朗时保持静默。
+                      汇总今日待办、面聊截止、工作台风险及已连外部邮箱/日程，无重要事项时保持静默。
                     </p>
                   </div>
                   <button
@@ -318,45 +527,48 @@ export function AutomationsDrawer({
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span>时间</span>
-                    <input
-                      type="time"
-                      value={proactive.policy.morning_briefing_time}
-                      disabled={savingPolicy}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          void updateProactive({ morning_briefing_time: e.target.value });
-                        }
-                      }}
-                      className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                    />
-                  </label>
-                  <div className="flex items-center gap-1">
-                    {[
-                      { label: '仅工作日', value: true },
-                      { label: '每天', value: false },
-                    ].map((opt) => (
-                      <button
-                        key={opt.label}
-                        type="button"
+                {proactive.policy.morning_briefing_enabled && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>时间</span>
+                      <input
+                        type="time"
+                        aria-label="每日早报时间"
+                        value={proactive.policy.morning_briefing_time}
                         disabled={savingPolicy}
-                        onClick={() => void updateProactive({ morning_briefing_weekdays_only: opt.value })}
-                        className={`rounded-md px-2 py-0.5 text-[11px] transition-colors ${
-                          proactive.policy.morning_briefing_weekdays_only === opt.value
-                            ? 'bg-foreground text-background'
-                            : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            void updateProactive({ morning_briefing_time: e.target.value });
+                          }
+                        }}
+                        className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
+                      />
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {[
+                        { label: '仅工作日', value: true },
+                        { label: '每天', value: false },
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          disabled={savingPolicy}
+                          onClick={() => void updateProactive({ morning_briefing_weekdays_only: opt.value })}
+                          className={`rounded-md px-2 py-0.5 text-[11px] transition-colors ${
+                            proactive.policy.morning_briefing_weekdays_only === opt.value
+                              ? 'bg-foreground text-background'
+                              : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </LiquidGlassSection>
 
-              {/* Quiet Hours & Anti-Fatigue */}
+              {/* Quiet Hours */}
               <LiquidGlassSection className="space-y-2.5 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -370,7 +582,7 @@ export function AutomationsDrawer({
                       )}
                     </div>
                     <p className="mt-0.5 mb-0 text-[11px] leading-relaxed text-muted-foreground">
-                      免打扰期间不弹桌面与外部消息，次日结束时顺延送达（如已处理则自动取消）。
+                      免打扰期间不弹桌面与外部消息，结束时自动顺延送达（如已处理则自动取消）。
                     </p>
                   </div>
                   <button
@@ -395,7 +607,7 @@ export function AutomationsDrawer({
                 </div>
 
                 {proactive.policy.quiet_hours_enabled && (
-                  <div className="space-y-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
+                  <div className="space-y-2.5 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.08]">
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                       <input
                         type="time"
@@ -407,7 +619,7 @@ export function AutomationsDrawer({
                         }}
                         className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
                       />
-                      <span>至次日</span>
+                      <span>{quietCrossesMidnight ? '至次日' : '至'}</span>
                       <input
                         type="time"
                         aria-label="免打扰结束时间"
@@ -419,63 +631,73 @@ export function AutomationsDrawer({
                         className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
                       />
                     </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={proactive.policy.urgent_breaks_quiet_hours}
+
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-foreground/85">
+                      <span>紧急事项仍可提醒</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-label="紧急事项仍可提醒"
+                        aria-checked={proactive.policy.urgent_breaks_quiet_hours}
                         disabled={savingPolicy}
-                        onChange={(e) =>
-                          void updateProactive({ urgent_breaks_quiet_hours: e.target.checked })
+                        onClick={() =>
+                          void updateProactive({
+                            urgent_breaks_quiet_hours: !proactive.policy.urgent_breaks_quiet_hours,
+                          })
                         }
-                        className="rounded"
-                      />
-                      <span>紧急（Urgent）事项允许突破免打扰</span>
-                    </label>
+                        className={`relative inline-flex h-[16px] w-7 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                          proactive.policy.urgent_breaks_quiet_hours ? 'bg-foreground' : 'bg-muted-foreground/30'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 transform rounded-full bg-background transition-transform ${
+                            proactive.policy.urgent_breaks_quiet_hours ? 'translate-x-[13px]' : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {proactive.deferred_push_count > 0 && (
+                      <p className="m-0 rounded-lg bg-indigo-500/8 px-2.5 py-1.5 text-[11px] text-indigo-700 dark:text-indigo-300">
+                        已暂存 {proactive.deferred_push_count} 条提醒，将在 {proactive.policy.quiet_hours_end} 顺延送达
+                      </p>
+                    )}
                   </div>
                 )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 text-[11px] text-muted-foreground dark:border-white/[0.08]">
-                  <span className="inline-flex items-center gap-1">
-                    <BellRing size={11.5} />
-                    同类冷却 {Math.round(proactive.policy.cooldown_minutes / 60)}h · 日上限 {proactive.policy.daily_push_cap} 条
-                  </span>
-                  <span className="font-mono text-[10.5px]">
-                    今日已推 {proactive.pushes_sent_today}
-                    {proactive.deferred_push_count > 0 ? ` · 延后 ${proactive.deferred_push_count}` : ''}
-                  </span>
-                </div>
               </LiquidGlassSection>
 
-              {/* External Push Targets */}
+              {/* External Push Targets (severity filter shown only when targets exist) */}
               <LiquidGlassSection className="space-y-2 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
                     <Send size={12.5} className="text-emerald-600 dark:text-emerald-400" />
                     <span>同步推送到手机 / 外部通道</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        { id: 'urgent', label: '仅紧急' },
-                        { id: 'high', label: '高优先+' },
-                        { id: 'normal', label: '全部' },
-                      ] as const
-                    ).map((lvl) => (
-                      <button
-                        key={lvl.id}
-                        type="button"
-                        disabled={savingPolicy}
-                        onClick={() => void updateProactive({ push_min_severity: lvl.id })}
-                        className={`rounded-md px-1.5 py-0.5 text-[10px] transition-colors ${
-                          proactive.policy.push_min_severity === lvl.id
-                            ? 'bg-foreground text-background'
-                            : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
-                        }`}
-                      >
-                        {lvl.label}
-                      </button>
-                    ))}
-                  </div>
+                  {proactive.targets.length > 0 && (
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'urgent', label: '仅紧急' },
+                          { id: 'high', label: '高优先+' },
+                          { id: 'normal', label: '全部' },
+                        ] as const
+                      ).map((lvl) => (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          disabled={savingPolicy}
+                          onClick={() => void updateProactive({ push_min_severity: lvl.id })}
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] transition-colors ${
+                            proactive.policy.push_min_severity === lvl.id
+                              ? 'bg-foreground text-background'
+                              : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {proactive.targets.length === 0 ? (
@@ -531,215 +753,305 @@ export function AutomationsDrawer({
           )}
         </div>
       ) : (
-      <div className="max-h-[min(500px,calc(100vh-140px))] space-y-2.5 overflow-y-auto p-3 text-xs">
-        {showForm && (
-          <LiquidGlassSection className="p-3">
-            <form onSubmit={(e) => void handleCreate(e)} className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="text-[12px] font-semibold text-foreground">新建巡检或提醒</span>
-                <div className="flex flex-wrap gap-1">
-                  {CRON_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => {
-                        setKind(preset.kind);
-                        setCronExpr(preset.cron);
-                      }}
-                      className="rounded-md bg-black/[0.04] px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-black/[0.08] hover:text-foreground dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="任务名称，例如：每周五延期订单汇总"
-                className="w-full rounded-lg border border-black/[0.08] bg-white/80 px-2.5 py-1.5 text-[12.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                required
-              />
-
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={kind}
-                  onChange={(e) => setKind(e.target.value as PersonalAutomationKind)}
-                  className="rounded-lg border border-black/[0.08] bg-white/80 px-2 py-1.5 text-[12px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                >
-                  <option value="cron">周期巡检（Cron）</option>
-                  <option value="heartbeat">低功耗静默心跳</option>
-                  <option value="once">一次性提醒</option>
-                </select>
-                {kind === 'once' ? (
-                  <input
-                    type="datetime-local"
-                    value={runAt}
-                    onChange={(e) => setRunAt(e.target.value)}
-                    className="rounded-lg border border-black/[0.08] bg-white/80 px-2 py-1.5 text-[12px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                    required
-                  />
-                ) : (
-                  <input
-                    type="text"
-                    value={cronExpr}
-                    onChange={(e) => setCronExpr(e.target.value)}
-                    placeholder="0 9 * * 1-5"
-                    className="rounded-lg border border-black/[0.08] bg-white/80 px-2 py-1.5 font-mono text-[12px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                    required
-                  />
-                )}
-              </div>
-
-              <textarea
-                rows={3}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="到点交给小黑执行的指令，无异常可回复 HEARTBEAT_OK 静默通过…"
-                className="w-full resize-none rounded-lg border border-black/[0.08] bg-white/80 px-2.5 py-1.5 text-[12px] leading-relaxed text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                required
-              />
-
-              <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="h-7 rounded-lg px-2.5 text-[11.5px] text-muted-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="h-7 rounded-lg bg-foreground px-3 text-[11.5px] font-medium text-background hover:opacity-90 disabled:opacity-50"
-                >
-                  {saving ? '保存中…' : '保存任务'}
-                </button>
-              </div>
-            </form>
-          </LiquidGlassSection>
-        )}
-
-        {loading && tasks.length === 0 ? (
-          <LiquidGlassSection className="py-7 text-center text-[12.5px] text-muted-foreground">
-            正在加载定时任务…
-          </LiquidGlassSection>
-        ) : tasks.length === 0 ? (
-          <LiquidGlassSection className="px-4 py-7 text-center">
-            <Sparkles size={18} className="mx-auto mb-2 text-muted-foreground/70" />
-            <p className="m-0 text-[13px] font-medium text-foreground">还没有个人定时任务</p>
-            <p className="mt-1 mb-0 text-[11.5px] leading-relaxed text-muted-foreground">
-              点右上角「新建」，或直接按住 Space 对小黑说：
-              <br />
-              “每周五下午 4 点帮我巡检所有延期订单”
-            </p>
-          </LiquidGlassSection>
-        ) : (
-          <div className="space-y-2">
-            {tasks.map((task) => {
-              const pill = statusPill(task.last_status);
-              const isRunning = runningId === task.id || task.last_status === 'running';
-              return (
-                <LiquidGlassSection
-                  key={task.id}
-                  className={`p-3 transition-opacity ${task.enabled ? '' : 'opacity-65'}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground dark:bg-white/[0.09]">
-                          {KIND_LABELS[task.kind]}
-                        </span>
-                        <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${pill.cls}`}>
-                          {pill.text}
-                        </span>
-                      </div>
-                      <h3 className="mt-1.5 mb-0 text-[13px] font-semibold text-foreground">
-                        {task.title}
-                      </h3>
-                      <p className="mt-0.5 mb-0 line-clamp-2 text-[11.5px] leading-relaxed text-muted-foreground">
-                        {task.prompt}
-                      </p>
+        <div className="max-h-[min(500px,calc(100vh-140px))] space-y-2.5 overflow-y-auto p-3 text-xs">
+          {showForm && (
+            <LiquidGlassSection className="p-3">
+              <form onSubmit={(e) => void handleSubmitForm(e)} className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[12px] font-semibold text-foreground">
+                    {editingTaskId ? '修改任务' : '新建提醒或巡检'}
+                  </span>
+                  {!editingTaskId && (
+                    <div className="flex flex-wrap gap-1">
+                      {QUICK_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            setSchedule((prev) => ({
+                              ...prev,
+                              ...preset.draft,
+                            }))
+                          }
+                          className="rounded-md bg-black/[0.045] px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:bg-black/[0.08] hover:text-foreground dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={task.enabled}
-                      onClick={() => void handleToggle(task)}
-                      className={`relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors ${
-                        task.enabled ? 'bg-foreground' : 'bg-muted-foreground/30'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-background transition-transform ${
-                          task.enabled ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  onKeyDown={handleFormKeyDown}
+                  placeholder="任务名称，例如：每周五查延期订单"
+                  className="w-full rounded-lg border border-black/[0.08] bg-white/85 px-2.5 py-1.5 text-[12.5px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                  required
+                />
+
+                {/* Human-friendly Frequency Pills (zero Cron jargon) */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: 'weekdays', label: '工作日' },
+                        { id: 'daily', label: '每天' },
+                        { id: 'weekly', label: '每周' },
+                        { id: 'interval', label: '每隔几小时' },
+                        { id: 'once', label: '仅一次' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setSchedule((prev) => ({
+                            ...prev,
+                            frequency: opt.id,
+                            customCron: null,
+                          }))
+                        }
+                        className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          schedule.frequency === opt.id && !schedule.customCron
+                            ? 'bg-foreground text-background'
+                            : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
                         }`}
-                      />
-                    </button>
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
 
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 text-[11px] text-muted-foreground dark:border-white/[0.08]">
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="truncate">
-                        计划：
-                        <span className="font-mono text-foreground/85">
-                          {task.kind === 'once' ? formatTimeShort(task.run_at) : task.cron_expr}
-                        </span>
-                        {task.enabled && task.next_run_at && (
-                          <span className="ml-2">下次：{formatTimeShort(task.next_run_at)}</span>
-                        )}
-                      </div>
-                      {task.last_summary && (
-                        <div className="line-clamp-1 text-[10.5px]">上次：{task.last_summary}</div>
-                      )}
-                      {task.last_error && (
-                        <div className="line-clamp-1 text-[10.5px] text-red-600 dark:text-red-400">
-                          错误：{task.last_error}
+                  {schedule.customCron ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.03] px-2.5 py-1.5 text-[11px] text-muted-foreground dark:bg-white/[0.05]">
+                      <span>保留原计划：{formatTaskScheduleHuman({ kind: 'cron', cron_expr: schedule.customCron, run_at: null })}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSchedule((prev) => ({ ...prev, customCron: null }))}
+                        className="text-foreground underline-offset-2 hover:underline"
+                      >
+                        改时间
+                      </button>
+                    </div>
+                  ) : schedule.frequency === 'once' ? (
+                    <input
+                      type="datetime-local"
+                      aria-label="提醒时间"
+                      value={schedule.runAtLocal}
+                      onChange={(e) => setSchedule((prev) => ({ ...prev, runAtLocal: e.target.value }))}
+                      onKeyDown={handleFormKeyDown}
+                      className="w-full rounded-lg border border-black/[0.08] bg-white/85 px-2.5 py-1.5 font-mono text-[12px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                      required
+                    />
+                  ) : schedule.frequency === 'interval' ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {INTERVAL_OPTIONS.map((hours) => (
+                        <button
+                          key={hours}
+                          type="button"
+                          onClick={() => setSchedule((prev) => ({ ...prev, intervalHours: hours }))}
+                          className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
+                            schedule.intervalHours === hours
+                              ? 'bg-foreground text-background'
+                              : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                          }`}
+                        >
+                          每 {hours} 小时
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {schedule.frequency === 'weekly' && (
+                        <div className="flex items-center gap-1">
+                          {WEEKDAY_OPTIONS.map((day) => (
+                            <button
+                              key={day.value}
+                              type="button"
+                              aria-label={day.label}
+                              onClick={() => setSchedule((prev) => ({ ...prev, weekday: day.value }))}
+                              className={`h-6 w-6 rounded-md text-[11px] font-medium transition-colors ${
+                                schedule.weekday === day.value
+                                  ? 'bg-foreground text-background'
+                                  : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                              }`}
+                            >
+                              {day.short}
+                            </button>
+                          ))}
                         </div>
                       )}
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span>时间</span>
+                        <input
+                          type="time"
+                          aria-label="执行时间"
+                          value={schedule.time}
+                          onChange={(e) => setSchedule((prev) => ({ ...prev, time: e.target.value }))}
+                          onKeyDown={handleFormKeyDown}
+                          className="rounded-md border border-black/[0.08] bg-white/85 px-2 py-0.5 font-mono text-[12px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                          required
+                        />
+                      </label>
                     </div>
+                  )}
+                </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={isRunning}
-                        onClick={() => void handleRunNow(task)}
-                        className="inline-flex h-6 items-center gap-1 rounded-md border border-black/[0.08] bg-white/70 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-white disabled:opacity-50 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
-                      >
-                        {isRunning ? <RefreshCw size={10} className="animate-spin" /> : <Play size={10} />}
-                        {isRunning ? '执行中' : '运行'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="删除任务"
-                        onClick={() => void handleDelete(task)}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-600"
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-                </LiquidGlassSection>
-              );
-            })}
-          </div>
-        )}
+                <textarea
+                  rows={3}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={handleFormKeyDown}
+                  placeholder="到点让小黑做什么？例如：帮我查一下延期订单，有异常就提醒我，没事保持安静"
+                  className="w-full resize-none rounded-lg border border-black/[0.08] bg-white/85 px-2.5 py-1.5 text-[12px] leading-relaxed text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                  required
+                />
 
-        {runs.length > 0 && (
-          <LiquidGlassSection className="p-2.5">
-            <div className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">最近执行记录</div>
-            <div className="space-y-1">
-              {runs.slice(0, 5).map((run) => {
-                const taskName = tasks.find((t) => t.id === run.task_id)?.title || '已删除任务';
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={closeForm}
+                    className="h-7 rounded-lg px-2.5 text-[11.5px] text-muted-foreground hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || !title.trim() || !prompt.trim()}
+                    className="h-7 rounded-lg bg-foreground px-3 text-[11.5px] font-medium text-background hover:opacity-90 disabled:opacity-40"
+                  >
+                    {saving ? '保存中…' : editingTaskId ? '保存修改' : '保存任务'}
+                  </button>
+                </div>
+              </form>
+            </LiquidGlassSection>
+          )}
+
+          {loading && tasks.length === 0 ? (
+            <LiquidGlassSection className="py-7 text-center text-[12.5px] text-muted-foreground">
+              正在加载定时任务…
+            </LiquidGlassSection>
+          ) : tasks.length === 0 ? (
+            <LiquidGlassSection className="px-4 py-8 text-center">
+              <Sparkles size={18} className="mx-auto mb-2 text-muted-foreground/70" />
+              <p className="m-0 text-[13px] font-medium text-foreground">还没有个人定时任务</p>
+              <p className="mt-1.5 mb-0 text-[11.5px] leading-relaxed text-muted-foreground">
+                点右上角「新建」，或直接按住 Space 对小黑说：
+                <br />
+                “每周五下午 4 点帮我巡检所有延期订单”
+              </p>
+            </LiquidGlassSection>
+          ) : (
+            <div className="space-y-2">
+              {tasks.map((task) => {
+                const pill = statusPill(task.last_status);
+                const isRunning = runningId === task.id || task.last_status === 'running';
+                const scheduleText = formatTaskScheduleHuman(task);
                 return (
+                  <LiquidGlassSection
+                    key={task.id}
+                    className={`group p-3 transition-opacity ${task.enabled ? '' : 'opacity-65'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground dark:bg-white/[0.09]">
+                            {scheduleText}
+                          </span>
+                          {pill && (
+                            <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${pill.cls}`}>
+                              {pill.text}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-1.5 mb-0 text-[13px] font-semibold text-foreground">
+                          {task.title}
+                        </h3>
+                        <p className="mt-0.5 mb-0 line-clamp-2 text-[11.5px] leading-relaxed text-muted-foreground">
+                          {task.prompt}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-label={`开关 ${task.title}`}
+                        aria-checked={task.enabled}
+                        onClick={() => void handleToggle(task)}
+                        className={`relative mt-0.5 inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors ${
+                          task.enabled ? 'bg-foreground' : 'bg-muted-foreground/30'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-background transition-transform ${
+                            task.enabled ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2 text-[11px] text-muted-foreground dark:border-white/[0.08]">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        {task.enabled && task.next_run_at && (
+                          <div className="truncate">下次 {formatTimeShort(task.next_run_at)}</div>
+                        )}
+                        {task.last_summary && (
+                          <div className="line-clamp-1 text-[10.5px]">上次：{task.last_summary}</div>
+                        )}
+                        {task.last_error && (
+                          <div className="line-clamp-1 text-[10.5px] text-red-600 dark:text-red-400">
+                            异常：{task.last_error}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => void handleRunNow(task)}
+                          className="inline-flex h-6 items-center gap-1 rounded-md border border-black/[0.08] bg-white/70 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-white disabled:opacity-50 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
+                        >
+                          {isRunning ? <RefreshCw size={10} className="animate-spin" /> : <Play size={10} />}
+                          {isRunning ? '执行中' : '运行'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="编辑任务"
+                          onClick={() => openEditForm(task)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                        >
+                          <Pencil size={11.5} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="删除任务"
+                          onClick={() => void handleDelete(task)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-600"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  </LiquidGlassSection>
+                );
+              })}
+            </div>
+          )}
+
+          {liveRuns.length > 0 && (
+            <LiquidGlassSection className="p-2.5">
+              <div className="mb-1.5 px-1 text-[11px] font-medium text-muted-foreground">最近执行记录</div>
+              <div className="space-y-1">
+                {liveRuns.map(({ run, taskTitle }) => (
                   <div
                     key={run.id}
                     className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.03] px-2.5 py-1.5 text-[11px] dark:bg-white/[0.04]"
                   >
                     <div className="min-w-0 flex-1 truncate">
-                      <span className="font-medium text-foreground">{taskName}</span>
+                      <span className="font-medium text-foreground">{taskTitle}</span>
                       {run.summary && (
                         <span className="ml-1.5 text-muted-foreground">· {run.summary}</span>
                       )}
@@ -748,12 +1060,11 @@ export function AutomationsDrawer({
                       {formatTimeShort(run.started_at)}
                     </span>
                   </div>
-                );
-              })}
-            </div>
-          </LiquidGlassSection>
-        )}
-      </div>
+                ))}
+              </div>
+            </LiquidGlassSection>
+          )}
+        </div>
       )}
     </LiquidGlassPopover>
   );

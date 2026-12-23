@@ -619,7 +619,11 @@ export class PersonalScheduler {
             .prepare('SELECT * FROM personal_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT ?')
             .all(taskId, limit)
         : this.db
-            .prepare('SELECT * FROM personal_task_runs ORDER BY started_at DESC LIMIT ?')
+            .prepare(
+              `SELECT r.* FROM personal_task_runs r
+               INNER JOIN personal_tasks t ON t.id = r.task_id
+               ORDER BY r.started_at DESC LIMIT ?`,
+            )
             .all(limit)
     ) as Array<Record<string, unknown>>;
     return rows.map((r) => ({
@@ -685,32 +689,34 @@ export class PersonalScheduler {
     if (!nextTitle) throw new Error('定时任务标题不能为空。');
     if (!nextPrompt) throw new Error('定时任务指令内容不能为空。');
 
+    const nextKind = patch.kind ?? existing.kind;
     const nextCron =
-      existing.kind === 'once'
+      nextKind === 'once'
         ? null
         : patch.cron_expr !== undefined
           ? (patch.cron_expr ?? '').trim() || null
           : existing.cron_expr;
     const nextRunAtStr =
-      existing.kind === 'once'
+      nextKind === 'once'
         ? patch.run_at !== undefined
           ? (patch.run_at ?? '').trim() || null
           : existing.run_at
         : null;
     const nextEnabled = patch.enabled !== undefined ? patch.enabled : existing.enabled;
 
-    const nextRunDate = validateSchedule(existing.kind, nextCron, nextRunAtStr);
+    const nextRunDate = validateSchedule(nextKind, nextCron, nextRunAtStr);
     const nowIso = new Date().toISOString();
 
     this.db
       .prepare(
         `UPDATE personal_tasks
-         SET title = ?, prompt = ?, cron_expr = ?, run_at = ?, enabled = ?, next_run_at = ?, updated_at = ?
+         SET title = ?, prompt = ?, kind = ?, cron_expr = ?, run_at = ?, enabled = ?, next_run_at = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
         nextTitle,
         nextPrompt,
+        nextKind,
         nextCron,
         nextRunAtStr,
         nextEnabled ? 1 : 0,
@@ -732,6 +738,7 @@ export class PersonalScheduler {
   deleteTask(taskId: string): { ok: true } {
     this.disarmTask(taskId);
     this.db.prepare('DELETE FROM personal_tasks WHERE id = ?').run(taskId);
+    this.db.prepare('DELETE FROM personal_task_runs WHERE task_id = ?').run(taskId);
     this.db.prepare("UPDATE personal_briefing_items SET status = 'dismissed' WHERE task_id = ?").run(taskId);
     this.options.onChanged?.();
     return { ok: true };
