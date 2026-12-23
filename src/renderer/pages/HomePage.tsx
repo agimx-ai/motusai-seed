@@ -962,7 +962,11 @@ export function HomePage({
       onDragOver={handleStageDragOver}
       onDragLeave={handleStageDragLeave}
       onDrop={handleStageDrop}
-      className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+      className={`relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden rounded-[12px] transition-[box-shadow,background-color] duration-200 ${
+        isDraggingFiles
+          ? 'bg-foreground/[0.015] shadow-[inset_0_0_0_1.5px_rgba(15,23,42,0.18)] dark:bg-white/[0.02] dark:shadow-[inset_0_0_0_1.5px_rgba(255,255,255,0.24)]'
+          : ''
+      }`}
     >
       {actionsContainer ? createPortal(headerUtilityActions, actionsContainer) : null}
 
@@ -975,14 +979,6 @@ export function HomePage({
         tabIndex={-1}
         aria-hidden="true"
       />
-
-      {/* Calm crisp drag-over aura around the Home stage (stays crisp without blurring Bloub) */}
-      {isDraggingFiles && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-3 z-10 rounded-[24px] border border-foreground/15 bg-foreground/[0.018] ring-1 ring-inset ring-black/[0.04] transition-opacity dark:border-white/20 dark:bg-white/[0.025] dark:ring-white/10"
-        />
-      )}
 
       {/* Borderless Calm Personal Agent Stage: single scroll container (locked viewport in reply mode so only the card body scrolls) */}
       <div
