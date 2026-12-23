@@ -1395,6 +1395,7 @@ export class SeedPluginHost {
                     'update_workmate_publish',
                     'update_copilot_model',
                     'get_current_user',
+                    'get_branding',
                     'list_org_models',
                     'get_ai_usage_summary',
                     'get_ai_usage_records',

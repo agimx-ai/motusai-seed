@@ -837,6 +837,7 @@ export default function App() {
           view={view}
           selectedNavigationKey={pluginRoute?.key}
           snapshot={snapshot}
+          resolvedTheme={resolvedTheme}
           loggingOut={busy === 'logout'}
           pluginUpdateCount={pluginUpdateCount + Number(obsidian.updateAvailable)}
           experienceTipCount={experienceTipCounts ? experienceTipCounts.articles + experienceTipCounts.my_submissions : undefined}

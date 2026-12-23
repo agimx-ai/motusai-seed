@@ -436,6 +436,15 @@ export type SeedDebugCatalogOrganization = {
   isMember?: boolean;
 };
 
+export type SeedEnterpriseClientBranding = {
+  mode: 'default' | 'text' | 'icon_text' | 'full_logo';
+  name: string;
+  logoUrl: string | null;
+  logoDarkUrl: string | null;
+  iconUrl: string | null;
+  iconDarkUrl: string | null;
+};
+
 export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
   whatsNew?: SeedWhatsNewState | null;
@@ -462,6 +471,7 @@ export type SeedSnapshot = {
   activeOrganizationId?: string | null;
   activeOrganization?: { id: string; name: string } | null;
   enterpriseCloudActive?: boolean;
+  enterpriseBranding?: SeedEnterpriseClientBranding | null;
   pluginCatalogStatus: 'loading' | 'ready' | 'error';
   pluginCatalogError?: string;
   pluginUpdates?: { running: boolean; result?: PluginUpdateResult };

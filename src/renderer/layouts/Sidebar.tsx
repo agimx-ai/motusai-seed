@@ -25,6 +25,7 @@ type SidebarProps = {
   view: View;
   selectedNavigationKey?: string;
   snapshot: SeedSnapshot;
+  resolvedTheme?: 'light' | 'dark';
   loggingOut: boolean;
   pluginUpdateCount: number;
   experienceTipCount?: number;
@@ -55,6 +56,7 @@ export function Sidebar({
   view,
   selectedNavigationKey,
   snapshot,
+  resolvedTheme = 'light',
   loggingOut,
   pluginUpdateCount,
   experienceTipCount,
@@ -84,6 +86,7 @@ export function Sidebar({
   const [orgSearch, setOrgSearch] = useState('');
   const [orgSubmenuPos, setOrgSubmenuPos] = useState<{ left: number; bottom: number } | null>(null);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const [failedBrandUrls, setFailedBrandUrls] = useState<Set<string>>(() => new Set());
   const [personalWallet, setPersonalWallet] = useState<{
     userId: string;
     available: number | null;
@@ -260,6 +263,35 @@ export function Sidebar({
   const appName = t('common.appName');
   const displayName = snapshot.user ? snapshot.user.displayName : appName;
   const avatar = snapshot.user?.avatarDataUrl;
+  const enterpriseBranding =
+    snapshot.enterpriseCloudActive &&
+    snapshot.enterpriseBranding &&
+    snapshot.enterpriseBranding.mode !== 'default'
+      ? snapshot.enterpriseBranding
+      : null;
+  const activeBrandLogoUrl = enterpriseBranding
+    ? resolvedTheme === 'dark'
+      ? enterpriseBranding.logoDarkUrl || enterpriseBranding.logoUrl
+      : enterpriseBranding.logoUrl
+    : null;
+  const activeBrandIconUrl = enterpriseBranding
+    ? resolvedTheme === 'dark'
+      ? enterpriseBranding.iconDarkUrl || enterpriseBranding.iconUrl
+      : enterpriseBranding.iconUrl
+    : null;
+  const usableBrandLogoUrl =
+    activeBrandLogoUrl && !failedBrandUrls.has(activeBrandLogoUrl) ? activeBrandLogoUrl : null;
+  const usableBrandIconUrl =
+    activeBrandIconUrl && !failedBrandUrls.has(activeBrandIconUrl) ? activeBrandIconUrl : null;
+  const enterpriseBrandName = enterpriseBranding?.name.trim() || appName;
+  const markBrandUrlFailed = (url: string) => {
+    setFailedBrandUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  };
 
   return (
     <aside
@@ -287,8 +319,30 @@ export function Sidebar({
         }}
       >
         <div className="mb-3 flex min-h-7 items-center gap-1.5 px-1.5">
-          <div className="min-w-0 flex-1 truncate font-display text-[15.5px] font-semibold leading-6 tracking-[-0.02em] text-foreground">
-            {appName}
+          <div className="flex min-w-0 flex-1 items-center gap-2 truncate font-display text-[15.5px] font-semibold leading-6 tracking-[-0.02em] text-foreground">
+            {!enterpriseBranding ? (
+              <span className="truncate">{appName}</span>
+            ) : enterpriseBranding.mode === 'full_logo' && usableBrandLogoUrl ? (
+              <img
+                src={usableBrandLogoUrl}
+                alt={enterpriseBrandName}
+                onError={() => markBrandUrlFailed(usableBrandLogoUrl)}
+                className="h-6 w-auto max-w-[164px] shrink-0 object-contain object-left"
+              />
+            ) : enterpriseBranding.mode === 'icon_text' && usableBrandIconUrl ? (
+              <>
+                <img
+                  src={usableBrandIconUrl}
+                  alt=""
+                  aria-hidden="true"
+                  onError={() => markBrandUrlFailed(usableBrandIconUrl)}
+                  className="size-5 shrink-0 rounded-[5px] object-contain"
+                />
+                <span className="truncate">{enterpriseBrandName}</span>
+              </>
+            ) : (
+              <span className="truncate">{enterpriseBrandName}</span>
+            )}
           </div>
           <div className="-mr-1.5 flex shrink-0 items-center gap-1">
             <SidebarNotificationBell

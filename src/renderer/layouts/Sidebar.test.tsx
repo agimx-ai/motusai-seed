@@ -392,3 +392,113 @@ describe('Sidebar organization switcher in account menu', () => {
     expect(screen.getByRole('menuitem', { name: /切换组织/ }).parentElement?.className).toContain('border-t');
   });
 });
+
+describe('Sidebar enterprise branding header', () => {
+  function mountWithBranding(options: {
+    enterpriseCloudActive?: boolean;
+    resolvedTheme?: 'light' | 'dark';
+    enterpriseBranding?: SeedSnapshot['enterpriseBranding'];
+  }) {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    Object.defineProperty(window, 'motusWindow', { configurable: true, value: { platform: 'darwin' } });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: { personalCreditWallet: vi.fn().mockResolvedValue({ available: 100, total: 100 }) },
+    });
+    return render(
+      <I18nextProvider i18n={i18n}>
+        <Sidebar
+          collapsed={false}
+          width={260}
+          view="workbench"
+          resolvedTheme={options.resolvedTheme ?? 'light'}
+          loggingOut={false}
+          pluginUpdateCount={0}
+          snapshot={{
+            user: { id: 'u-1', displayName: 'Yeuolir' },
+            platform: 'darwin',
+            update: { status: 'idle' },
+            enterpriseCloudActive: options.enterpriseCloudActive ?? false,
+            enterpriseBranding: options.enterpriseBranding ?? null,
+          } as SeedSnapshot}
+          onNavigate={vi.fn()}
+          onOpenPlugin={vi.fn()}
+          onShowPluginUpdates={vi.fn()}
+          onLogout={vi.fn()}
+          onDownloadUpdate={vi.fn()}
+          onInstallUpdate={vi.fn()}
+          onOpenPersonalWallet={vi.fn()}
+          onToggle={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+  }
+
+  it('ignores enterprise branding in personal mode and keeps default app name', () => {
+    mountWithBranding({
+      enterpriseCloudActive: false,
+      enterpriseBranding: {
+        mode: 'text',
+        name: '华南 AI',
+        logoUrl: null,
+        logoDarkUrl: null,
+        iconUrl: null,
+        iconDarkUrl: null,
+      },
+    });
+    expect(screen.getByText('MotusAI 小黑')).toBeTruthy();
+    expect(screen.queryByText('华南 AI')).toBeNull();
+  });
+
+  it('renders text, icon_text, and dark-mode full_logo in enterprise mode with error fallback', () => {
+    const textView = mountWithBranding({
+      enterpriseCloudActive: true,
+      enterpriseBranding: {
+        mode: 'text',
+        name: '华南 AI',
+        logoUrl: null,
+        logoDarkUrl: null,
+        iconUrl: null,
+        iconDarkUrl: null,
+      },
+    });
+    expect(screen.getByText('华南 AI')).toBeTruthy();
+    textView.unmount();
+
+    const iconView = mountWithBranding({
+      enterpriseCloudActive: true,
+      enterpriseBranding: {
+        mode: 'icon_text',
+        name: '一厂助手',
+        logoUrl: null,
+        logoDarkUrl: null,
+        iconUrl: 'https://edge.example.com/icon-light.png',
+        iconDarkUrl: 'https://edge.example.com/icon-dark.png',
+      },
+    });
+    const iconImg = iconView.container.querySelector('img[src="https://edge.example.com/icon-light.png"]');
+    expect(iconImg).toBeTruthy();
+    expect(screen.getByText('一厂助手')).toBeTruthy();
+    iconView.unmount();
+
+    const logoView = mountWithBranding({
+      enterpriseCloudActive: true,
+      resolvedTheme: 'dark',
+      enterpriseBranding: {
+        mode: 'full_logo',
+        name: '回退名称',
+        logoUrl: 'https://edge.example.com/logo-light.png',
+        logoDarkUrl: 'https://edge.example.com/logo-dark.png',
+        iconUrl: null,
+        iconDarkUrl: null,
+      },
+    });
+    const logoImg = logoView.container.querySelector('img[src="https://edge.example.com/logo-dark.png"]')!;
+    expect(logoImg).toBeTruthy();
+    expect(screen.queryByText('回退名称')).toBeNull();
+    // Simulate broken logo URL -> falls back to brand name text
+    fireEvent.error(logoImg);
+    expect(screen.getByText('回退名称')).toBeTruthy();
+  });
+});

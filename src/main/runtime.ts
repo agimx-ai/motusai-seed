@@ -48,6 +48,7 @@ import {
   SeedDebugCatalogOrganization,
   SeedDistribution,
   SeedDistributionEvent,
+  SeedEnterpriseClientBranding,
   SeedEvent,
   SeedInstalledPlugin,
   SeedLanguagePreference,
@@ -519,6 +520,9 @@ export class SeedRuntime {
   private readonly billedRelayStreams = new Map<string, string>();
   private readonly edgeModelProviders = new Map<string, string>();
   private readonly edgeRelayStreams = new Map<string, string>();
+  private enterpriseBranding: SeedEnterpriseClientBranding | null = null;
+  private enterpriseBrandingFetchedAt = 0;
+  private enterpriseBrandingInFlight: Promise<void> | null = null;
   private readonly capabilityCalls = new Map<string, AbortController>();
   private readonly sandboxCalls = new Map<string, AbortController>();
   private activeWorkbenchVoice: {
@@ -2119,7 +2123,10 @@ export class SeedRuntime {
         };
         await this.publishDevelopmentStatus();
       }
-      if (event.type === 'plugin.runtime.ready') return;
+      if (event.type === 'plugin.runtime.ready') {
+        void this.refreshEnterpriseBranding({ force: true });
+        return;
+      }
     }
     if (event.type === 'plugin.runtime.failed') {
       const plugin = this.installedPlugins.find((candidate) => candidate.id === event.packageId);
@@ -2340,6 +2347,7 @@ export class SeedRuntime {
       activeOrganizationId: this.activeOrganizationId ?? null,
       activeOrganization: this.resolveActiveOrganization(),
       enterpriseCloudActive: this.isEnterpriseCloudMode(),
+      enterpriseBranding: this.isEnterpriseCloudMode() ? this.enterpriseBranding : null,
       pluginCatalogStatus: this.pluginCatalogStatus,
       pluginUpdates: this.pluginUpdates?.snapshot(),
       ...(this.pluginCatalogError ? { pluginCatalogError: this.pluginCatalogError } : {}),
@@ -2561,6 +2569,8 @@ export class SeedRuntime {
     this.remotePluginCatalog = [];
     this.debugCatalogOrganizations = [];
     this.activeOrganizationId = null;
+    this.enterpriseBranding = null;
+    this.enterpriseBrandingFetchedAt = 0;
     this.userOwnOrganizationId = null;
     this.userOwnOrganizationProbedForUserId = null;
     await this.syncWorkbenchScope();
@@ -2918,6 +2928,7 @@ export class SeedRuntime {
   handleMainWindowFocused() {
     this.appAttention?.clearAttention();
     this.workbenchNotifications?.clearUnread();
+    void this.refreshEnterpriseBranding();
   }
 
   private activateMainWindow() {
@@ -4585,6 +4596,8 @@ export class SeedRuntime {
     const previousOrgId = this.activeOrganizationId ?? null;
     this.activeOrganizationId = nextId;
     this.workbenchDatasetCatalogCache = null;
+    this.enterpriseBranding = null;
+    this.enterpriseBrandingFetchedAt = 0;
     this.workbenchNotifications?.clear?.();
     await this.syncWorkbenchScope();
     try {
@@ -4615,6 +4628,7 @@ export class SeedRuntime {
     if (typeof this.syncWorkbenchBadgesBestEffort === 'function') {
       void this.syncWorkbenchBadgesBestEffort();
     }
+    void this.refreshEnterpriseBranding({ force: true });
   }
 
   private updatePluginsAfterStartup() {
@@ -7507,7 +7521,106 @@ export class SeedRuntime {
     return result;
   }
 
+  private sanitizeEnterpriseBrandUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml)(;[^,]*)?,/i.test(trimmed)) return trimmed;
+    return null;
+  }
+
+  private async refreshEnterpriseBranding(opts?: { force?: boolean }): Promise<void> {
+    if (typeof this.isEnterpriseCloudMode !== 'function') return;
+    if (!this.isEnterpriseCloudMode()) {
+      const hadValue = this.enterpriseBranding !== null;
+      this.enterpriseBranding = null;
+      this.enterpriseBrandingFetchedAt = 0;
+      if (hadValue && typeof this.publishSnapshot === 'function') {
+        await this.publishSnapshot().catch(() => undefined);
+      }
+      return;
+    }
+    if (!opts?.force && Date.now() - this.enterpriseBrandingFetchedAt < 15_000) {
+      return;
+    }
+    if (this.enterpriseBrandingInFlight && !opts?.force) {
+      return await this.enterpriseBrandingInFlight;
+    }
+    const provider =
+      typeof this.findEnterpriseConnectorPlugins === 'function'
+        ? this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+            this.pluginCapabilityCatalog
+              ?.capabilities(plugin)
+              .find((item) => item.id === 'workbench_cloud')
+              ?.methods.some((method) => method.name === 'get_branding'),
+          )
+        : undefined;
+    if (!provider || !this.connector) return;
+
+    const run = (async () => {
+      try {
+        const res = (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: provider.package_id,
+            capability: 'workbench_cloud',
+            method: 'get_branding',
+            arguments: {},
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as {
+          client_branding?: {
+            mode?: unknown;
+            name?: unknown;
+            logo_url?: unknown;
+            logo_dark_url?: unknown;
+            icon_url?: unknown;
+            icon_dark_url?: unknown;
+          } | null;
+        } | null;
+
+        this.enterpriseBrandingFetchedAt = Date.now();
+        const raw = res?.client_branding;
+        let next: SeedEnterpriseClientBranding | null = null;
+        if (raw && typeof raw === 'object') {
+          const mode =
+            raw.mode === 'text' || raw.mode === 'icon_text' || raw.mode === 'full_logo'
+              ? raw.mode
+              : 'default';
+          next = {
+            mode,
+            name: typeof raw.name === 'string' ? raw.name.trim() : '',
+            logoUrl: this.sanitizeEnterpriseBrandUrl(raw.logo_url),
+            logoDarkUrl: this.sanitizeEnterpriseBrandUrl(raw.logo_dark_url),
+            iconUrl: this.sanitizeEnterpriseBrandUrl(raw.icon_url),
+            iconDarkUrl: this.sanitizeEnterpriseBrandUrl(raw.icon_dark_url),
+          };
+        }
+        if (JSON.stringify(this.enterpriseBranding) !== JSON.stringify(next)) {
+          this.enterpriseBranding = next;
+          if (typeof this.publishSnapshot === 'function') {
+            await this.publishSnapshot().catch(() => undefined);
+          }
+        }
+      } catch {
+        // Keep existing cached branding if Edge branding fetch fails.
+      }
+    })();
+
+    this.enterpriseBrandingInFlight = run;
+    try {
+      await run;
+    } finally {
+      if (this.enterpriseBrandingInFlight === run) {
+        this.enterpriseBrandingInFlight = null;
+      }
+    }
+  }
+
   private async syncWorkbenchDataCatalogBestEffort(timeoutMs = 3500): Promise<void> {
+    void this.refreshEnterpriseBranding();
     if (!Array.isArray(this.runtimePlugins) || !this.pluginCapabilityCatalog) {
       return;
     }

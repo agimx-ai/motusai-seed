@@ -759,4 +759,86 @@ describe('Runtime Cloud relay', () => {
     });
     expect(cloudCredit.prepare).toHaveBeenCalledOnce();
   });
+
+  it('syncs enterprise client branding in Edge mode and forces null in personal mode', async () => {
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge.org-agimx',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.edge.org-agimx',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.3.0',
+      },
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [{ name: 'get_branding', risk: 'read' }],
+      },
+    ]);
+    const invokePluginCapability = vi.fn().mockResolvedValue({
+      factory_id: 'plant-a',
+      factory_name: '一厂 Edge',
+      client_branding: {
+        mode: 'icon_text',
+        name: '一厂 AI',
+        icon_url: 'https://edge.example.com/icon.png',
+        icon_dark_url: null,
+        logo_url: 'javascript:alert(1)',
+        logo_dark_url: null,
+      },
+    });
+    const publishSnapshot = vi.fn().mockResolvedValue(undefined);
+    const enterpriseRuntime = Object.assign(Object.create(SeedRuntime.prototype), {
+      pluginCapabilityCatalog: catalog,
+      isEnterpriseCloudMode: () => true,
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      publishSnapshot,
+      enterpriseBranding: null,
+      enterpriseBrandingFetchedAt: 0,
+      enterpriseBrandingInFlight: null,
+    });
+
+    await Reflect.get(enterpriseRuntime, 'refreshEnterpriseBranding').call(enterpriseRuntime, { force: true });
+    expect(invokePluginCapability).toHaveBeenCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({
+        provider_plugin_id: 'com.motusai.seed.edge.org-agimx',
+        capability: 'workbench_cloud',
+        method: 'get_branding',
+      }),
+      ['builtin.workbench'],
+    );
+    expect(enterpriseRuntime.enterpriseBranding).toEqual({
+      mode: 'icon_text',
+      name: '一厂 AI',
+      iconUrl: 'https://edge.example.com/icon.png',
+      iconDarkUrl: null,
+      logoUrl: null,
+      logoDarkUrl: null,
+    });
+    expect(publishSnapshot).toHaveBeenCalledTimes(1);
+
+    // Personal mode clears cached branding
+    enterpriseRuntime.isEnterpriseCloudMode = () => false;
+    await Reflect.get(enterpriseRuntime, 'refreshEnterpriseBranding').call(enterpriseRuntime, { force: true });
+    expect(enterpriseRuntime.enterpriseBranding).toBeNull();
+  });
 });

@@ -533,6 +533,7 @@ describe('class-only service lifecycle', () => {
   it('allows builtin.workbench to invoke Edge identity, usage, transcription, and web methods on workbench_cloud', async () => {
     const methods = [
       'get_current_user',
+      'get_branding',
       'get_ai_usage_summary',
       'get_ai_usage_records',
       'ai_speech_stream_start',
