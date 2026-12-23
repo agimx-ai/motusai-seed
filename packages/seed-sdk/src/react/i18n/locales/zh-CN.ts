@@ -32,6 +32,13 @@ export const zhCN = {
     thisMonth: '本月',
     clear: '清除',
   },
+  timePicker: {
+    placeholder: '选择时间',
+    hourLabel: '时',
+    minuteLabel: '分',
+    now: '此刻',
+    done: '完成',
+  },
   combobox: {
     placeholder: '请选择...',
     searchPlaceholder: '搜索选项...',
@@ -142,6 +149,7 @@ export type SeedUiTranslationMessages = {
     thisMonth: string;
     clear: string;
   };
+  timePicker: { [K in keyof typeof zhCN.timePicker]: string };
   combobox: { [K in keyof typeof zhCN.combobox]: string };
   dialog: { [K in keyof typeof zhCN.dialog]: string };
   alertDialog: { [K in keyof typeof zhCN.alertDialog]: string };

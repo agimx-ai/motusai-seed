@@ -262,4 +262,72 @@ describe('AutomationsDrawer UI', () => {
       });
     });
   });
+
+  it('uses SDK TimePicker and DatePicker instead of native time/datetime-local inputs across both tabs', async () => {
+    installMock([], [], {
+      ...baseProactive,
+      policy: { ...baseProactive.policy, morning_briefing_enabled: true },
+    });
+
+    const { container } = render(<AutomationsDrawer open onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('还没有个人定时任务')).toBeTruthy();
+    });
+
+    // Tasks tab create form: no native time or datetime-local inputs
+    fireEvent.click(screen.getByText('新建'));
+    expect(container.querySelector('input[type="time"]')).toBeNull();
+    expect(container.querySelector('input[type="datetime-local"]')).toBeNull();
+
+    // Clicking the execution time trigger opens the monochrome TimePicker popover
+    const execTimeTrigger = screen.getByLabelText('执行时间');
+    fireEvent.click(execTimeTrigger);
+
+    await waitFor(() => {
+      expect(screen.getByRole('group', { name: '时' })).toBeTruthy();
+      expect(screen.getByRole('group', { name: '分' })).toBeTruthy();
+    });
+
+    // Select 14:30 without closing the outer drawer
+    const hourGroup = screen.getByRole('group', { name: '时' });
+    const minuteGroup = screen.getByRole('group', { name: '分' });
+    fireEvent.click(hourGroup.querySelector('button[data-hour="14"]')!);
+    fireEvent.click(minuteGroup.querySelector('button[data-minute="30"]')!);
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+
+    expect(execTimeTrigger.textContent).toContain('14:30');
+
+    // Submit and verify expected cron payload
+    fireEvent.change(screen.getByPlaceholderText(/任务名称/), { target: { value: '下午巡检' } });
+    fireEvent.change(screen.getByPlaceholderText(/到点让小黑做什么/), { target: { value: '检查订单' } });
+    fireEvent.click(screen.getByText('保存任务'));
+
+    await waitFor(() => {
+      expect(createMock).toHaveBeenCalledWith({
+        title: '下午巡检',
+        prompt: '检查订单',
+        kind: 'cron',
+        cron_expr: '30 14 * * 1-5',
+        run_at: null,
+      });
+    });
+
+    // Switching to "仅一次" renders both DatePicker and TimePicker triggers
+    fireEvent.click(screen.getByText('新建'));
+    fireEvent.click(screen.getByText('仅一次'));
+    expect(container.querySelector('input[type="datetime-local"]')).toBeNull();
+    expect(screen.getByLabelText('提醒日期')).toBeTruthy();
+    expect(screen.getByLabelText('提醒时间')).toBeTruthy();
+
+    // Rhythm tab also has zero native time inputs
+    fireEvent.click(screen.getByText('陪伴节奏与推送'));
+    await waitFor(() => {
+      expect(screen.getByLabelText('每日早报时间')).toBeTruthy();
+      expect(screen.getByLabelText('免打扰开始时间')).toBeTruthy();
+      expect(screen.getByLabelText('免打扰结束时间')).toBeTruthy();
+    });
+    expect(container.querySelector('input[type="time"]')).toBeNull();
+    expect(container.querySelector('input[type="datetime-local"]')).toBeNull();
+  });
 });

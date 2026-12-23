@@ -68,6 +68,9 @@ export {
   TabsList,
   TabsTrigger,
   Textarea,
+  TimePicker,
+  formatTimeValue,
+  parseTimeValue,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -91,6 +94,7 @@ export {
   type SwitchProps,
   type TabsListSize,
   type TabsListVariant,
+  type TimePickerProps,
 } from './primitives/index';
 export {
   BarChart,

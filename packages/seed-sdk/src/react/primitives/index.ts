@@ -71,5 +71,11 @@ export {
   type TabsListVariant,
 } from './tabs';
 export { Textarea } from './textarea';
+export {
+  TimePicker,
+  formatTimeValue,
+  parseTimeValue,
+  type TimePickerProps,
+} from './time-picker';
 export { Tooltip, TooltipContent, TooltipProvider, TooltipRoot, TooltipTrigger } from './tooltip';
 export { cn } from './utils';

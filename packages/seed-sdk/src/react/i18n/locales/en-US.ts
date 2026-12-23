@@ -34,6 +34,13 @@ export const enUS: SeedUiTranslationMessages = {
     thisMonth: 'This month',
     clear: 'Clear',
   },
+  timePicker: {
+    placeholder: 'Select time',
+    hourLabel: 'Hr',
+    minuteLabel: 'Min',
+    now: 'Now',
+    done: 'Done',
+  },
   combobox: {
     placeholder: 'Select...',
     searchPlaceholder: 'Search options...',

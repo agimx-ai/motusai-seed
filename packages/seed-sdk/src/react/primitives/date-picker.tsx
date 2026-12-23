@@ -116,6 +116,7 @@ export type DatePickerProps = {
   clearable?: boolean;
   disabled?: boolean;
   size?: 'default' | 'sm' | 'xs';
+  ariaLabel?: string;
   className?: string;
 };
 
@@ -131,6 +132,7 @@ export function DatePicker({
   clearable = true,
   disabled = false,
   size = 'default',
+  ariaLabel,
   className,
 }: DatePickerProps) {
   const { t, tList } = useSeedUiI18n();
@@ -188,6 +190,7 @@ export function DatePicker({
         <button
           type="button"
           data-slot="date-picker-trigger"
+          aria-label={ariaLabel}
           disabled={disabled}
           className={cn(
             'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none',

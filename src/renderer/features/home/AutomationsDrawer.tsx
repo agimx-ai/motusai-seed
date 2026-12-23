@@ -1,6 +1,7 @@
 import { Clock3, Moon, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
+import { DatePicker, TimePicker } from '@motus-ai/seed-sdk/react';
 import type {
   PersonalAutomationKind,
   PersonalAutomationRun,
@@ -50,6 +51,16 @@ function defaultRunAtLocal(): string {
   next.setMinutes(0, 0, 0);
   next.setHours(next.getHours() + 1);
   return toDatetimeLocalValue(next);
+}
+
+function splitDatetimeLocal(value: string): { date: string; time: string } {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(value.trim());
+  if (match) {
+    return { date: match[1]!, time: match[2]! };
+  }
+  const fallback = defaultRunAtLocal();
+  const [date = '', time = '09:00'] = fallback.split('T');
+  return { date, time };
 }
 
 function createDefaultDraft(): ScheduleDraft {
@@ -413,12 +424,12 @@ export function AutomationsDrawer({
       anchor={anchor}
       width={408}
       onClose={onClose}
-      ariaLabel="定时任务与陪伴节奏"
+      ariaLabel="提醒与节奏"
       headerLeft={
         <>
           <Clock3 size={14} className="shrink-0 text-muted-foreground" />
           <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-            定时任务
+            提醒与节奏
           </span>
         </>
       }
@@ -522,22 +533,7 @@ export function AutomationsDrawer({
                 </div>
 
                 {proactive.policy.morning_briefing_enabled && (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span>时间</span>
-                      <input
-                        type="time"
-                        aria-label="每日早报时间"
-                        value={proactive.policy.morning_briefing_time}
-                        disabled={savingPolicy}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            void updateProactive({ morning_briefing_time: e.target.value });
-                          }
-                        }}
-                        className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                      />
-                    </label>
+                  <div className="flex items-center justify-between gap-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
                     <div className="flex items-center gap-1">
                       {[
                         { label: '仅工作日', value: true },
@@ -558,6 +554,18 @@ export function AutomationsDrawer({
                         </button>
                       ))}
                     </div>
+                    <TimePicker
+                      size="xs"
+                      ariaLabel="每日早报时间"
+                      value={proactive.policy.morning_briefing_time}
+                      disabled={savingPolicy}
+                      onValueChange={(next) => {
+                        if (next) {
+                          void updateProactive({ morning_briefing_time: next });
+                        }
+                      }}
+                      className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                    />
                   </div>
                 )}
               </LiquidGlassSection>
@@ -602,28 +610,31 @@ export function AutomationsDrawer({
 
                 {proactive.policy.quiet_hours_enabled && (
                   <div className="space-y-2.5 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.08]">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                      <input
-                        type="time"
-                        aria-label="免打扰开始时间"
-                        value={proactive.policy.quiet_hours_start}
-                        disabled={savingPolicy}
-                        onChange={(e) => {
-                          if (e.target.value) void updateProactive({ quiet_hours_start: e.target.value });
-                        }}
-                        className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                      />
-                      <span>{quietCrossesMidnight ? '至次日' : '至'}</span>
-                      <input
-                        type="time"
-                        aria-label="免打扰结束时间"
-                        value={proactive.policy.quiet_hours_end}
-                        disabled={savingPolicy}
-                        onChange={(e) => {
-                          if (e.target.value) void updateProactive({ quiet_hours_end: e.target.value });
-                        }}
-                        className="rounded-md border border-black/[0.08] bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
-                      />
+                    <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="text-foreground/85">生效时段</span>
+                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <TimePicker
+                          size="xs"
+                          ariaLabel="免打扰开始时间"
+                          value={proactive.policy.quiet_hours_start}
+                          disabled={savingPolicy}
+                          onValueChange={(next) => {
+                            if (next) void updateProactive({ quiet_hours_start: next });
+                          }}
+                          className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                        />
+                        <span>{quietCrossesMidnight ? '至次日' : '至'}</span>
+                        <TimePicker
+                          size="xs"
+                          ariaLabel="免打扰结束时间"
+                          value={proactive.policy.quiet_hours_end}
+                          disabled={savingPolicy}
+                          onValueChange={(next) => {
+                            if (next) void updateProactive({ quiet_hours_end: next });
+                          }}
+                          className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                        />
+                      </div>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-[11.5px] text-foreground/85">
@@ -812,65 +823,101 @@ export function AutomationsDrawer({
                       </button>
                     </div>
                   ) : schedule.frequency === 'once' ? (
-                    <input
-                      type="datetime-local"
-                      aria-label="提醒时间"
-                      value={schedule.runAtLocal}
-                      onChange={(e) => setSchedule((prev) => ({ ...prev, runAtLocal: e.target.value }))}
-                      onKeyDown={handleFormKeyDown}
-                      className="w-full rounded-lg border border-black/[0.08] bg-white/85 px-2.5 py-1.5 font-mono text-[12px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                      required
-                    />
+                    (() => {
+                      const { date, time } = splitDatetimeLocal(schedule.runAtLocal);
+                      return (
+                        <div className="flex items-center gap-2">
+                          <DatePicker
+                            size="xs"
+                            clearable={false}
+                            ariaLabel="提醒日期"
+                            value={date}
+                            onValueChange={(nextDate) => {
+                              if (!nextDate) return;
+                              setSchedule((prev) => ({
+                                ...prev,
+                                runAtLocal: `${nextDate}T${splitDatetimeLocal(prev.runAtLocal).time}`,
+                              }));
+                            }}
+                            className="min-w-0 flex-1 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                          />
+                          <TimePicker
+                            size="xs"
+                            ariaLabel="提醒时间"
+                            value={time}
+                            onValueChange={(nextTime) => {
+                              if (!nextTime) return;
+                              setSchedule((prev) => ({
+                                ...prev,
+                                runAtLocal: `${splitDatetimeLocal(prev.runAtLocal).date}T${nextTime}`,
+                              }));
+                            }}
+                            className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                          />
+                        </div>
+                      );
+                    })()
                   ) : schedule.frequency === 'interval' ? (
-                    <div className="flex flex-wrap items-center gap-1">
-                      {INTERVAL_OPTIONS.map((hours) => (
-                        <button
-                          key={hours}
-                          type="button"
-                          onClick={() => setSchedule((prev) => ({ ...prev, intervalHours: hours }))}
-                          className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
-                            schedule.intervalHours === hours
-                              ? 'bg-foreground text-background'
-                              : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
-                          }`}
-                        >
-                          每 {hours} 小时
-                        </button>
-                      ))}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground">执行间隔</span>
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        {INTERVAL_OPTIONS.map((hours) => (
+                          <button
+                            key={hours}
+                            type="button"
+                            onClick={() => setSchedule((prev) => ({ ...prev, intervalHours: hours }))}
+                            className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
+                              schedule.intervalHours === hours
+                                ? 'bg-foreground text-background'
+                                : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                            }`}
+                          >
+                            每 {hours} 小时
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : schedule.frequency === 'weekly' ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        {WEEKDAY_OPTIONS.map((day) => (
+                          <button
+                            key={day.value}
+                            type="button"
+                            aria-label={day.label}
+                            onClick={() => setSchedule((prev) => ({ ...prev, weekday: day.value }))}
+                            className={`h-6 w-6 rounded-md text-[11px] font-medium transition-colors ${
+                              schedule.weekday === day.value
+                                ? 'bg-foreground text-background'
+                                : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                            }`}
+                          >
+                            {day.short}
+                          </button>
+                        ))}
+                      </div>
+                      <TimePicker
+                        size="xs"
+                        ariaLabel="执行时间"
+                        value={schedule.time}
+                        onValueChange={(next) => {
+                          if (next) setSchedule((prev) => ({ ...prev, time: next }));
+                        }}
+                        className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                      />
                     </div>
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {schedule.frequency === 'weekly' && (
-                        <div className="flex items-center gap-1">
-                          {WEEKDAY_OPTIONS.map((day) => (
-                            <button
-                              key={day.value}
-                              type="button"
-                              aria-label={day.label}
-                              onClick={() => setSchedule((prev) => ({ ...prev, weekday: day.value }))}
-                              className={`h-6 w-6 rounded-md text-[11px] font-medium transition-colors ${
-                                schedule.weekday === day.value
-                                  ? 'bg-foreground text-background'
-                                  : 'bg-black/[0.045] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
-                              }`}
-                            >
-                              {day.short}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span>时间</span>
-                        <input
-                          type="time"
-                          aria-label="执行时间"
-                          value={schedule.time}
-                          onChange={(e) => setSchedule((prev) => ({ ...prev, time: e.target.value }))}
-                          onKeyDown={handleFormKeyDown}
-                          className="rounded-md border border-black/[0.08] bg-white/85 px-2 py-0.5 font-mono text-[12px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                          required
-                        />
-                      </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground">执行时间</span>
+                      <TimePicker
+                        size="xs"
+                        ariaLabel="执行时间"
+                        value={schedule.time}
+                        onValueChange={(next) => {
+                          if (next) setSchedule((prev) => ({ ...prev, time: next }));
+                        }}
+                        className="w-[88px] shrink-0 rounded-lg border-black/[0.08] bg-white/85 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                      />
                     </div>
                   )}
                 </div>
