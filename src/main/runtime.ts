@@ -2691,6 +2691,24 @@ export class SeedRuntime {
     return this.store.preventSystemSleep();
   }
 
+  warnBeforeQuitting() {
+    return this.store.warnBeforeQuitting();
+  }
+
+  async setWarnBeforeQuitting(enabled: boolean) {
+    await this.store.setWarnBeforeQuitting(enabled);
+    return this.store.warnBeforeQuitting();
+  }
+
+  getAppearance() {
+    return this.pluginViewAppearance();
+  }
+
+  isRecordingActive() {
+    const audioState = this.audioSnapshot().state;
+    return this.meetingManager.isRecordingActive() || audioState === 'recording' || audioState === 'paused';
+  }
+
   async setTelemetryEnabled(enabled: boolean) {
     await this.store.setTelemetryEnabled(enabled);
     await this.store.auditSystem(

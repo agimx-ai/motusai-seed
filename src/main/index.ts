@@ -9,8 +9,11 @@ import { buildConfig } from '../shared/build-config.generated'
 import { ipcChannels, type SeedAppNavigationTarget, type SeedLanguagePreference } from '../shared/contracts'
 import { registerIpc } from './ipc'
 import { nativeMenuMessages } from './i18n/native-menu'
+import { resolveSeedLocale } from './i18n/locale'
 import { textContextMenu } from './app/text-context-menu'
 import { buildMacApplicationMenuTemplate } from './app/application-menu'
+import { HoldToQuitController, isCommandQKeyDown, shouldCancelHoldOnInput } from './app/hold-to-quit'
+import { QuitConfirmHudWindow } from './app/quit-confirm-hud'
 import { buildTrayMenuTemplate, resolveTrayIconAsset, type TrayIconAssetFileName } from './app/tray-menu'
 import { SeedRuntime } from './runtime'
 import { parseSeedAppFilePath, parseSeedDeepLink, seedAppNavigationFromArguments, seedDeepLinkFromArguments } from './app/deep-link'
@@ -56,6 +59,9 @@ let quitting = false
 let runtime: SeedRuntime | null = null
 let diagnostics: ObservationStore | null = null
 let languagePreference: SeedLanguagePreference = 'system'
+let warnBeforeQuitting = true
+let holdToQuit: HoldToQuitController | null = null
+let quitConfirmHud: QuitConfirmHudWindow | null = null
 let shutdownComplete = false
 let shutdownPromise: Promise<void> | null = null
 let pendingNavigation = seedDeepLinkFromArguments(process.argv) ?? seedAppNavigationFromArguments(process.argv)
@@ -178,7 +184,23 @@ function createWindow() {
     const items = textContextMenu(params, nativeMenuMessages(languagePreference))
     if (items.length) Menu.buildFromTemplate(items).popup({ window })
   })
-  if (process.platform !== 'darwin') {
+  if (process.platform === 'darwin') {
+    window.webContents.on('before-input-event', (event, input) => {
+      if (!warnBeforeQuitting) return
+      if (isCommandQKeyDown(input)) {
+        event.preventDefault()
+        ensureHoldToQuit()?.handlePress({ source: 'input', isAutoRepeat: input.isAutoRepeat })
+        return
+      }
+      if (holdToQuit && holdToQuit.getState().phase === 'holding') {
+        const action = shouldCancelHoldOnInput(input)
+        if (action === 'release') holdToQuit.handleRelease()
+        else if (action === 'cancel') holdToQuit.cancel()
+      }
+    })
+    window.on('blur', () => holdToQuit?.cancel())
+    window.on('hide', () => holdToQuit?.cancel())
+  } else {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.control && input.shift && !input.alt && !input.meta && input.key.toLowerCase() === 'i') {
         event.preventDefault()
@@ -280,6 +302,59 @@ function createTray() {
   }
 }
 
+function quitNow() {
+  quitting = true
+  app.quit()
+}
+
+function readMacKeyRepeatDefaults(): { initialKeyRepeatTicks?: number; keyRepeatTicks?: number } {
+  if (process.platform !== 'darwin') return {}
+  try {
+    return {
+      initialKeyRepeatTicks: systemPreferences.getUserDefault('InitialKeyRepeat', 'integer'),
+      keyRepeatTicks: systemPreferences.getUserDefault('KeyRepeat', 'integer'),
+    }
+  } catch {
+    return {}
+  }
+}
+
+function ensureHoldToQuit(): HoldToQuitController | null {
+  if (process.platform !== 'darwin') return null
+  quitConfirmHud ??= new QuitConfirmHudWindow(() => mainWindow)
+  holdToQuit ??= new HoldToQuitController({
+    enabled: warnBeforeQuitting,
+    readMacKeyRepeatDefaults,
+    onStateChange: (state) => {
+      const appearance = runtime?.getAppearance() ?? {
+        locale: resolveSeedLocale(languagePreference),
+        theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+      }
+      const messages = nativeMenuMessages(languagePreference)
+      quitConfirmHud?.update({
+        visible: state.visible,
+        phase: state.phase,
+        mode: state.mode,
+        holdDurationMs: state.holdDurationMs,
+        elapsedMs: state.startedAt ? Math.max(0, Date.now() - state.startedAt) : 0,
+        sequence: state.sequence,
+        theme: appearance.theme,
+        locale: appearance.locale,
+        displayName: messages.appName,
+        recordingActive: runtime?.isRecordingActive() ?? false,
+      })
+    },
+    onConfirmQuit: () => quitNow(),
+  })
+  return holdToQuit
+}
+
+function setWarnBeforeQuittingPreference(enabled: boolean) {
+  warnBeforeQuitting = enabled
+  holdToQuit?.setEnabled(enabled)
+  createApplicationMenu()
+}
+
 function createApplicationMenu() {
   const isMac = process.platform === 'darwin'
   const displayName = isMac ? nativeMenuMessages('system').appName : buildConfig.appName
@@ -296,6 +371,20 @@ function createApplicationMenu() {
         displayName,
         menuSymbol: (name) =>
           typeof nativeImage.createMenuSymbol === 'function' ? nativeImage.createMenuSymbol(name) : undefined,
+        warnBeforeQuitting,
+        onToggleWarnBeforeQuitting: (enabled) => {
+          setWarnBeforeQuittingPreference(enabled)
+          void runtime?.setWarnBeforeQuitting(enabled).catch((error) => {
+            console.error('Failed to persist warnBeforeQuitting preference', error)
+          })
+        },
+        onQuit: ({ triggeredByAccelerator }) => {
+          if (!triggeredByAccelerator || !warnBeforeQuitting) {
+            quitNow()
+            return
+          }
+          ensureHoldToQuit()?.handlePress({ source: 'menu', isAutoRepeat: false })
+        },
         onOpenShortcuts: () => handleNavigationRequest({ destination: 'shortcuts' }),
         onOpenActivity: () => handleNavigationRequest({ destination: 'activity' }),
         onUploadDiagnosticPackage: () => handleNavigationRequest({ destination: 'diagnostics', action: 'upload' }),
@@ -420,6 +509,9 @@ function bootPrimaryInstance() {
     runtime = new SeedRuntime(() => mainWindow, setLanguagePreference, () => { quitting = true }, updateTrayMenu, store)
     registerIpc(runtime)
     await runtime.initialize()
+    if (process.platform === 'darwin') {
+      setWarnBeforeQuittingPreference(runtime.warnBeforeQuitting())
+    }
     powerMonitor.on('resume', () => runtime?.handleSystemResume())
     if (pendingOAuthCallback) {
       const callback = pendingOAuthCallback
@@ -435,6 +527,10 @@ function bootPrimaryInstance() {
 
   app.on('before-quit', (event) => {
     quitting = true
+    holdToQuit?.dispose()
+    holdToQuit = null
+    quitConfirmHud?.destroy()
+    quitConfirmHud = null
     if (shutdownComplete) return
     event.preventDefault()
     flushMainWindowState?.()

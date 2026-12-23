@@ -5,6 +5,9 @@ export type BuildMacApplicationMenuInput = {
   messages: NativeMenuMessages;
   displayName: string;
   menuSymbol?: (name: string) => NativeImage | undefined;
+  warnBeforeQuitting?: boolean;
+  onToggleWarnBeforeQuitting?: (enabled: boolean) => void;
+  onQuit?: (context: { triggeredByAccelerator: boolean }) => void;
   onOpenShortcuts: () => void;
   onOpenActivity: () => void;
   onUploadDiagnosticPackage: () => void;
@@ -23,6 +26,30 @@ export function buildMacApplicationMenuTemplate(
     return icon ? { icon } : {};
   };
 
+  const quitMenuItem: MenuItemConstructorOptions = input.onQuit
+    ? {
+        label: nativeMenuLabel(messages.quitApp, displayName),
+        accelerator: 'Command+Q',
+        click: (_menuItem, _browserWindow, event) => {
+          input.onQuit?.({ triggeredByAccelerator: Boolean(event?.triggeredByAccelerator) });
+        },
+      }
+    : { role: 'quit', label: nativeMenuLabel(messages.quitApp, displayName) };
+
+  const warnBeforeQuittingItems: MenuItemConstructorOptions[] = input.onToggleWarnBeforeQuitting
+    ? [
+        {
+          type: 'checkbox',
+          label: messages.warnBeforeQuitting,
+          checked: input.warnBeforeQuitting ?? true,
+          click: (menuItem) => {
+            input.onToggleWarnBeforeQuitting?.(Boolean(menuItem.checked));
+          },
+        },
+        { type: 'separator' },
+      ]
+    : [];
+
   return [
     {
       label: displayName,
@@ -33,7 +60,8 @@ export function buildMacApplicationMenuTemplate(
         { role: 'hideOthers', label: messages.hideOthers },
         { role: 'unhide', label: messages.showAll },
         { type: 'separator' },
-        { role: 'quit', label: nativeMenuLabel(messages.quitApp, displayName) },
+        ...warnBeforeQuittingItems,
+        quitMenuItem,
       ],
     },
     {

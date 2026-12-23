@@ -82,4 +82,36 @@ describe('macOS application menu', () => {
     ]);
     expect('icon' in (submenu[0] ?? {})).toBe(false);
   });
+
+  it('includes Hold ⌘Q to Quit checkbox and distinguishes accelerator vs mouse click on Quit', () => {
+    const messages = nativeMenuMessages('zh-CN');
+    const onToggleWarnBeforeQuitting = vi.fn();
+    const onQuit = vi.fn();
+
+    const template = buildMacApplicationMenuTemplate({
+      messages,
+      displayName: 'MotusAI 小黑',
+      warnBeforeQuitting: true,
+      onToggleWarnBeforeQuitting,
+      onQuit,
+      onOpenShortcuts: vi.fn(),
+      onOpenActivity: vi.fn(),
+      onUploadDiagnosticPackage: vi.fn(),
+      onExportDiagnosticPackage: vi.fn(),
+    });
+
+    const appSubmenu = Array.isArray(template[0]?.submenu) ? template[0].submenu : [];
+    const warnItem = appSubmenu.find((item) => item.label === '长按 ⌘Q 退出');
+    expect(warnItem?.type).toBe('checkbox');
+    expect(warnItem?.checked).toBe(true);
+    warnItem?.click?.({ checked: false } as never, undefined, {} as never);
+    expect(onToggleWarnBeforeQuitting).toHaveBeenCalledWith(false);
+
+    const quitItem = appSubmenu.find((item) => item.label === '退出 MotusAI 小黑');
+    expect(quitItem?.accelerator).toBe('Command+Q');
+    quitItem?.click?.({} as never, undefined, { triggeredByAccelerator: true } as never);
+    quitItem?.click?.({} as never, undefined, { triggeredByAccelerator: false } as never);
+    expect(onQuit).toHaveBeenNthCalledWith(1, { triggeredByAccelerator: true });
+    expect(onQuit).toHaveBeenNthCalledWith(2, { triggeredByAccelerator: false });
+  });
 });

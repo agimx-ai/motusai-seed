@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Seed Quit Confirmation</title>
+    <style>
+      :root {
+        --hud-bg: rgba(255, 255, 255, 0.94);
+        --hud-border: rgba(10, 10, 12, 0.1);
+        --hud-shadow: 0 12px 32px rgba(10, 10, 12, 0.14), 0 2px 6px rgba(10, 10, 12, 0.06);
+        --hud-text: #0a0a0c;
+        --hud-muted: rgba(10, 10, 12, 0.58);
+        --hud-kbd-bg: rgba(10, 10, 12, 0.065);
+        --hud-kbd-border: rgba(10, 10, 12, 0.1);
+        --hud-kbd-shadow: inset 0 -1px 0 rgba(10, 10, 12, 0.08);
+        --hud-ring-track: rgba(10, 10, 12, 0.11);
+        --hud-ring-fill: #0a0a0c;
+        --hud-bloub-body: #0a0a0c;
+        --hud-bloub-eye: #f9f9f9;
+        --hud-recording-dot: #ef4444;
+      }
+
+      :root[data-theme='dark'] {
+        --hud-bg: rgba(28, 28, 32, 0.92);
+        --hud-border: rgba(255, 255, 255, 0.14);
+        --hud-shadow: 0 14px 38px rgba(0, 0, 0, 0.54), 0 2px 8px rgba(0, 0, 0, 0.32);
+        --hud-text: #f5f5f7;
+        --hud-muted: rgba(245, 245, 247, 0.62);
+        --hud-kbd-bg: rgba(255, 255, 255, 0.11);
+        --hud-kbd-border: rgba(255, 255, 255, 0.15);
+        --hud-kbd-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+        --hud-ring-track: rgba(255, 255, 255, 0.16);
+        --hud-ring-fill: #f5f5f7;
+        --hud-bloub-body: #f5f5f7;
+        --hud-bloub-eye: #0a0a0c;
+        --hud-recording-dot: #f87171;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
+        pointer-events: none;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .stage {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        padding: 24px;
+      }
+
+      .hud {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 54px;
+        max-width: 100%;
+        padding: 10px 20px 10px 12px;
+        border-radius: 999px;
+        border: 1px solid var(--hud-border);
+        background: var(--hud-bg);
+        box-shadow: var(--hud-shadow);
+        backdrop-filter: blur(24px) saturate(180%);
+        -webkit-backdrop-filter: blur(24px) saturate(180%);
+        color: var(--hud-text);
+        opacity: 0;
+        transform: translateY(4px) scale(0.96);
+        transition:
+          opacity 140ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .hud.has-subtitle {
+        border-radius: 22px;
+        padding: 11px 20px 11px 14px;
+      }
+
+      .hud.is-visible {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+
+      .badge {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+        flex-shrink: 0;
+      }
+
+      .ring {
+        position: absolute;
+        inset: 0;
+        width: 34px;
+        height: 34px;
+        transform: rotate(-90deg);
+      }
+
+      .ring-track {
+        fill: none;
+        stroke: var(--hud-ring-track);
+        stroke-width: 2;
+      }
+
+      .ring-progress {
+        fill: none;
+        stroke: var(--hud-ring-fill);
+        stroke-width: 2.2;
+        stroke-linecap: round;
+      }
+
+      .ring-progress.is-resetting {
+        transition: stroke-dashoffset 180ms ease-out;
+      }
+
+      .bloub {
+        position: relative;
+        width: 22px;
+        height: 22px;
+        display: block;
+      }
+
+      .bloub-body {
+        fill: var(--hud-bloub-body);
+      }
+
+      .bloub-eye {
+        fill: var(--hud-bloub-eye);
+      }
+
+      .copy {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+
+      .kbd {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 24px;
+        padding: 0 7px;
+        border-radius: 7px;
+        border: 1px solid var(--hud-kbd-border);
+        background: var(--hud-kbd-bg);
+        box-shadow: var(--hud-kbd-shadow);
+        color: var(--hud-text);
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+        font-size: 12.5px;
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: 0.02em;
+      }
+
+      .subtitle {
+        display: none;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        font-weight: 450;
+        line-height: 1.2;
+        color: var(--hud-muted);
+        white-space: nowrap;
+      }
+
+      .hud.has-subtitle .subtitle {
+        display: flex;
+      }
+
+      .recording-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--hud-recording-dot);
+        flex-shrink: 0;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .hud {
+          transform: none;
+          transition: opacity 100ms ease;
+        }
+        .hud.is-visible {
+          transform: none;
+        }
+        .ring-progress.is-resetting {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <div id="hud" class="hud" role="status" aria-live="polite">
+        <div class="badge" aria-hidden="true">
+          <svg class="ring" viewBox="0 0 36 36">
+            <circle class="ring-track" cx="18" cy="18" r="16" />
+            <circle id="ring-progress" class="ring-progress" cx="18" cy="18" r="16" />
+          </svg>
+          <svg class="bloub" viewBox="-125 -125 250 250" aria-hidden="true">
+            <circle class="bloub-body" cx="0" cy="0" r="100" />
+            <g class="bloub-eye">
+              <g transform="translate(22 -43) rotate(-28)">
+                <rect x="-9.3" y="-20.6" width="18.6" height="41.2" rx="9.3" />
+              </g>
+              <g transform="translate(64 -53) rotate(-21)">
+                <rect x="-7.2" y="-20.6" width="14.4" height="41.2" rx="7.2" />
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="copy">
+          <div class="line">
+            <span id="prefix">长按</span>
+            <kbd class="kbd">⌘Q</kbd>
+            <span id="suffix">退出 MotusAI 小黑</span>
+          </div>
+          <div class="subtitle">
+            <span class="recording-dot" aria-hidden="true"></span>
+            <span id="subtitle-text">当前正在面聊录音</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

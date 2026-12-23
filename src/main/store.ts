@@ -39,6 +39,7 @@ type StoredConfig = {
   encryptedPluginSecrets?: string;
   encryptedPluginData?: string;
   preventSystemSleep: boolean;
+  warnBeforeQuitting: boolean;
   telemetryEnabled: boolean;
   builtinTerminalEnabled: boolean;
   agentApprovalMode: BuiltinAgentApprovalMode;
@@ -159,6 +160,7 @@ type LocalClientScopeRow = { auth_id: string; plugin_id: string; created_at: str
 type LegacyLocalClientScopeRow = { authorization_id: string; plugin_id: string; created_at: string };
 const defaults = (): StoredConfig => ({
   preventSystemSleep: false,
+  warnBeforeQuitting: true,
   telemetryEnabled: true,
   builtinTerminalEnabled: true,
   agentApprovalMode: 'request_approval',
@@ -369,6 +371,7 @@ export class SeedStore {
       encryptedPluginSecrets: settings.get('encrypted_plugin_secrets'),
       encryptedPluginData: settings.get('encrypted_plugin_data'),
       preventSystemSleep: settings.get('prevent_system_sleep') === 'true',
+      warnBeforeQuitting: settings.get('warn_before_quitting') !== 'false',
       telemetryEnabled: settings.get('telemetry_enabled') !== 'false',
       builtinTerminalEnabled: settings.get('builtin_terminal_enabled') !== 'false',
       agentApprovalMode: parseBuiltinAgentApprovalMode(settings.get('agent_approval_mode')),
@@ -634,6 +637,13 @@ export class SeedStore {
   async setPreventSystemSleep(enabled: boolean) {
     await this.setSetting('prevent_system_sleep', JSON.stringify(enabled));
     this.value.preventSystemSleep = enabled;
+  }
+  warnBeforeQuitting() {
+    return this.value.warnBeforeQuitting;
+  }
+  async setWarnBeforeQuitting(enabled: boolean) {
+    await this.setSetting('warn_before_quitting', JSON.stringify(enabled));
+    this.value.warnBeforeQuitting = enabled;
   }
   languagePreference() {
     return this.value.languagePreference;

@@ -1083,4 +1083,24 @@ describe('SeedStore SQLite persistence', () => {
       await reopened.close();
     }
   });
+
+  it('defaults warnBeforeQuitting to true and persists changes across restart', async () => {
+    const directory = await temporaryDirectory();
+    const store = new SeedStore(directory, 'MotusAI Seed');
+    await store.load();
+    expect(store.warnBeforeQuitting()).toBe(true);
+    await store.setWarnBeforeQuitting(false);
+    expect(store.warnBeforeQuitting()).toBe(false);
+    await store.close();
+
+    const reopened = new SeedStore(directory, 'MotusAI Seed');
+    await reopened.load();
+    try {
+      expect(reopened.warnBeforeQuitting()).toBe(false);
+      await reopened.setWarnBeforeQuitting(true);
+      expect(reopened.warnBeforeQuitting()).toBe(true);
+    } finally {
+      await reopened.close();
+    }
+  });
 });

@@ -163,6 +163,10 @@ export class MeetingManager {
     this.activeSession?.handleAudioLevel(sessionId, level);
   }
 
+  isRecordingActive(): boolean {
+    return Boolean(this.activeSession);
+  }
+
   async handleCapabilityInvoke(
     method: string,
     args: Record<string, unknown>,
