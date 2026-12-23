@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Tooltip } from '@motus-ai/seed-sdk/react';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
 import {
   MeetingLiveWaveformCanvas,
@@ -526,15 +527,17 @@ export function MeetingRecorderPane({
 
       {/* Floating Jump-to-Latest (live) or Follow-Playback (review) */}
       {isLive && !autoFollow && (
-        <button
-          type="button"
-          onClick={jumpToLatest}
-          title={t('meeting.stream.jumpToLatest')}
-          style={floatingGlassPillStyle}
-          className="absolute right-6 bottom-32 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-foreground/75 transition-transform hover:scale-105 hover:text-foreground"
-        >
-          <ArrowDown size={15} />
-        </button>
+        <Tooltip content={t('meeting.stream.jumpToLatest')} side="left">
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            aria-label={t('meeting.stream.jumpToLatest')}
+            style={floatingGlassPillStyle}
+            className="absolute right-6 bottom-32 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-foreground/75 transition-transform hover:scale-105 hover:text-foreground"
+          >
+            <ArrowDown size={15} />
+          </button>
+        </Tooltip>
       )}
       {!isLive && audioUrl && !followPlayback && activeSegmentId && (
         <button
@@ -567,23 +570,27 @@ export function MeetingRecorderPane({
               {formatClock(meeting.duration_ms)}
             </span>
 
-            <button
-              type="button"
-              onClick={isPaused ? onResume : onPause}
-              title={isPaused ? t('meeting.stream.resume') : t('meeting.stream.pause')}
-              className="flex h-10 w-16 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90"
-            >
-              {isPaused ? <Play size={17} fill="currentColor" /> : <Pause size={17} fill="currentColor" />}
-            </button>
+            <Tooltip content={isPaused ? t('meeting.stream.resume') : t('meeting.stream.pause')}>
+              <button
+                type="button"
+                onClick={isPaused ? onResume : onPause}
+                aria-label={isPaused ? t('meeting.stream.resume') : t('meeting.stream.pause')}
+                className="flex h-10 w-16 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90"
+              >
+                {isPaused ? <Play size={17} fill="currentColor" /> : <Pause size={17} fill="currentColor" />}
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={onStop}
-              title={t('meeting.stream.stop')}
-              className="flex h-10 w-16 items-center justify-center rounded-full bg-black/[0.05] text-foreground transition-colors hover:bg-rose-500/15 hover:text-rose-600 dark:bg-white/[0.08] dark:hover:bg-rose-500/20"
-            >
-              <Square size={14} fill="currentColor" />
-            </button>
+            <Tooltip content={t('meeting.stream.stop')}>
+              <button
+                type="button"
+                onClick={onStop}
+                aria-label={t('meeting.stream.stop')}
+                className="flex h-10 w-16 items-center justify-center rounded-full bg-black/[0.05] text-foreground transition-colors hover:bg-rose-500/15 hover:text-rose-600 dark:bg-white/[0.08] dark:hover:bg-rose-500/20"
+              >
+                <Square size={14} fill="currentColor" />
+              </button>
+            </Tooltip>
           </div>
           </div>
         </div>

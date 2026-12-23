@@ -1,6 +1,6 @@
 import { FileAudio, Mic } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { SearchInput } from '@motus-ai/seed-sdk/react';
+import { SearchInput, Tooltip } from '@motus-ai/seed-sdk/react';
 
 type MeetingHomeBarProps = {
   busy: boolean;
@@ -36,27 +36,36 @@ export function MeetingHomeBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onImportAudio}
-            title={t('meeting.importAudioDesc')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12.5px] font-medium text-foreground/75 transition-colors hover:bg-black/[0.04] hover:text-foreground disabled:opacity-50 dark:border-white/[0.1] dark:bg-zinc-900/80 dark:hover:bg-white/[0.08]"
-          >
-            <FileAudio size={14} className="text-foreground/60" />
-            <span>{t('meeting.importAudio')}</span>
-          </button>
+          <Tooltip content={t('meeting.importAudioDesc')} side="bottom">
+            <span className="inline-flex">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onImportAudio}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-white px-2.5 text-[12.5px] font-medium text-foreground/75 transition-colors hover:bg-black/[0.04] hover:text-foreground disabled:opacity-50 dark:border-white/[0.1] dark:bg-zinc-900/80 dark:hover:bg-white/[0.08]"
+              >
+                <FileAudio size={14} className="text-foreground/60" />
+                <span>{t('meeting.importAudio')}</span>
+              </button>
+            </span>
+          </Tooltip>
 
-          <button
-            type="button"
-            disabled={busy || hasActiveMeeting}
-            onClick={onStartRecording}
-            title={hasActiveMeeting ? t('meeting.startMeetingDisabledActive') : t('meeting.startMeetingDesc')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-foreground px-3 text-[12.5px] font-medium text-background shadow-xs transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          <Tooltip
+            content={hasActiveMeeting ? t('meeting.startMeetingDisabledActive') : t('meeting.startMeetingDesc')}
+            side="bottom"
           >
-            <Mic size={14} />
-            <span>{t('meeting.startMeeting')}</span>
-          </button>
+            <span className="inline-flex">
+              <button
+                type="button"
+                disabled={busy || hasActiveMeeting}
+                onClick={onStartRecording}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-foreground px-3 text-[12.5px] font-medium text-background shadow-xs transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Mic size={14} />
+                <span>{t('meeting.startMeeting')}</span>
+              </button>
+            </span>
+          </Tooltip>
         </div>
       </div>
     </header>

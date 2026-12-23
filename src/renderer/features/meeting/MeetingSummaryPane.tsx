@@ -1,4 +1,5 @@
 import { toast } from '@motus-ai/seed-sdk';
+import { Tooltip } from '@motus-ai/seed-sdk/react';
 import {
   AlertCircle,
   Check,
@@ -210,47 +211,57 @@ export function MeetingSummaryPane({
         <div className="flex items-center gap-1.5">
           {meeting.summary && (
             <div className="inline-flex items-center rounded-xl border border-black/[0.08] bg-black/[0.02] p-0.5 dark:border-white/[0.1] dark:bg-white/[0.04]">
-              <button
-                type="button"
-                onClick={() => setViewMode('tree')}
-                title={t('meeting.summary.viewTree')}
-                className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
-                  viewMode === 'tree'
-                    ? 'bg-white text-teal-600 shadow-xs dark:bg-zinc-800 dark:text-teal-400'
-                    : 'text-foreground/50 hover:text-foreground'
-                }`}
-              >
-                <GitBranch size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('outline')}
-                title={t('meeting.summary.viewOutline')}
-                className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
-                  viewMode === 'outline'
-                    ? 'bg-white text-blue-600 shadow-xs dark:bg-zinc-800 dark:text-blue-400'
-                    : 'text-foreground/50 hover:text-foreground'
-                }`}
-              >
-                <List size={14} />
-              </button>
+              <Tooltip content={t('meeting.summary.viewTree')} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('tree')}
+                  aria-label={t('meeting.summary.viewTree')}
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                    viewMode === 'tree'
+                      ? 'bg-white text-teal-600 shadow-xs dark:bg-zinc-800 dark:text-teal-400'
+                      : 'text-foreground/50 hover:text-foreground'
+                  }`}
+                >
+                  <GitBranch size={14} />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('meeting.summary.viewOutline')} side="bottom">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('outline')}
+                  aria-label={t('meeting.summary.viewOutline')}
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                    viewMode === 'outline'
+                      ? 'bg-white text-blue-600 shadow-xs dark:bg-zinc-800 dark:text-blue-400'
+                      : 'text-foreground/50 hover:text-foreground'
+                  }`}
+                >
+                  <List size={14} />
+                </button>
+              </Tooltip>
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={summarizing || meeting.status === 'stopping'}
-            onClick={onGenerateSummary}
-            title={meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.1] dark:bg-zinc-900"
+          <Tooltip
+            content={meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}
+            side="bottom"
           >
-            {summarizing || meeting.status === 'stopping' ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <RefreshCw size={13} />
-            )}
-            <span>{meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}</span>
-          </button>
+            <span className="inline-flex">
+              <button
+                type="button"
+                disabled={summarizing || meeting.status === 'stopping'}
+                onClick={onGenerateSummary}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.1] dark:bg-zinc-900"
+              >
+                {summarizing || meeting.status === 'stopping' ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={13} />
+                )}
+                <span>{meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}</span>
+              </button>
+            </span>
+          </Tooltip>
         </div>
       </div>
 
@@ -389,21 +400,28 @@ export function MeetingSummaryPane({
                     return (
                       <div
                         key={record.target_key}
-                        title={record.error_message ?? t('meeting.export.failed')}
                         className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/20 bg-rose-500/[0.07] px-2.5 py-1 text-[11.5px] text-rose-600 dark:text-rose-300"
                       >
-                        <AlertCircle size={12} />
-                        <span>{record.target_label}</span>
+                        <Tooltip content={record.error_message ?? t('meeting.export.failed')}>
+                          <span className="inline-flex items-center gap-1.5">
+                            <AlertCircle size={12} />
+                            <span>{record.target_label}</span>
+                          </span>
+                        </Tooltip>
                         {available && (
-                          <button
-                            type="button"
-                            disabled={Boolean(exportingTargetKey)}
-                            onClick={() => onExportToPlugin(record.target_key)}
-                            title={t('meeting.export.retry')}
-                            className="ml-0.5 cursor-pointer rounded-full p-0.5 hover:bg-rose-500/15 disabled:opacity-50"
-                          >
-                            {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                          </button>
+                          <Tooltip content={t('meeting.export.retry')}>
+                            <span className="inline-flex">
+                              <button
+                                type="button"
+                                disabled={Boolean(exportingTargetKey)}
+                                onClick={() => onExportToPlugin(record.target_key)}
+                                aria-label={t('meeting.export.retry')}
+                                className="ml-0.5 cursor-pointer rounded-full p-0.5 hover:bg-rose-500/15 disabled:opacity-50"
+                              >
+                                {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                              </button>
+                            </span>
+                          </Tooltip>
                         )}
                       </div>
                     );
@@ -416,35 +434,43 @@ export function MeetingSummaryPane({
                       <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400" />
                       <span>{record.target_label}</span>
                       {record.external_url && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenExternalUrl(record.external_url!)}
-                          title={t('meeting.export.openTarget')}
-                          className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
-                        >
-                          <ExternalLink size={11} />
-                        </button>
+                        <Tooltip content={t('meeting.export.openTarget')}>
+                          <button
+                            type="button"
+                            onClick={() => onOpenExternalUrl(record.external_url!)}
+                            aria-label={t('meeting.export.openTarget')}
+                            className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                          >
+                            <ExternalLink size={11} />
+                          </button>
+                        </Tooltip>
                       )}
                       {record.local_path && (
-                        <button
-                          type="button"
-                          onClick={() => onRevealFile(record.local_path!)}
-                          title={t('meeting.export.revealFile')}
-                          className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
-                        >
-                          <FolderSearch size={11} />
-                        </button>
+                        <Tooltip content={t('meeting.export.revealFile')}>
+                          <button
+                            type="button"
+                            onClick={() => onRevealFile(record.local_path!)}
+                            aria-label={t('meeting.export.revealFile')}
+                            className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                          >
+                            <FolderSearch size={11} />
+                          </button>
+                        </Tooltip>
                       )}
                       {available && (
-                        <button
-                          type="button"
-                          disabled={Boolean(exportingTargetKey)}
-                          onClick={() => onExportToPlugin(record.target_key)}
-                          title={t('meeting.export.resync')}
-                          className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.1]"
-                        >
-                          {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-                        </button>
+                        <Tooltip content={t('meeting.export.resync')}>
+                          <span className="inline-flex">
+                            <button
+                              type="button"
+                              disabled={Boolean(exportingTargetKey)}
+                              onClick={() => onExportToPlugin(record.target_key)}
+                              aria-label={t('meeting.export.resync')}
+                              className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:opacity-40 dark:hover:bg-white/[0.1]"
+                            >
+                              {isBusy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                            </button>
+                          </span>
+                        </Tooltip>
                       )}
                     </div>
                   );
@@ -542,10 +568,12 @@ export function MeetingSummaryPane({
                         <Download size={14} className="shrink-0 text-foreground/65" />
                         <span className="truncate font-medium">{t('meeting.export.exportMarkdown')}</span>
                         {markdownRec?.status === 'succeeded' && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
-                            title={t('meeting.export.synced')}
-                          />
+                          <Tooltip content={t('meeting.export.synced')}>
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                              aria-label={t('meeting.export.synced')}
+                            />
+                          </Tooltip>
                         )}
                       </div>
                       {activeTarget === 'markdown' && (
@@ -578,40 +606,45 @@ export function MeetingSummaryPane({
                             )}
                             <span className="truncate font-medium">{exporter.label}</span>
                             {rec?.status === 'succeeded' ? (
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
-                                title={t('meeting.export.synced')}
-                              />
+                              <Tooltip content={t('meeting.export.synced')}>
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                                  aria-label={t('meeting.export.synced')}
+                                />
+                              </Tooltip>
                             ) : rec?.status === 'failed' ? (
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500"
-                                title={t('meeting.export.failed')}
-                              />
+                              <Tooltip content={t('meeting.export.failed')}>
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500"
+                                  aria-label={t('meeting.export.failed')}
+                                />
+                              </Tooltip>
                             ) : null}
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
-                            <span
-                              role="button"
-                              tabIndex={0}
-                              title={t('meeting.export.configurePlugin')}
-                              aria-label={t('meeting.export.configurePlugin')}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setMenuOpen(false);
-                                onOpenPlugin(exporter.provider_plugin_id);
-                              }}
-                              onKeyDown={(event) => {
-                                if (event.key === 'Enter' || event.key === ' ') {
-                                  event.preventDefault();
+                            <Tooltip content={t('meeting.export.configurePlugin')}>
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                aria-label={t('meeting.export.configurePlugin')}
+                                onClick={(event) => {
                                   event.stopPropagation();
                                   setMenuOpen(false);
                                   onOpenPlugin(exporter.provider_plugin_id);
-                                }
-                              }}
-                              className="flex h-5 w-5 items-center justify-center rounded text-foreground/40 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
-                            >
-                              <Settings size={12} />
-                            </span>
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter' || event.key === ' ') {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setMenuOpen(false);
+                                    onOpenPlugin(exporter.provider_plugin_id);
+                                  }
+                                }}
+                                className="flex h-5 w-5 items-center justify-center rounded text-foreground/40 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                              >
+                                <Settings size={12} />
+                              </span>
+                            </Tooltip>
                             {isSelected && (
                               <Check size={14} className="shrink-0 text-foreground" />
                             )}

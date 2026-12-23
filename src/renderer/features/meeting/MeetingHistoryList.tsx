@@ -1,4 +1,5 @@
 import { toast } from '@motus-ai/seed-sdk';
+import { Tooltip } from '@motus-ai/seed-sdk/react';
 import { CheckCircle2, ExternalLink, FileAudio, Mic, Trash2 } from 'lucide-react';
 import { useMemo, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -194,21 +195,26 @@ export function MeetingHistoryList({
                                     {visible.map((exp) => {
                                       const canOpen = Boolean(exp.external_url || exp.local_path);
                                       return (
-                                        <button
+                                        <Tooltip
                                           key={exp.target_key}
-                                          type="button"
-                                          disabled={!canOpen}
-                                          onClick={() => {
-                                            if (exp.external_url) onOpenExternalUrl(exp.external_url);
-                                            else if (exp.local_path) onRevealFile(exp.local_path);
-                                          }}
-                                          title={canOpen ? t('meeting.export.openTarget') : exp.target_label}
-                                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 disabled:cursor-default disabled:hover:bg-transparent dark:text-emerald-400"
+                                          content={canOpen ? t('meeting.export.openTarget') : exp.target_label}
                                         >
-                                          <CheckCircle2 size={11} />
-                                          <span className="max-w-[84px] truncate">{exp.target_label}</span>
-                                          {canOpen && <ExternalLink size={10} />}
-                                        </button>
+                                          <span className="inline-flex">
+                                            <button
+                                              type="button"
+                                              disabled={!canOpen}
+                                              onClick={() => {
+                                                if (exp.external_url) onOpenExternalUrl(exp.external_url);
+                                                else if (exp.local_path) onRevealFile(exp.local_path);
+                                              }}
+                                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 disabled:cursor-default disabled:hover:bg-transparent dark:text-emerald-400"
+                                            >
+                                              <CheckCircle2 size={11} />
+                                              <span className="max-w-[84px] truncate">{exp.target_label}</span>
+                                              {canOpen && <ExternalLink size={10} />}
+                                            </button>
+                                          </span>
+                                        </Tooltip>
                                       );
                                     })}
                                     {overflow > 0 && (
@@ -254,15 +260,16 @@ export function MeetingHistoryList({
                                     {formatDuration(item.duration_ms)}
                                   </span>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(item.id)}
-                                  title={t('meeting.delete')}
-                                  aria-label={t('meeting.delete')}
-                                  className="pointer-events-none col-start-1 row-start-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-foreground/40 opacity-0 transition-all group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-rose-500/10 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
+                                <Tooltip content={t('meeting.delete')}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(item.id)}
+                                    aria-label={t('meeting.delete')}
+                                    className="pointer-events-none col-start-1 row-start-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-foreground/40 opacity-0 transition-all group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-rose-500/10 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </Tooltip>
                               </div>
                             )}
                           </div>
