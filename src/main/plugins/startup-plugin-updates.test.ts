@@ -12,7 +12,7 @@ function setup() {
   const runtime = Object.assign(Object.create(SeedRuntime.prototype) as SeedRuntime, {
     authStatus: { status: 'signed_in' }, installedPluginsStatus: 'ready', pluginCatalogStatus: 'loading',
     remotePluginCatalog: [], verifiedCatalogPlugins: new Map(), stopping: false,
-    entitlementExpiresAt: Date.now() + 60_000,
+    entitlementsConfirmed: true,
     pluginUpdates: { automatic },
     store: { autoUpdatePlugins: vi.fn(() => true), setAutoUpdatePlugins: vi.fn(async () => {}) },
     publishSnapshot: vi.fn(async () => {}),
@@ -87,13 +87,13 @@ describe('Startup plugin update readiness', () => {
     expect(automatic).toHaveBeenCalledOnce();
   });
 
-  it('does not complete an upgrade against expired authorization and resumes after renewal', async () => {
+  it('does not complete an upgrade before authorization is confirmed and resumes after confirmation', async () => {
     const { runtime, automatic } = setup();
-    Reflect.set(runtime, 'entitlementExpiresAt', 0);
+    Reflect.set(runtime, 'entitlementsConfirmed', false);
     await runtime.refreshPluginCatalog({ refreshEntitlements: false });
     expect(automatic).not.toHaveBeenCalled();
     Reflect.set(runtime, 'readInstalledEntitlements', vi.fn(async () => {
-      Reflect.set(runtime, 'entitlementExpiresAt', Date.now() + 60_000);
+      Reflect.set(runtime, 'entitlementsConfirmed', true);
     }));
     await Reflect.get(runtime, 'refreshInstalledEntitlements').call(runtime);
     expect(automatic).toHaveBeenCalledOnce();

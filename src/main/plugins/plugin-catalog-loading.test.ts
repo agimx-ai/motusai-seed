@@ -43,7 +43,7 @@ describe('Runtime plugin catalog loading', () => {
       pluginReloadWork: Promise.resolve(),
       pluginServicesReady: activation,
       authorizedInstalledPluginIds: new Set([id]),
-      entitlementExpiresAt: Date.now() + 60_000,
+      entitlementsConfirmed: true,
       verifiedCatalogPlugins: new Map([[id, {
         compatible: true, publisherType: 'official', labels: [], visibility: 'public',
         versions: [{ version: '1.1.0', runtimeKind: 'native-host' }],
@@ -96,7 +96,7 @@ describe('Runtime plugin catalog loading', () => {
       installedPlugins: [active],
       runtimePlugins: [{ package_id: id, version: runtimeVersion }],
       authorizedInstalledPluginIds: new Set(authorized ? [id] : []),
-      entitlementExpiresAt: Date.now() + 60_000,
+      entitlementsConfirmed: true,
       verifiedCatalogPlugins: new Map([[id, {
         compatible: true, publisherType: 'official', labels: [], visibility: 'public',
         versions: [{ version: '1.1.0', runtimeKind: 'native-host' }],
@@ -144,7 +144,7 @@ describe('Runtime plugin catalog loading', () => {
       installedPlugins: [],
       runtimePlugins: [],
       authorizedInstalledPluginIds: new Set([id]),
-      entitlementExpiresAt: Date.now() + 60_000,
+      entitlementsConfirmed: true,
       verifiedCatalogPlugins: new Map([[id, {
         compatible: true,
         kind: 'theme',
@@ -182,7 +182,7 @@ describe('Runtime plugin catalog loading', () => {
       installedPlugins: [{ id: 'com.example.test', source: 'installed', version: '1.1.0' }],
       developmentPlugins: { has: () => true },
       authorizedInstalledPluginIds: new Set(),
-      entitlementExpiresAt: Date.now() + 60_000,
+      entitlementsConfirmed: true,
     })
     expect(Reflect.get(runtime, 'pluginIsAuthorized').call(runtime, 'com.example.test')).toBe(false)
     Reflect.set(runtime, 'installedPlugins', [{ id: 'com.example.test', source: 'development', version: '2.0.0' }])
@@ -428,7 +428,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -539,7 +539,7 @@ describe('Runtime plugin catalog loading', () => {
       installedPlugins: [],
       runtimePlugins: [],
       authorizedInstalledPluginIds: new Set([instanceA, instanceB]),
-      entitlementExpiresAt: Date.now() + 60_000,
+      entitlementsConfirmed: true,
       pluginManagedEntitlements: new Map([
         [
           instanceA,
@@ -807,7 +807,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         installedPlugins: [],
         currentDistribution: vi.fn(async () => ({
           ver: 3,
@@ -921,7 +921,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         installedPlugins: [],
         currentDistribution: vi.fn(async () => ({
           ver: 3,
@@ -1019,7 +1019,7 @@ describe('Runtime plugin catalog loading', () => {
       installedPlugins: [],
       runtimePlugins: [],
       authorizedInstalledPluginIds: new Set<string>(),
-      entitlementExpiresAt: 0,
+      entitlementsConfirmed: false,
       pluginManagedEntitlements: new Map(),
       appliedManagedSignatures: new Map(),
       developmentPlugins: {
@@ -1069,13 +1069,13 @@ describe('Runtime plugin catalog loading', () => {
 
     const reloadSources = Reflect.get(runtime, 'reloadPluginSources').bind(runtime) as () => Promise<void>
 
-    // Before entitlements have loaded (entitlementExpiresAt === 0), preserve legacy org theme binding
+    // Before entitlements have loaded (entitlementsConfirmed === false), preserve legacy org theme binding
     await reloadSources()
     expect(setThemeBindings).not.toHaveBeenCalled()
     expect(currentBindings.light).toEqual({ pluginId: legacyThemeId, themeId: 'brand-light' })
 
-    // Once entitlements are fresh and legacy theme is still absent/unauthorized, clear stale binding
-    Reflect.set(runtime, 'entitlementExpiresAt', Date.now() + 60_000)
+    // Once entitlements are confirmed and legacy theme is still absent/unauthorized, clear stale binding
+    Reflect.set(runtime, 'entitlementsConfirmed', true)
     await reloadSources()
     expect(setThemeBindings).toHaveBeenCalledWith({ light: null, dark: null })
   })
@@ -1181,7 +1181,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         installedPlugins: [],
         findEnterpriseConnectorPlugins: vi.fn((capId: string) =>
           capId === 'workbench_cloud' ? [{ package_id: `${edgeId}.org-${companyOrgId}` }] : [],
@@ -1311,7 +1311,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         installedPlugins: [],
         currentDistribution: vi.fn(async () => ({
           ver: 3,
@@ -1362,7 +1362,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         installedPlugins: [],
         currentDistribution: vi.fn(async () => ({
           ver: 3,
@@ -1474,7 +1474,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -1582,7 +1582,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set<string>(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         installedPlugins: [],
         currentDistribution: vi.fn(async () => ({
           ver: 3,
@@ -1895,7 +1895,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -1934,7 +1934,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -2094,7 +2094,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -2244,7 +2244,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -2373,7 +2373,7 @@ describe('Runtime plugin catalog loading', () => {
         authorizedInstalledPluginIds: new Set(),
         pluginManagedEntitlements: new Map(),
         appliedManagedSignatures: new Map(),
-        entitlementExpiresAt: 0,
+        entitlementsConfirmed: false,
         remotePluginCatalogNextCursor: null,
         remotePluginCatalogRevision: '',
         installedPlugins: [],
@@ -2413,5 +2413,63 @@ describe('Runtime plugin catalog loading', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('reconciles profile/catalog/entitlements on /api/v1/ws plugin.catalog.changed and reconnect, and validates session on account.session.revoked', async () => {
+    const runtime = setup()
+    let listener: ((type: string | null) => void) | undefined
+    const readProfile = vi.fn(async () => ({ id: 'u-1', displayName: 'User', username: 'user', role: 'user' as const }))
+    const refreshPluginCatalog = vi.fn(async () => [])
+    const cloudAccessToken = vi.fn(async () => 'fresh-token')
+    const currentDistribution = vi.fn(async () => ({ ver: 3, dist_id: 'seed-desktop' }))
+    const updaterCheck = vi.fn(async () => false)
+    const agentCall = vi.fn(async () => ({}))
+    const refreshWorkmateNotifications = vi.fn(async () => {})
+    Object.assign(runtime, {
+      user: { id: 'u-1', displayName: 'User', username: 'user', role: 'user' },
+      pluginCatalogRefreshQueue: Promise.resolve(),
+      startupCloudStateInFlight: Promise.resolve(),
+      store: { cloudSession: () => ({ accessToken: 'active-token' }) },
+      cloudResources: {
+        watchAccountEvents: (cb: (type: string | null) => void) => {
+          listener = cb
+        },
+      },
+      readProfile,
+      refreshPluginCatalog,
+      cloudAccessToken,
+      currentDistribution,
+      updater: { check: updaterCheck },
+      agentRuntime: { call: agentCall },
+      refreshWorkmateNotifications,
+    })
+
+    ;(Reflect.get(runtime, 'watchCloudAccountEvents').bind(runtime) as () => void)()
+    expect(listener).toBeTypeOf('function')
+
+    // Initial /api/v1/ws open during cold startup must NOT trigger duplicate catalog refresh
+    listener!(null)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(refreshPluginCatalog).not.toHaveBeenCalled()
+
+    // Targeted plugin.catalog.changed refreshes profile + catalog/entitlements
+    Reflect.set(runtime, 'startupCloudStateInFlight', null)
+    listener!('plugin.catalog.changed')
+    await vi.waitFor(() => {
+      expect(readProfile).toHaveBeenCalledTimes(1)
+      expect(refreshPluginCatalog).toHaveBeenCalledTimes(1)
+    })
+
+    // Subsequent reconnect (type === null) after startup finishes reconciles catalog/entitlements
+    listener!(null)
+    await vi.waitFor(() => {
+      expect(refreshPluginCatalog).toHaveBeenCalledTimes(2)
+    })
+
+    // account.session.revoked immediately re-validates the active access token so revoked sessions sign out
+    listener!('account.session.revoked')
+    await vi.waitFor(() => {
+      expect(cloudAccessToken).toHaveBeenCalledWith('active-token')
+    })
   })
 })

@@ -345,8 +345,9 @@ export class PluginCloudResourceBroker {
           socket.terminate();
         });
         socket.on('error', () => {});
-        socket.on('close', () => {
+        socket.on('close', (code) => {
           if (this.socket !== socket) return;
+          if (code === 1008) this.rejectedToken = session.token;
           this.disconnect();
           this.schedule();
         });

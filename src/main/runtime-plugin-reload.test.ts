@@ -53,7 +53,7 @@ function fixture() {
       listRuntimePlugins: vi.fn(async () => [one, two]),
     },
     authorizedInstalledPluginIds: new Set([one.package_id, two.package_id]),
-    entitlementExpiresAt: Date.now() + 100_000,
+    entitlementsConfirmed: true,
     nativeHost: { stop },
     pluginBrowserAuthorization: { cancelPlugin },
     creditBilling: { closePluginRelayStreams },
@@ -211,7 +211,7 @@ describe('one runtime with distinct plugin sources', () => {
   });
   it('keeps production entitlement checks intact, while developer sources do not require Cloud installation', async () => {
     const h = fixture();
-    h.runtime.entitlementExpiresAt = 0;
+    h.runtime.entitlementsConfirmed = false;
     const next = { ...h.one, source: 'development' };
     h.setDevelopment([
       { installed: { id: h.one.package_id, version: next.version, source: 'development' }, runtime: next },
@@ -424,7 +424,7 @@ describe('one runtime with distinct plugin sources', () => {
     });
     h.runtime.runtimePlugins = [];
     h.runtime.authorizedInstalledPluginIds = new Set();
-    h.runtime.entitlementExpiresAt = Date.now() + 100_000;
+    h.runtime.entitlementsConfirmed = true;
     const invokePluginCapability = vi.fn(async () => ({
       rows: [{ id: 1 }],
       total: 1,

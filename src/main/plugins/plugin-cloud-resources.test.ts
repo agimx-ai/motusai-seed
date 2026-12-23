@@ -300,4 +300,19 @@ describe('authenticated plugin-scoped Cloud resources', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sockets).toHaveLength(2);
   });
+
+  it('marks the active token as rejected when the server closes the account socket with policy violation 1008', async () => {
+    vi.useFakeTimers();
+    const { broker, session, sockets } = fixture();
+    broker.watchAccountEvents(() => {});
+    await Promise.resolve();
+    expect(sockets).toHaveLength(1);
+    const first = sockets[0]!;
+    first.open();
+    first.readyState = WebSocket.CLOSED;
+    first.emit('close', 1008);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session).toHaveBeenLastCalledWith('offline-token');
+    expect(sockets).toHaveLength(2);
+  });
 });

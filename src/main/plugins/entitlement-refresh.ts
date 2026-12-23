@@ -29,10 +29,10 @@ export function entitlementRefreshChangesRuntime(
   installed: readonly InstalledPlugin[],
   authorized: ReadonlySet<string>,
   items: readonly Entitlement[],
-  expired: boolean,
+  forceReload: boolean,
   managedSignatures: ReadonlyMap<string, string> = new Map(),
 ): boolean {
-  if (expired) return true
+  if (forceReload) return true
   const nextAuthorized = new Set(items.filter((item) => item.authorized).map((item) => item.plugin_id))
   if (nextAuthorized.size !== authorized.size || [...nextAuthorized].some((id) => !authorized.has(id))) return true
   const itemById = new Map(items.map((item) => [item.plugin_id, item]))

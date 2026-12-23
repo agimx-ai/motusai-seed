@@ -430,8 +430,7 @@ export class SeedRuntime {
   private readonly authorizedInstalledPluginIds = new Set<string>();
   private readonly pluginManagedEntitlements = new Map<string, CachedManagedEntitlement>();
   private readonly appliedManagedSignatures = new Map<string, string>();
-  private entitlementExpiresAt = 0;
-  private entitlementTimer: ReturnType<typeof setInterval> | null = null;
+  private entitlementsConfirmed = false;
   private cloudRefreshPromise: Promise<string> | null = null;
   private localClients: LocalClientAuthorization[] = [];
   private navigationRequest: SeedSnapshot['navigationRequest'];
@@ -1951,12 +1950,6 @@ export class SeedRuntime {
           ...errorDetails(error),
         });
       });
-    this.entitlementTimer = setInterval(() => {
-      if (!this.user) return;
-      void this.refreshInstalledEntitlements().catch(() => {
-        if (Date.now() >= this.entitlementExpiresAt) void this.applyExpiredEntitlements();
-      });
-    }, 60_000);
     if (this.user || this.developmentPlugins) this.configureWorker();
     this.updater.start();
     void this.currentDistribution().catch(() => undefined);
@@ -2042,24 +2035,61 @@ export class SeedRuntime {
     this.window()?.webContents.send('seed:event', event);
   }
 
+  private enqueuePluginCatalogRefresh(options?: {
+    revision?: string;
+    refreshProfile?: boolean;
+    joinInFlight?: boolean;
+  }): Promise<void> {
+    if (options?.joinInFlight && this.activeCatalogRefreshPromise) {
+      return this.activeCatalogRefreshPromise.then(() => undefined, () => undefined);
+    }
+    const queue = this.pluginCatalogRefreshQueue ?? Promise.resolve();
+    this.pluginCatalogRefreshQueue = queue
+      .catch(() => undefined)
+      .then(async () => {
+        if (!this.user) return;
+        if (options?.revision && options.revision === this.remotePluginCatalogRevision) return;
+        if (options?.refreshProfile) {
+          await this.readProfile().catch(() => undefined);
+          if (!this.user) return;
+        }
+        await this.refreshPluginCatalog();
+        if (this.user) {
+          void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
+          this.emit?.({ type: 'org.models.changed' });
+        }
+      })
+      .catch(() => undefined);
+    return this.pluginCatalogRefreshQueue;
+  }
+
   private watchCloudAccountEvents() {
     this.cloudResources.watchAccountEvents((type) => {
-      if (this.user && (type === null || type === 'experience.review.changed'))
+      if (!this.user) return;
+      if (type === 'account.session.revoked') {
+        const currentAccessToken = this.store.cloudSession()?.accessToken;
+        void this.cloudAccessToken(currentAccessToken).catch(() => undefined);
+        return;
+      }
+      if (type === null || type === 'experience.review.changed')
         this.emit({ type: 'experience.review.changed' });
-      if (this.user && (type === null || type === 'experience.articles.changed'))
+      if (type === null || type === 'experience.articles.changed')
         this.emit({ type: 'experience.articles.changed' });
-      if (this.user && (type === null || type === 'experience.comments.changed'))
+      if (type === null || type === 'experience.comments.changed')
         this.emit({ type: 'experience.comments.changed' });
-      if (this.user && type === 'plugin.catalog.changed') {
+      if (type === 'plugin.catalog.changed') {
+        void this.enqueuePluginCatalogRefresh({ refreshProfile: true });
         void this.currentDistribution(true)
           .then(() => this.updater.check().catch(() => false))
           .catch(() => undefined);
+      } else if (type === null && !this.startupCloudStateInFlight) {
+        void this.enqueuePluginCatalogRefresh({ refreshProfile: true, joinInFlight: true });
       }
-      if (this.user && (type === null || type === 'org.models.changed' || type === 'plugin.catalog.changed')) {
+      if (type === null || type === 'org.models.changed') {
         void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
         this.emit({ type: 'org.models.changed' });
       }
-      if (this.user && (type === null || type === 'workmate.changed')) {
+      if (type === null || type === 'workmate.changed') {
         this.emit({ type: 'workmate.changed' });
         void this.refreshWorkmateNotifications();
       }
@@ -2590,7 +2620,7 @@ export class SeedRuntime {
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
-    this.entitlementExpiresAt = 0;
+    this.entitlementsConfirmed = false;
     this.entitlementsLoadedScopeKey = null;
     this.remotePluginCatalog = [];
     this.debugCatalogOrganizations = [];
@@ -3607,9 +3637,9 @@ export class SeedRuntime {
         await this.featureFlags.clear();
         this.errorTelemetry.clear();
         this.authStatus = { status: 'signed_out' };
-        this.entitlementExpiresAt = 0;
+        this.entitlementsConfirmed = false;
         this.entitlementsLoadedScopeKey = null;
-        await this.applyExpiredEntitlements();
+        await this.clearPluginEntitlements();
         void this.currentDistribution(true, { anonymous: true }).catch(() => undefined);
         await this.publishSnapshot();
       }
@@ -3617,13 +3647,14 @@ export class SeedRuntime {
     }
   }
 
-  private async applyExpiredEntitlements() {
-    if (Date.now() < this.entitlementExpiresAt) return;
-    if (
-      !this.authorizedInstalledPluginIds.size &&
-      !this.remotePluginCatalog.some((plugin) => plugin.visibility === 'organization')
-    )
-      return;
+  private async clearPluginEntitlements() {
+    const hadState =
+      this.entitlementsConfirmed ||
+      this.authorizedInstalledPluginIds.size > 0 ||
+      this.pluginManagedEntitlements.size > 0 ||
+      this.remotePluginCatalog.some((plugin) => plugin.visibility === 'organization');
+    this.entitlementsConfirmed = false;
+    if (!hadState) return;
     this.authorizedInstalledPluginIds.clear();
     this.pluginManagedEntitlements.clear();
     this.appliedManagedSignatures.clear();
@@ -3646,12 +3677,12 @@ export class SeedRuntime {
     if (isBuiltinCapabilityPlugin(pluginId)) return true;
     return (
       this.installedPlugins.some((plugin) => plugin.id === pluginId && plugin.source === 'development') ||
-      (Date.now() < this.entitlementExpiresAt && this.authorizedInstalledPluginIds.has(pluginId))
+      (Boolean(this.entitlementsConfirmed) && this.authorizedInstalledPluginIds.has(pluginId))
     );
   }
 
   private async refreshInstalledEntitlements() {
-    const initial = this.installedPluginsStatus !== 'ready' || Date.now() >= this.entitlementExpiresAt;
+    const initial = this.installedPluginsStatus !== 'ready' || !this.entitlementsConfirmed;
     if (this.installedPluginsStatus !== 'ready') {
       this.installedPluginsStatus = 'loading';
       await this.publishSnapshot();
@@ -3907,7 +3938,7 @@ export class SeedRuntime {
     this.entitlementsRefreshSequence = seq;
     const distribution = await this.currentDistribution();
     if (!distribution.market_url || !this.user) {
-      await this.applyExpiredEntitlements();
+      await this.clearPluginEntitlements();
       return false;
     }
     const sessionUserId = this.user.id;
@@ -4084,7 +4115,7 @@ export class SeedRuntime {
       effectiveInstalled,
       this.authorizedInstalledPluginIds,
       expandedEntitlements,
-      Date.now() >= this.entitlementExpiresAt,
+      !this.entitlementsConfirmed,
       previousSignatures,
     );
     const activeKnownIds = Array.from(
@@ -4112,7 +4143,7 @@ export class SeedRuntime {
     for (const id of nextAuthorized) this.authorizedInstalledPluginIds.add(id);
     this.pluginManagedEntitlements.clear();
     for (const [id, entry] of nextManaged) this.pluginManagedEntitlements.set(id, entry);
-    this.entitlementExpiresAt = Date.now() + 5 * 60_000;
+    this.entitlementsConfirmed = true;
     this.entitlementsLoadedScopeKey = this.currentEntitlementsScopeKey();
     // A routine renewal must not restart plugins or abort their active Cloud streams.
     if (shouldReload) {
@@ -4152,26 +4183,8 @@ export class SeedRuntime {
       if (this.user) this.emit({ type: 'experience.articles.changed' });
       return;
     }
-    if (event.type === 'org.models.changed') {
-      if (this.user) {
-        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
-        this.emit({ type: 'org.models.changed' });
-      }
-      return;
-    }
     if (event.type === 'plugin.catalog.changed') {
-      this.pluginCatalogRefreshQueue = this.pluginCatalogRefreshQueue
-        .catch(() => undefined)
-        .then(async () => {
-          if (event.revision === this.remotePluginCatalogRevision) return;
-          await this.refreshPluginCatalog();
-        })
-        .catch(() => undefined);
-      await this.pluginCatalogRefreshQueue;
-      if (this.user) {
-        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
-        this.emit({ type: 'org.models.changed' });
-      }
+      await this.enqueuePluginCatalogRefresh({ revision: event.revision });
       return;
     }
     const targets =
@@ -4198,7 +4211,7 @@ export class SeedRuntime {
     await this.currentDistribution(true);
     if (this.user)
       await Promise.all([
-        this.refreshPluginCatalog().catch(() => undefined),
+        this.enqueuePluginCatalogRefresh({ joinInFlight: true }),
         this.announcements.refresh(),
         this.featureFlags.refresh(),
       ]);
@@ -4831,7 +4844,7 @@ export class SeedRuntime {
       this.store.autoUpdatePlugins() &&
       this.authStatus.status === 'signed_in' &&
       this.installedPluginsStatus === 'ready' &&
-      Date.now() < this.entitlementExpiresAt &&
+      Boolean(this.entitlementsConfirmed) &&
       !this.stopping
     )
       void this.pluginUpdates.automatic(this.remotePluginCatalog);
@@ -4955,7 +4968,7 @@ export class SeedRuntime {
         if (installed.status === 'incompatible')
           throw new Error(installed.incompatibilityReason || '插件格式与当前客户端不兼容。');
         if (installed.version !== verified.manifest.version) throw new Error('插件安装状态与所选版本不一致。');
-        if (Date.now() >= this.entitlementExpiresAt || !this.authorizedInstalledPluginIds.has(installed.id))
+        if (!this.entitlementsConfirmed || !this.authorizedInstalledPluginIds.has(installed.id))
           throw new Error('插件已安装，但当前账号未获得运行权限。');
         const activeVersion = active?.source === 'development' ? active.version : verified.manifest.version;
         const isTheme = installed.kind === 'theme' || installed.runtimeKind === 'theme';
@@ -5300,7 +5313,7 @@ export class SeedRuntime {
             ),
           );
         const pendingLegacyOrgTheme =
-          Date.now() >= this.entitlementExpiresAt &&
+          !this.entitlementsConfirmed &&
           !parseOrgPluginInstanceId(current.pluginId) &&
           rawInstalled.some(
             (item) =>
@@ -12008,8 +12021,6 @@ export class SeedRuntime {
     this.themeResourceDisposers?.clear();
     await Promise.allSettled([...this.pluginViewHosts.values()].map((host) => host.destroy('removed')));
     this.pluginViewHosts.clear();
-    if (this.entitlementTimer) clearInterval(this.entitlementTimer);
-    this.entitlementTimer = null;
     this.pluginBrowserAuthorization.cancelAll();
     this.updater.stop();
     this.distributionEvents.stop();
