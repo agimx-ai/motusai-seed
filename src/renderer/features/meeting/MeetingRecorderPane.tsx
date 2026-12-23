@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowDown,
   AudioLines,
+  Check,
   ChevronDown,
   Globe,
   Languages,
@@ -11,11 +12,10 @@ import {
   Pause,
   Play,
   Square,
-  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Tooltip } from '@motus-ai/seed-sdk/react';
+import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '@motus-ai/seed-sdk/react';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
 import {
   MeetingLiveWaveformCanvas,
@@ -95,13 +95,17 @@ export function MeetingRecorderPane({
     () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
     [glassAppearance],
   );
+  const floatingGlassPanelStyle = useMemo(
+    () => getLiquidGlassFloatingStyle(glassAppearance, 'panel'),
+    [glassAppearance],
+  );
   const { meeting, segments, suggestions } = detail;
   const isRecording = meeting.status === 'recording';
   const isPaused = meeting.status === 'paused';
   const isLive = isRecording || isPaused || meeting.status === 'stopping';
 
   const [titleDraft, setTitleDraft] = useState(meeting.title);
-  const [editingSpeakerIndex, setEditingSpeakerIndex] = useState<number | null>(null);
+  const [editingSegmentId, setEditingSegmentId] = useState<string | null>(null);
   const [customSpeakerName, setCustomSpeakerName] = useState('');
   const [autoFollow, setAutoFollow] = useState(true);
   const [followPlayback, setFollowPlayback] = useState(true);
@@ -409,19 +413,94 @@ export function MeetingRecorderPane({
                 )}
 
                 {showHeader && (
-                  <div className="relative flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingSpeakerIndex((cur) => (cur === seg.speaker_index ? null : seg.speaker_index));
-                        setCustomSpeakerName(seg.speaker_name);
+                  <div className="flex items-center gap-2">
+                    <Popover
+                      open={editingSegmentId === seg.id}
+                      onOpenChange={(open) => {
+                        if (open) {
+                          setEditingSegmentId(seg.id);
+                          setCustomSpeakerName(seg.speaker_name);
+                        } else {
+                          setEditingSegmentId((cur) => (cur === seg.id ? null : cur));
+                        }
                       }}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-opacity hover:opacity-85 ${colorClass}`}
                     >
-                      <span className="h-2 w-2 rounded-full bg-current opacity-80" />
-                      <span>{seg.speaker_name}</span>
-                      <ChevronDown size={12} className="opacity-70" />
-                    </button>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-opacity hover:opacity-85 ${colorClass}`}
+                        >
+                          <span className="h-2 w-2 rounded-full bg-current opacity-80" />
+                          <span>{seg.speaker_name}</span>
+                          <ChevronDown size={12} className="opacity-70" />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent
+                        align="start"
+                        sideOffset={6}
+                        collisionPadding={16}
+                        style={floatingGlassPanelStyle}
+                        className="w-[248px] rounded-[14px] border-0 p-2.5 text-popover-foreground shadow-none"
+                      >
+                        <div className="mb-1.5 px-0.5 text-[11.5px] font-medium text-muted-foreground">
+                          {t('meeting.stream.renameSpeaker')}
+                        </div>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = customSpeakerName.trim();
+                            if (!trimmed) return;
+                            onRenameSpeaker(seg.speaker_index, trimmed, null);
+                            setEditingSegmentId(null);
+                          }}
+                          className="flex gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={customSpeakerName}
+                            onChange={(e) => setCustomSpeakerName(e.target.value)}
+                            placeholder={t('meeting.stream.customNamePlaceholder')}
+                            className="h-7 min-w-0 flex-1 rounded-lg border border-black/[0.08] bg-white/85 px-2.5 text-[12.5px] text-foreground outline-none transition-colors focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!customSpeakerName.trim()}
+                            className="h-7 shrink-0 cursor-pointer rounded-lg bg-foreground px-2.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            {t('meeting.stream.apply')}
+                          </button>
+                        </form>
+                        {orgMembers.length > 0 && (
+                          <div className="mt-2 border-t border-black/[0.08] pt-2 dark:border-white/[0.10]">
+                            <div className="mb-1 px-0.5 text-[11px] text-muted-foreground">
+                              {t('meeting.stream.bindOrgMember')}
+                            </div>
+                            <div className="grid max-h-36 gap-0.5 overflow-y-auto">
+                              {orgMembers.map((m) => {
+                                const isCurrent = seg.speaker_user_id === m.user_id;
+                                return (
+                                  <button
+                                    key={m.user_id}
+                                    type="button"
+                                    onClick={() => {
+                                      onRenameSpeaker(seg.speaker_index, m.display_name, m.user_id);
+                                      setEditingSegmentId(null);
+                                    }}
+                                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
+                                  >
+                                    <span className="truncate">{m.display_name}</span>
+                                    {isCurrent && (
+                                      <Check size={13} className="shrink-0 text-foreground" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </PopoverContent>
+                    </Popover>
                     {canSeek ? (
                       <button
                         type="button"
@@ -434,62 +513,6 @@ export function MeetingRecorderPane({
                       <span className="font-mono text-[11.5px] tabular-nums text-foreground/40">
                         · {formatClock(seg.start_ms)}
                       </span>
-                    )}
-
-                    {editingSpeakerIndex === seg.speaker_index && (
-                      <div className="absolute top-7 left-0 z-30 w-60 rounded-xl border border-black/[0.08] bg-white p-2.5 shadow-lg dark:border-white/[0.12] dark:bg-zinc-900">
-                        <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-medium text-foreground/60">
-                          <span>{t('meeting.stream.renameSpeaker')}</span>
-                          <button type="button" onClick={() => setEditingSpeakerIndex(null)}>
-                            <X size={13} />
-                          </button>
-                        </div>
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            if (customSpeakerName.trim()) {
-                              onRenameSpeaker(seg.speaker_index, customSpeakerName.trim(), null);
-                              setEditingSpeakerIndex(null);
-                            }
-                          }}
-                          className="flex gap-1.5"
-                        >
-                          <input
-                            type="text"
-                            autoFocus
-                            value={customSpeakerName}
-                            onChange={(e) => setCustomSpeakerName(e.target.value)}
-                            placeholder={t('meeting.stream.customNamePlaceholder')}
-                            className="h-7 min-w-0 flex-1 rounded-lg border border-black/[0.1] px-2 text-[12.5px] focus:outline-none dark:border-white/[0.14] dark:bg-zinc-800"
-                          />
-                          <button
-                            type="submit"
-                            className="h-7 rounded-lg bg-blue-600 px-2.5 text-[12px] font-medium text-white hover:bg-blue-500"
-                          >
-                            {t('meeting.stream.apply')}
-                          </button>
-                        </form>
-                        {orgMembers.length > 0 && (
-                          <div className="mt-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
-                            <div className="mb-1 text-[11px] text-foreground/45">{t('meeting.stream.bindOrgMember')}</div>
-                            <div className="grid max-h-36 gap-0.5 overflow-y-auto">
-                              {orgMembers.map((m) => (
-                                <button
-                                  key={m.user_id}
-                                  type="button"
-                                  onClick={() => {
-                                    onRenameSpeaker(seg.speaker_index, m.display_name, m.user_id);
-                                    setEditingSpeakerIndex(null);
-                                  }}
-                                  className="flex items-center justify-between rounded-lg px-2 py-1 text-left text-[12.5px] text-foreground hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                                >
-                                  <span className="truncate">{m.display_name}</span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
                     )}
                   </div>
                 )}
