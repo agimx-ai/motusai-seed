@@ -43,6 +43,7 @@ export function usePersonalSpeech() {
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const scheduledSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const nextStartTimeRef = useRef(0);
   const activeStreamIdRef = useRef<string | null>(null);
@@ -76,6 +77,15 @@ export function usePersonalSpeech() {
     if (!ctx || ctx.state === 'closed') {
       ctx = new AudioCtx({ sampleRate });
       audioCtxRef.current = ctx;
+      if (typeof ctx.createAnalyser === 'function') {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.62;
+        analyser.connect(ctx.destination);
+        analyserRef.current = analyser;
+      } else {
+        analyserRef.current = null;
+      }
     }
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => undefined);
@@ -148,7 +158,7 @@ export function usePersonalSpeech() {
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      source.connect(analyserRef.current ?? ctx.destination);
 
       const now = ctx.currentTime;
       const leadSec = nextStartTimeRef.current <= now ? 0.005 : 0.02;
@@ -223,6 +233,7 @@ export function usePersonalSpeech() {
         void audioCtxRef.current.close().catch(() => undefined);
       }
       audioCtxRef.current = null;
+      analyserRef.current = null;
     };
   }, [stop]);
 
@@ -367,6 +378,7 @@ export function usePersonalSpeech() {
     setVoiceReplyEnabled,
     state,
     activeTurnId,
+    analyserRef,
     beginStreamingTurn,
     pushStreamingDelta,
     commitStreamingMessage,

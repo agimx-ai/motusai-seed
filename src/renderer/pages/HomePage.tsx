@@ -1193,6 +1193,7 @@ export function HomePage({
                   speechState={
                     latestTurn && speech.activeTurnId === latestTurn.id ? speech.state : 'idle'
                   }
+                  speechAnalyserRef={speech.analyserRef}
                   onToggleSpeech={() => {
                     if (!latestTurn?.reply) return;
                     if (speech.activeTurnId === latestTurn.id && speech.state !== 'idle') {

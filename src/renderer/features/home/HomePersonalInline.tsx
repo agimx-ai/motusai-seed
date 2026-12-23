@@ -411,7 +411,11 @@ export function useHomePersonalAgent({
   };
 }
 
-/** Reactive 5-bar waveform driven by real microphone levelRef (falls back to subtle idle wave) */
+/**
+ * Reactive 5-bar microphone waveform driven exclusively by real `levelRef` audio levels
+ * (same attack/release envelope + rolling peak cadence as Meeting's live waveform,
+ * mutating DOM heights directly in 60fps rAF with zero React re-renders and zero fake idle motion).
+ */
 function LiveVoiceWave({
   levelRef,
   active,
@@ -419,45 +423,163 @@ function LiveVoiceWave({
   levelRef: RefObject<number>;
   active: boolean;
 }) {
-  const [heights, setHeights] = useState([6, 12, 16, 11, 7]);
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
 
   useEffect(() => {
-    if (!active) return;
-    let raf = 0;
-    const weights = [0.55, 0.9, 1.0, 0.85, 0.6];
-    const phases = [0, 1.1, 2.2, 3.3, 4.4];
-    const loop = (now: number) => {
-      const level = Math.max(0, Math.min(1, levelRef.current ?? 0));
-      if (level > 0.02) {
-        setHeights(
-          weights.map((w, i) => {
-            const jitter = 0.85 + 0.15 * Math.sin(now * 0.015 + phases[i]!);
-            return Math.round(5 + level * 15 * w * jitter);
-          }),
-        );
-      } else {
-        setHeights(
-          weights.map((w, i) =>
-            Math.round(5 + (0.22 + 0.18 * Math.sin(now * 0.008 + phases[i]!)) * 14 * w),
-          ),
-        );
+    const restingHeight = 3;
+    const resetBars = () => {
+      for (let i = 0; i < 5; i += 1) {
+        const el = barRefs.current[i];
+        if (!el) continue;
+        el.style.height = `${restingHeight}px`;
+        el.style.opacity = '0.45';
       }
+    };
+
+    if (!active) {
+      resetBars();
+      return;
+    }
+
+    let raf = 0;
+    const weights = [0.58, 0.88, 1.0, 0.84, 0.54];
+    const SAMPLE_MS = 55;
+    let smoothed = 0;
+    let pendingPeak = 0;
+    let lastStepAt = 0;
+    // Rolling centered history: [outer (-2 steps), inner (-1 step), center (live)]
+    let histInner = 0;
+    let histOuter = 0;
+    const barSmoothed = [0, 0, 0, 0, 0];
+
+    const loop = (now: number) => {
+      const raw = Math.max(0, Math.min(1, levelRef.current ?? 0));
+      const alpha = raw > smoothed ? 0.42 : 0.14;
+      smoothed += (raw - smoothed) * alpha;
+      if (smoothed > pendingPeak) pendingPeak = smoothed;
+
+      if (lastStepAt === 0) lastStepAt = now;
+      if (now - lastStepAt >= SAMPLE_MS) {
+        histOuter = histInner;
+        histInner = pendingPeak;
+        pendingPeak = smoothed;
+        lastStepAt = now;
+      }
+
+      const targets = [histOuter, histInner, smoothed, histInner * 0.94, histOuter * 0.92];
+      for (let i = 0; i < 5; i += 1) {
+        const t = targets[i]!;
+        const barAlpha = t > barSmoothed[i]! ? 0.48 : 0.18;
+        barSmoothed[i]! += (t - barSmoothed[i]!) * barAlpha;
+        const amp = barSmoothed[i]!;
+        const el = barRefs.current[i];
+        if (!el) continue;
+        if (amp < 0.025) {
+          el.style.height = `${restingHeight}px`;
+          el.style.opacity = '0.45';
+        } else {
+          const env = Math.min(1, amp * 1.18);
+          const h = restingHeight + env * 15 * weights[i]!;
+          el.style.height = `${Math.max(restingHeight, Math.min(18, h)).toFixed(1)}px`;
+          el.style.opacity = `${Math.min(1, 0.58 + env * 0.42).toFixed(2)}`;
+        }
+      }
+
       raf = window.requestAnimationFrame(loop);
     };
+
+    resetBars();
     raf = window.requestAnimationFrame(loop);
-    return () => window.cancelAnimationFrame(raf);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      resetBars();
+    };
   }, [active, levelRef]);
 
   return (
     <div className="flex h-[18px] shrink-0 items-center gap-[3px]" aria-hidden="true">
-      {heights.map((h, i) => (
+      {[0, 1, 2, 3, 4].map((idx) => (
         <span
-          key={i}
+          key={idx}
+          ref={(el) => {
+            barRefs.current[idx] = el;
+          }}
           className="home-voice-wave-bar"
-          style={{ height: `${h}px` }}
+          style={{ height: '3px', opacity: 0.45 }}
         />
       ))}
     </div>
+  );
+}
+
+/** Real 3-band speech equalizer driven by the active AudioContext AnalyserNode while 小黑 speaks. */
+function LiveSpeechEqualizer({
+  analyserRef,
+}: {
+  analyserRef?: RefObject<AnalyserNode | null>;
+}) {
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
+
+  useEffect(() => {
+    let raf = 0;
+    let freqData: Uint8Array<ArrayBuffer> | null = null;
+    const smoothed = [0, 0, 0];
+    // For 24kHz / fftSize=128 (187.5Hz per bin): low chest, mid vowels, upper consonants
+    const bandRanges: ReadonlyArray<readonly [number, number]> = [
+      [1, 4],
+      [4, 11],
+      [11, 24],
+    ];
+
+    const loop = () => {
+      const analyser = analyserRef?.current;
+      if (analyser && typeof analyser.getByteFrequencyData === 'function') {
+        if (!freqData || freqData.length !== analyser.frequencyBinCount) {
+          freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+        }
+        analyser.getByteFrequencyData(freqData);
+
+        for (let b = 0; b < 3; b += 1) {
+          const [start, end] = bandRanges[b]!;
+          const limit = Math.min(end, freqData.length);
+          let sum = 0;
+          let count = 0;
+          for (let bin = start; bin < limit; bin += 1) {
+            sum += freqData[bin]!;
+            count += 1;
+          }
+          const avg = count > 0 ? sum / (count * 255) : 0;
+          const boosted = Math.min(1, Math.pow(avg * 1.85, 0.8));
+          const alpha = boosted > smoothed[b]! ? 0.45 : 0.18;
+          smoothed[b]! += (boosted - smoothed[b]!) * alpha;
+
+          const el = barRefs.current[b];
+          if (el) {
+            const h = smoothed[b]! < 0.04 ? 2.5 : 2.5 + smoothed[b]! * 9.5;
+            el.style.height = `${Math.min(12, h).toFixed(1)}px`;
+          }
+        }
+      }
+      raf = window.requestAnimationFrame(loop);
+    };
+
+    raf = window.requestAnimationFrame(loop);
+    return () => window.cancelAnimationFrame(raf);
+  }, [analyserRef]);
+
+  return (
+    <span className="inline-flex h-3 items-center gap-[2px]" aria-hidden="true">
+      {[3, 7, 4].map((initialHeight, idx) => (
+        <span
+          key={idx}
+          ref={(el) => {
+            barRefs.current[idx] = el;
+          }}
+          className="w-[2px] rounded-full bg-current will-change-[height]"
+          style={{ height: `${initialHeight}px` }}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -607,6 +729,7 @@ export function HomeInlineReplyCard({
   pendingQuestion,
   busyAction,
   speechState = 'idle',
+  speechAnalyserRef,
   onToggleSpeech,
   onStop,
   onDismiss,
@@ -620,6 +743,7 @@ export function HomeInlineReplyCard({
   pendingQuestion: BuiltinAgentPendingQuestion | null;
   busyAction: boolean;
   speechState?: 'idle' | 'loading' | 'speaking';
+  speechAnalyserRef?: RefObject<AnalyserNode | null>;
   onToggleSpeech?: () => void;
   onStop: () => void;
   onDismiss: () => void;
@@ -829,20 +953,7 @@ export function HomeInlineReplyCard({
             >
               {speechState === 'speaking' ? (
                 <>
-                  <span className="inline-flex h-3 items-end gap-[2px]" aria-hidden="true">
-                    <span
-                      className="h-full w-[2px] rounded-full bg-current"
-                      style={{ animation: 'homeVoiceWaveBar 0.55s ease-in-out infinite alternate' }}
-                    />
-                    <span
-                      className="h-full w-[2px] rounded-full bg-current"
-                      style={{ animation: 'homeVoiceWaveBar 0.45s 0.15s ease-in-out infinite alternate' }}
-                    />
-                    <span
-                      className="h-full w-[2px] rounded-full bg-current"
-                      style={{ animation: 'homeVoiceWaveBar 0.6s 0.25s ease-in-out infinite alternate' }}
-                    />
-                  </span>
+                  <LiveSpeechEqualizer analyserRef={speechAnalyserRef} />
                   <span className="text-[11px] font-medium">静音</span>
                 </>
               ) : speechState === 'loading' ? (
