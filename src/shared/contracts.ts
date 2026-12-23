@@ -440,6 +440,7 @@ export type SeedSnapshot = {
   announcements?: import('./announcements').SeedAnnouncement[];
   whatsNew?: SeedWhatsNewState | null;
   featureFlags?: import('./feature-flags').FeatureFlagValues;
+  featureFlagsReady?: boolean;
   appName: string;
   appVersion: string;
   platform: NodeJS.Platform;

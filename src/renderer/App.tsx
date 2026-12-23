@@ -52,6 +52,7 @@ import { PluginViewSurface } from './features/plugins/PluginViewSurface';
 
 const previewStartupScreen = false;
 const minimumStartupDurationMs = 1_200;
+const featureFlagsGraceDurationMs = 2_000;
 const sidebarWidthStorageKey = 'seed.sidebarWidth';
 
 export default function App() {
@@ -116,18 +117,46 @@ export default function App() {
   const meetingEnabled = useFeatureFlag(snapshot?.featureFlags, 'meeting');
   const workmateEnabled = useFeatureFlag(snapshot?.featureFlags, 'workmate');
   const fallbackView: 'home' | 'workbench' = xiaoheiEnabled ? 'home' : 'workbench';
+  const [minimumStartupElapsed, setMinimumStartupElapsed] = useState(false);
+  const [featureFlagsGraceElapsed, setFeatureFlagsGraceElapsed] = useState(false);
+  const featureFlagsReady = snapshot?.featureFlagsReady !== false;
+  const waitingForInitialFeatureFlags = Boolean(
+    snapshot?.user && !featureFlagsReady && !featureFlagsGraceElapsed,
+  );
+  const startupVisible =
+    previewStartupScreen ||
+    !minimumStartupElapsed ||
+    !snapshot ||
+    snapshot.startup.status === 'initializing' ||
+    waitingForInitialFeatureFlags;
+  const autoFallbackFromHomeRef = useRef(false);
+  const workbenchUserInteractedRef = useRef(false);
   useEffect(() => {
     if (view !== 'meeting') setMeetingHeader(undefined);
     if (view !== 'workmate') setWorkmateHeader(undefined);
     window.motusWindow?.reportActiveView?.(view);
   }, [view]);
   useEffect(() => {
-    if (!snapshot?.user) return;
+    if (view === 'home') {
+      workbenchUserInteractedRef.current = false;
+      if (xiaoheiEnabled) autoFallbackFromHomeRef.current = false;
+      return;
+    }
+    if (view !== 'workbench' || history.pages.length > 1) {
+      autoFallbackFromHomeRef.current = false;
+    }
+  }, [history.pages.length, view, xiaoheiEnabled]);
+  useEffect(() => {
+    if (!snapshot?.user || startupVisible) return;
     if (
       (view === 'home' && !xiaoheiEnabled) ||
       (view === 'meeting' && !meetingEnabled) ||
       (view === 'workmate' && !workmateEnabled)
     ) {
+      if (view === 'home' && !xiaoheiEnabled && history.pages.length === 1 && history.index === 0) {
+        autoFallbackFromHomeRef.current = true;
+        workbenchUserInteractedRef.current = false;
+      }
       dispatchHistory({
         type: 'remove',
         matches: (entry) =>
@@ -137,7 +166,29 @@ export default function App() {
         fallback: { view: fallbackView },
       });
     }
-  }, [fallbackView, meetingEnabled, snapshot?.user, view, workmateEnabled, xiaoheiEnabled]);
+  }, [
+    fallbackView,
+    history.index,
+    history.pages.length,
+    meetingEnabled,
+    snapshot?.user,
+    startupVisible,
+    view,
+    workmateEnabled,
+    xiaoheiEnabled,
+  ]);
+  useEffect(() => {
+    if (!snapshot?.user || startupVisible || !xiaoheiEnabled || !autoFallbackFromHomeRef.current) return;
+    autoFallbackFromHomeRef.current = false;
+    if (
+      !workbenchUserInteractedRef.current &&
+      view === 'workbench' &&
+      history.pages.length === 1 &&
+      history.index === 0
+    ) {
+      dispatchHistory({ type: 'reset', initial: { view: 'home' } });
+    }
+  }, [history.index, history.pages.length, snapshot?.user, startupVisible, view, xiaoheiEnabled]);
   const navigateToTip = useCallback((tipId?: string) => {
     dispatchHistory(tipId ? { type: 'open', page: { view: 'experience-tips', tipId } } : { type: 'back-to-tips' });
   }, []);
@@ -225,10 +276,12 @@ export default function App() {
     if (!snapshot) return;
     const user = snapshot.user?.id ?? null;
     if (navigationUser.current !== null && navigationUser.current !== user) {
+      workbenchUserInteractedRef.current = false;
+      autoFallbackFromHomeRef.current = Boolean(user && fallbackView === 'workbench' && !xiaoheiEnabled);
       dispatchHistory({ type: 'reset', initial: { view: fallbackView } });
     }
     navigationUser.current = user;
-  }, [fallbackView, snapshot]);
+  }, [fallbackView, snapshot, xiaoheiEnabled]);
 
   const activeOrganizationIdSnapshot = snapshot?.activeOrganizationId ?? null;
   const workbenchOrgResolving = Boolean(
@@ -299,7 +352,6 @@ export default function App() {
     }
   }, [pluginRoute, snapshot, routePluginEnabled]);
   const updatingAllPlugins = snapshot?.pluginUpdates?.running ?? false;
-  const [minimumStartupElapsed, setMinimumStartupElapsed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -348,8 +400,15 @@ export default function App() {
   }, [resizingSidebar, sidebarWidth]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setMinimumStartupElapsed(true), minimumStartupDurationMs);
-    return () => window.clearTimeout(timer);
+    const startupTimer = window.setTimeout(() => setMinimumStartupElapsed(true), minimumStartupDurationMs);
+    const flagsGraceTimer = window.setTimeout(
+      () => setFeatureFlagsGraceElapsed(true),
+      featureFlagsGraceDurationMs,
+    );
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearTimeout(flagsGraceTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -470,7 +529,7 @@ export default function App() {
       onCancelUploadLogs={cancelLogUpload}
     />
   );
-  if (previewStartupScreen || !minimumStartupElapsed || !snapshot || snapshot.startup.status === 'initializing')
+  if (startupVisible)
     return (
       <>
         <main className="relative grid h-full seed-full-motion:animate-[fade_.3s_ease_both] place-content-center justify-items-center bg-[var(--startup-surface)] text-foreground">
@@ -749,7 +808,15 @@ export default function App() {
           }}
         >
           {!isWindows && appHeader}
-          <div className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]">
+          <div
+            className="seed-inset-canvas relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-[var(--seed-canvas-border)] bg-[var(--seed-canvas-bg)] shadow-[var(--seed-canvas-shadow)]"
+            onPointerDownCapture={() => {
+              if (view === 'workbench') workbenchUserInteractedRef.current = true;
+            }}
+            onKeyDownCapture={() => {
+              if (view === 'workbench') workbenchUserInteractedRef.current = true;
+            }}
+          >
             {isWindows && appHeader}
             {view === 'workbench' && workbenchTransitioning && (
               <main

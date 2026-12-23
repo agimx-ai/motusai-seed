@@ -1982,6 +1982,7 @@ export class SeedRuntime {
     }
     try {
       await this.cloudAccessToken(storedCloudSession.accessToken);
+      void this.featureFlags.refresh();
       // Prioritize installed entitlements and runtime activation before full catalog pagination so
       // workbench data/cloud capabilities do not fail during cold start.
       await this.refreshInstalledEntitlements().catch(() => undefined);
@@ -1992,7 +1993,6 @@ export class SeedRuntime {
         .then(() => this.updater.check().catch(() => false))
         .catch(() => undefined);
       void this.announcements.refresh();
-      void this.featureFlags.refresh();
       await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
       if (this.user) {
         void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
@@ -2314,6 +2314,7 @@ export class SeedRuntime {
       announcements: this.user ? this.announcements.snapshot() : [],
       whatsNew: this.user ? this.changelog.snapshot() : null,
       featureFlags: this.user ? this.featureFlags.snapshot() : defaultFeatureFlags(),
+      featureFlagsReady: this.user ? this.featureFlags.isResolved() : false,
       plugins: filterRetiredCatalogPlugins(this.installedPlugins)
         .filter((plugin) => this.pluginIsAuthorized(plugin.id))
         .map((plugin) => {
@@ -2440,11 +2441,21 @@ export class SeedRuntime {
       const credential = await exchangeCloudAuthorizationCode(distribution, code, authorization.verifier);
       await this.store.setCloudSession(credential);
       this.user = credential.user;
+      await this.featureFlags.loadCache();
+      const flagsRefresh = this.featureFlags.refresh();
+      let flagsTimeout: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        flagsRefresh,
+        new Promise<void>((resolve) => {
+          flagsTimeout = setTimeout(resolve, 1_500);
+        }),
+      ]).finally(() => {
+        if (flagsTimeout) clearTimeout(flagsTimeout);
+      });
       this.appNotifications.resetWorkmateState();
       this.watchCloudAccountEvents();
       void this.refreshWorkmateNotifications();
       void this.announcements.refresh();
-      void this.featureFlags.refresh();
       this.authStatus = { status: 'signed_in' };
       void this.currentDistribution(true)
         .then(() => this.updater.check().catch(() => false))

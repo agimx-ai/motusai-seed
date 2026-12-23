@@ -45,6 +45,7 @@ function sameFlags(left: FeatureFlagValues, right: FeatureFlagValues): boolean {
 export class FeatureFlagsFeed {
   private flags: FeatureFlagValues = defaultFeatureFlags();
   private ownerUserId: string | null = null;
+  private resolved = false;
   private loading: Promise<void> | undefined;
   private pending = false;
 
@@ -52,6 +53,10 @@ export class FeatureFlagsFeed {
 
   snapshot(): FeatureFlagValues {
     return { ...this.flags };
+  }
+
+  isResolved(): boolean {
+    return this.resolved;
   }
 
   isEnabled(key: FeatureFlagKey): boolean {
@@ -77,9 +82,10 @@ export class FeatureFlagsFeed {
         return;
       }
       const next = mergeFeatureFlags(cached.flags);
-      const changed = !sameFlags(this.flags, next) || this.ownerUserId !== activeUserId;
+      const changed = !sameFlags(this.flags, next) || this.ownerUserId !== activeUserId || !this.resolved;
       this.ownerUserId = activeUserId;
       this.flags = next;
+      this.resolved = true;
       if (changed) this.options.changed();
     } catch {
       this.resetMemory(activeUserId);
@@ -89,9 +95,10 @@ export class FeatureFlagsFeed {
 
   async clear(): Promise<void> {
     this.pending = false;
-    const hadState = this.ownerUserId !== null || !sameFlags(this.flags, defaultFeatureFlags());
+    const hadState = this.ownerUserId !== null || this.resolved || !sameFlags(this.flags, defaultFeatureFlags());
     this.ownerUserId = null;
     this.flags = defaultFeatureFlags();
+    this.resolved = false;
     await this.options.clearCache().catch(() => undefined);
     if (hadState) this.options.changed();
   }
@@ -106,9 +113,10 @@ export class FeatureFlagsFeed {
 
   private resetMemory(nextOwner: string | null = null) {
     const defaults = defaultFeatureFlags();
-    const changed = !sameFlags(this.flags, defaults) || this.ownerUserId !== nextOwner;
+    const changed = !sameFlags(this.flags, defaults) || this.ownerUserId !== nextOwner || this.resolved;
     this.ownerUserId = nextOwner;
     this.flags = defaults;
+    this.resolved = false;
     if (changed) this.options.changed();
   }
 
@@ -125,7 +133,13 @@ export class FeatureFlagsFeed {
       }
       try {
         const token = await this.options.accessToken();
-        if (!token) continue;
+        if (!token) {
+          if (this.options.userId() === activeUserId && !this.resolved) {
+            this.resolved = true;
+            this.options.changed();
+          }
+          continue;
+        }
         if (this.options.userId() !== activeUserId) continue;
 
         const url = deriveFeatureFlagsUrl(await this.options.eventsUrl());
@@ -140,6 +154,10 @@ export class FeatureFlagsFeed {
         });
         if (response.status === 401 || response.status === 403) {
           if (this.options.userId() !== activeUserId) continue;
+          if (!this.resolved) {
+            this.resolved = true;
+            this.options.changed();
+          }
           continue;
         }
         if (!response.ok) throw new Error(`Feature flags request failed (${response.status})`);
@@ -154,12 +172,17 @@ export class FeatureFlagsFeed {
             flags: payload.flags,
           }),
         );
-        const changed = !sameFlags(this.flags, next) || this.ownerUserId !== activeUserId;
+        const changed = !sameFlags(this.flags, next) || this.ownerUserId !== activeUserId || !this.resolved;
         this.ownerUserId = activeUserId;
         this.flags = next;
+        this.resolved = true;
         if (changed) this.options.changed();
       } catch {
         // Retain the last successfully validated flags for the same signed-in account.
+        if (this.options.userId() === activeUserId && !this.resolved) {
+          this.resolved = true;
+          this.options.changed();
+        }
       }
     }
   }

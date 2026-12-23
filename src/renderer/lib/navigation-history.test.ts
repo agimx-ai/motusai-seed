@@ -53,3 +53,19 @@ describe('navigationHistory exit-settings', () => {
     expect(next.pages[next.index]?.view).toBe('home');
   });
 });
+
+describe('navigationHistory initial landing fallback and recovery', () => {
+  it('replaces initial home with workbench when xiaohei is unavailable and restores home cleanly on reset', () => {
+    const fallenBack = navigationHistory(initialHistory, {
+      type: 'remove',
+      matches: (entry) => entry.view === 'home',
+      fallback: { view: 'workbench' },
+    });
+    expect(fallenBack.pages).toEqual([{ view: 'workbench' }]);
+    expect(fallenBack.index).toBe(0);
+
+    const recovered = navigationHistory(fallenBack, { type: 'reset', initial: { view: 'home' } });
+    expect(recovered.pages).toEqual([{ view: 'home' }]);
+    expect(recovered.index).toBe(0);
+  });
+});

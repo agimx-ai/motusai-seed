@@ -35,6 +35,7 @@ describe('FeatureFlagsFeed', () => {
 
     await feed.refresh();
     expect(fetcher).not.toHaveBeenCalled();
+    expect(feed.isResolved()).toBe(false);
     expect(feed.isEnabled('xiaohei')).toBe(false);
     expect(feed.isEnabled('meeting')).toBe(false);
     expect(feed.isEnabled('workmate')).toBe(false);
@@ -42,6 +43,7 @@ describe('FeatureFlagsFeed', () => {
     currentUserId = 'user-a';
     await feed.refresh();
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(feed.isResolved()).toBe(true);
     expect(feed.isEnabled('meeting')).toBe(true);
     expect(feed.isEnabled('xiaohei')).toBe(false);
     expect(feed.isEnabled('workmate')).toBe(false);
@@ -75,6 +77,7 @@ describe('FeatureFlagsFeed', () => {
     });
 
     await feed.loadCache();
+    expect(feed.isResolved()).toBe(false);
     expect(feed.isEnabled('meeting')).toBe(false);
     expect(clearCache).toHaveBeenCalledTimes(1);
 
@@ -85,11 +88,13 @@ describe('FeatureFlagsFeed', () => {
       flags: { meeting: true },
     });
     await feed.loadCache();
+    expect(feed.isResolved()).toBe(true);
     expect(feed.isEnabled('meeting')).toBe(true);
 
     // Sign out clears memory and persisted cache immediately
     currentUserId = undefined;
     await feed.clear();
+    expect(feed.isResolved()).toBe(false);
     expect(feed.isEnabled('meeting')).toBe(false);
     expect(cache).toBeUndefined();
   });
@@ -125,12 +130,103 @@ describe('FeatureFlagsFeed', () => {
     });
 
     await feed.loadCache();
+    expect(feed.isResolved()).toBe(false);
     expect(feed.isEnabled('meeting')).toBe(false);
 
     await feed.refresh();
+    expect(feed.isResolved()).toBe(true);
     expect(feed.isEnabled('meeting')).toBe(true);
 
     await feed.refresh();
+    expect(feed.isResolved()).toBe(true);
     expect(feed.isEnabled('meeting')).toBe(true);
+  });
+
+  it('marks unresolved startups as resolved on missing cache, auth failure, and network errors so UI never hangs', async () => {
+    const cases: Array<{
+      name: string;
+      token: string | undefined;
+      fetchImpl: () => Promise<Response>;
+    }> = [
+      {
+        name: 'missing token',
+        token: undefined,
+        fetchImpl: async () => new Response(null, { status: 200 }),
+      },
+      {
+        name: '401 response',
+        token: 'token-a',
+        fetchImpl: async () => new Response(null, { status: 401 }),
+      },
+      {
+        name: '403 response',
+        token: 'token-a',
+        fetchImpl: async () => new Response(null, { status: 403 }),
+      },
+      {
+        name: 'network error',
+        token: 'token-a',
+        fetchImpl: async () => {
+          throw new Error('network down');
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const changed = vi.fn();
+      const feed = new FeatureFlagsFeed({
+        userId: () => 'user-a',
+        accessToken: async () => testCase.token,
+        eventsUrl: async () => 'https://cloud.example.test/api/v1/distributions/motusai/events',
+        readCache: async () => undefined,
+        writeCache: async () => undefined,
+        clearCache: async () => undefined,
+        changed,
+        fetch: vi.fn(testCase.fetchImpl) as unknown as typeof fetch,
+      });
+
+      await feed.loadCache();
+      expect(feed.isResolved(), testCase.name).toBe(false);
+
+      await feed.refresh();
+      expect(feed.isResolved(), testCase.name).toBe(true);
+      expect(changed, testCase.name).toHaveBeenCalledTimes(2);
+
+      // Re-failing after already resolved should not spam changed()
+      await feed.refresh();
+      expect(feed.isResolved(), testCase.name).toBe(true);
+      expect(changed, testCase.name).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('notifies changed when valid cache restores all-default flags and when clear resets resolved state', async () => {
+    let cache: string | undefined = JSON.stringify({
+      ownerUserId: 'user-a',
+      evaluatedAt: '2026-12-22T09:00:00.000Z',
+      flags: { xiaohei: false, meeting: false, workmate: false },
+    });
+    const changed = vi.fn();
+    const feed = new FeatureFlagsFeed({
+      userId: () => 'user-a',
+      accessToken: async () => 'token-a',
+      eventsUrl: async () => 'https://cloud.example.test/api/v1/distributions/motusai/events',
+      readCache: async () => cache,
+      writeCache: async (value) => {
+        cache = value;
+      },
+      clearCache: async () => {
+        cache = undefined;
+      },
+      changed,
+      fetch: vi.fn() as unknown as typeof fetch,
+    });
+
+    await feed.loadCache();
+    expect(feed.isResolved()).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    await feed.clear();
+    expect(feed.isResolved()).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
   });
 });
