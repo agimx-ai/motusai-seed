@@ -151,6 +151,7 @@ export function ExternalAgentSettingsPage({
           />
           {workbenchMcpEnabled && <SettingsRow
             title={t('agentSettings.externalAgent.codexTitle')}
+            titleTone="body"
             action={
               <Button
                 size="sm"
@@ -180,6 +181,7 @@ export function ExternalAgentSettingsPage({
           />}
           {workbenchMcpEnabled && <SettingsRow
             title={t('agentSettings.externalAgent.antigravityTitle')}
+            titleTone="body"
             action={
               <Button
                 size="sm"
@@ -211,6 +213,7 @@ export function ExternalAgentSettingsPage({
           />}
           {workbenchMcpEnabled && <SettingsRow
             title={t('agentSettings.externalAgent.workbuddyTitle')}
+            titleTone="body"
             action={
               <Button
                 size="sm"
