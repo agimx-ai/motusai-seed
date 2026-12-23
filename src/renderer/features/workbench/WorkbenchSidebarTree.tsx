@@ -11,11 +11,11 @@ import {
   Loader2,
   Pencil,
   Pin,
-  Radio,
   RotateCw,
-  Square,
   Trash2,
   Users,
+  Zap,
+  ZapOff,
 } from 'lucide-react';
 import {
   useCallback,
@@ -1024,7 +1024,7 @@ export function WorkbenchSidebarTree({
                       }}
                       className={CONTEXT_MENU_DESTRUCTIVE_ITEM_CLASS}
                     >
-                      <Square size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                      <ZapOff size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('workbench.header.stop', '停止运行')}</span>
                     </button>
                   ) : isContextMounted ? (
@@ -1039,7 +1039,7 @@ export function WorkbenchSidebarTree({
                       }}
                       className={CONTEXT_MENU_ITEM_CLASS}
                     >
-                      <Radio size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                      <Zap size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
                       <span>{t('workbench.header.enableBackgroundRun', '后台运行')}</span>
                     </button>
                   ) : null}
