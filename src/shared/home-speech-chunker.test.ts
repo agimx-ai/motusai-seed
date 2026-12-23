@@ -44,11 +44,28 @@ describe('StreamingSpeechChunker', () => {
 
     const sentences = splitSpokenReplySentences(md);
     const joined = sentences.join('');
-    expect(sentences[0]).toBe('结论很明确，先盯华南新能源科技。');
+    // First clause cuts aggressively at >=6 chars comma ("结论很明确，") for fastest TTFA
+    expect(sentences[0]).toBe('结论很明确，');
+    expect(sentences[1]).toBe('先盯华南新能源科技。');
     expect(joined).toContain('详情见 台账，今晚先确认测试环境。');
     expect(joined).not.toContain('|');
     expect(joined).not.toContain('SELECT');
     expect(joined).not.toContain('https://');
+  });
+
+  it('cuts short strong opening sentences (>=4 chars), hard-wraps long punctuation-free openings, and never stalls on ordinary brackets', () => {
+    const shortChunker = new StreamingSpeechChunker();
+    expect(shortChunker.push('你好，我在。')).toEqual(['你好，我在。']);
+
+    const noPunctChunker = new StreamingSpeechChunker();
+    const early = noPunctChunker.push('今天上午十点的面聊纪要里一共有三件需要立刻跟进的事');
+    expect(early.length).toBe(1);
+    expect(Array.from(early[0]!).length).toBe(22);
+
+    // Ordinary square brackets like `[待办]` must NOT stall the line waiting for a Markdown link `)`
+    const bracketChunker = new StreamingSpeechChunker();
+    const out = bracketChunker.push('[待办] 先盯华南新能源科技，');
+    expect(out).toEqual(['[待办] 先盯华南新能源科技，']);
   });
 
   it('does not split on decimal numbers like 12.5 or model names like v2.5', () => {

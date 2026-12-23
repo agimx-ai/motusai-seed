@@ -12,7 +12,7 @@ export const MIMO_TTS_SAMPLE_RATE = 24_000;
 const MAX_CONCURRENT_SYNTHESIS = 2;
 
 const DEFAULT_STYLE_PROMPT =
-  '用沉稳、自然、像熟人助理面对面沟通一样的松弛口吻朗读，语速适中、吐字清晰、不要播音腔。';
+  '用沉稳、自然、像熟人助理聊天的口吻朗读，语速适中、吐字清晰，不要播音腔。';
 
 export type PersonalSpeechEvent =
   | { type: 'chunk'; streamId: string; pcmBase64: string; sampleRate: number }
@@ -30,6 +30,10 @@ type SentenceSlot = {
   text: string;
   status: 'queued' | 'running' | 'done' | 'error';
   bufferedChunks: string[];
+  enqueuedAt: number;
+  preparedAt?: number;
+  streamOpenedAt?: number;
+  firstChunkLogged?: boolean;
   relayStreamId?: string;
   callId?: string;
   error?: { message: string; unavailable: boolean };
@@ -150,6 +154,7 @@ export class PersonalSpeechSynthesizer {
       text: clean,
       status: 'queued',
       bufferedChunks: [],
+      enqueuedAt: Date.now(),
     });
 
     this.pump(session);
@@ -266,6 +271,7 @@ export class PersonalSpeechSynthesizer {
         slot.error = { message: '云端语音合成服务暂未就绪。', unavailable: true };
         return;
       }
+      slot.preparedAt = Date.now();
       slot.callId = prepared.call_id;
 
       const opened = await this.options.billing.startRelayStream({
@@ -281,6 +287,7 @@ export class PersonalSpeechSynthesizer {
           .catch(() => undefined);
         return;
       }
+      slot.streamOpenedAt = Date.now();
       slot.relayStreamId = opened.stream_id;
 
       const decoder = new TextDecoder('utf-8');
@@ -333,6 +340,18 @@ export class PersonalSpeechSynthesizer {
       const pcmBase64 = extractSpeechDeltaBase64(line.slice(5));
       if (!pcmBase64) continue;
       if (slot.seq === session.nextEmitSeq) {
+        if (slot.seq === 0 && !slot.firstChunkLogged && !process.env.VITEST) {
+          slot.firstChunkLogged = true;
+          const nowMs = Date.now();
+          console.info('[home.speech] main slot0 first PCM', {
+            chars: Array.from(slot.text).length,
+            prepareMs: slot.preparedAt ? slot.preparedAt - slot.enqueuedAt : undefined,
+            relayOpenMs:
+              slot.streamOpenedAt && slot.preparedAt ? slot.streamOpenedAt - slot.preparedAt : undefined,
+            firstPcmAfterOpenMs: slot.streamOpenedAt ? nowMs - slot.streamOpenedAt : undefined,
+            totalMs: nowMs - slot.enqueuedAt,
+          });
+        }
         session.emittedAnyChunk = true;
         this.options.emit({
           type: 'chunk',

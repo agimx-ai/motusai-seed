@@ -387,6 +387,7 @@ export function useHomePersonalAgent({
           );
           setActiveRunId(res.resumed_run_id);
           setRunning(true);
+          onTurnStartedRef.current?.(targetTurnId);
           void pollRun(res.resumed_run_id, targetTurnId);
         }
       } finally {

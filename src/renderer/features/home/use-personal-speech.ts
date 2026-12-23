@@ -58,6 +58,30 @@ export function usePersonalSpeech() {
     enqueuedCount: number;
     finished: boolean;
   } | null>(null);
+  const latencyRef = useRef<{
+    streamId: string;
+    turnStartedAt: number;
+    firstDeltaAt?: number;
+    firstEnqueueAt?: number;
+    firstClauseChars?: number;
+    loggedFirstAudio?: boolean;
+  } | null>(null);
+
+  const warmUpAudioContext = useCallback((sampleRate = 24_000): AudioContext | null => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new AudioCtx({ sampleRate });
+      audioCtxRef.current = ctx;
+    }
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => undefined);
+    }
+    return ctx;
+  }, []);
 
   const setVoiceReplyEnabled = useCallback((next: boolean) => {
     setVoiceReplyEnabledState(next);
@@ -86,6 +110,7 @@ export function usePersonalSpeech() {
     const streamId = activeStreamIdRef.current ?? streamingRef.current?.streamId ?? null;
     activeStreamIdRef.current = null;
     streamingRef.current = null;
+    latencyRef.current = null;
     streamEndedRef.current = true;
     stopAudioPlaybackOnly();
     setState('idle');
@@ -98,22 +123,25 @@ export function usePersonalSpeech() {
   const schedulePcmChunk = useCallback(
     (streamId: string, pcmBase64: string, sampleRate: number) => {
       if (activeStreamIdRef.current !== streamId) return;
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-
-      let ctx = audioCtxRef.current;
-      if (!ctx || ctx.state === 'closed') {
-        ctx = new AudioCtx({ sampleRate });
-        audioCtxRef.current = ctx;
-      }
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => undefined);
-      }
+      const ctx = warmUpAudioContext(sampleRate);
+      if (!ctx) return;
 
       const samples = decodePcm16Base64ToFloat32(pcmBase64);
       if (samples.length === 0) return;
+
+      const lat = latencyRef.current;
+      if (lat && lat.streamId === streamId && !lat.loggedFirstAudio) {
+        lat.loggedFirstAudio = true;
+        const nowMs = Date.now();
+        console.info('[home.speech] renderer first audio', {
+          firstClauseChars: lat.firstClauseChars,
+          turnToFirstDeltaMs: lat.firstDeltaAt ? lat.firstDeltaAt - lat.turnStartedAt : undefined,
+          firstDeltaToFirstClauseMs:
+            lat.firstDeltaAt && lat.firstEnqueueAt ? lat.firstEnqueueAt - lat.firstDeltaAt : undefined,
+          firstClauseToFirstAudioMs: lat.firstEnqueueAt ? nowMs - lat.firstEnqueueAt : undefined,
+          firstDeltaToFirstAudioMs: lat.firstDeltaAt ? nowMs - lat.firstDeltaAt : undefined,
+        });
+      }
 
       const buffer = ctx.createBuffer(1, samples.length, sampleRate);
       buffer.copyToChannel(samples, 0);
@@ -123,7 +151,8 @@ export function usePersonalSpeech() {
       source.connect(ctx.destination);
 
       const now = ctx.currentTime;
-      const startAt = Math.max(now + 0.02, nextStartTimeRef.current);
+      const leadSec = nextStartTimeRef.current <= now ? 0.005 : 0.02;
+      const startAt = Math.max(now + leadSec, nextStartTimeRef.current);
       nextStartTimeRef.current = startAt + buffer.duration;
 
       scheduledSourcesRef.current.add(source);
@@ -147,7 +176,7 @@ export function usePersonalSpeech() {
       };
       source.start(startAt);
     },
-    [],
+    [warmUpAudioContext],
   );
 
   useEffect(() => {
@@ -209,6 +238,10 @@ export function usePersonalSpeech() {
         activeStreamIdRef.current = active.streamId;
         streamEndedRef.current = false;
         manualRequestRef.current = false;
+        if (latencyRef.current && latencyRef.current.streamId === active.streamId) {
+          latencyRef.current.firstEnqueueAt = Date.now();
+          latencyRef.current.firstClauseChars = Array.from(sentence).length;
+        }
         setActiveTurnId(active.turnId);
         setState((prev) => (prev === 'idle' ? 'loading' : prev));
       }
@@ -221,22 +254,31 @@ export function usePersonalSpeech() {
   const beginStreamingTurn = useCallback(
     (turnId: string) => {
       stop();
+      warmUpAudioContext();
+      const streamId = newStreamId();
       streamingRef.current = {
         turnId,
-        streamId: newStreamId(),
+        streamId,
         chunker: new StreamingSpeechChunker(),
         sawDeltaForMessage: false,
         enqueuedCount: 0,
         finished: false,
       };
+      latencyRef.current = {
+        streamId,
+        turnStartedAt: Date.now(),
+      };
     },
-    [stop],
+    [stop, warmUpAudioContext],
   );
 
   const pushStreamingDelta = useCallback(
     (turnId: string, delta: string) => {
       const active = streamingRef.current;
       if (!active || active.turnId !== turnId || active.finished || !delta) return;
+      if (latencyRef.current && latencyRef.current.streamId === active.streamId && !latencyRef.current.firstDeltaAt) {
+        latencyRef.current.firstDeltaAt = Date.now();
+      }
       active.sawDeltaForMessage = true;
       const sentences = active.chunker.push(delta);
       enqueueSentences(sentences);
@@ -284,10 +326,17 @@ export function usePersonalSpeech() {
       const clean = text.trim();
       if (!clean || typeof window.motusSeed?.homePersonalSpeak !== 'function') return;
       stop();
+      warmUpAudioContext();
       const streamId = newStreamId();
       activeStreamIdRef.current = streamId;
       manualRequestRef.current = Boolean(options?.manual);
       streamEndedRef.current = false;
+      latencyRef.current = {
+        streamId,
+        turnStartedAt: Date.now(),
+        firstEnqueueAt: Date.now(),
+        firstClauseChars: Array.from(clean).length,
+      };
       setState('loading');
       setActiveTurnId(turnId);
       try {
@@ -310,7 +359,7 @@ export function usePersonalSpeech() {
         }
       }
     },
-    [stop],
+    [stop, warmUpAudioContext],
   );
 
   return {

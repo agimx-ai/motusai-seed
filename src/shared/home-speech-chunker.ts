@@ -1,7 +1,9 @@
 const DEFAULT_MAX_SPOKEN_CHARS = 260;
-const FIRST_CHUNK_MIN_CHARS = 10;
+const FIRST_CHUNK_STRONG_MIN_CHARS = 4;
+const FIRST_CHUNK_SOFT_MIN_CHARS = 6;
+const FIRST_CHUNK_HARD_WRAP_CHARS = 22;
 const NEXT_CHUNK_MIN_CHARS = 10;
-const SOFT_COMMA_FLUSH_CHARS = 42;
+const SOFT_COMMA_FLUSH_CHARS = 40;
 const HARD_WRAP_CHARS = 88;
 
 const STRONG_BREAK_RE = /[。！？!?；;]/;
@@ -31,9 +33,11 @@ function findSplitIndex(
   text: string,
   options: { isFirstChunk: boolean },
 ): number {
-  const minChars = options.isFirstChunk ? FIRST_CHUNK_MIN_CHARS : NEXT_CHUNK_MIN_CHARS;
+  const strongMinChars = options.isFirstChunk ? FIRST_CHUNK_STRONG_MIN_CHARS : NEXT_CHUNK_MIN_CHARS;
+  const softMinChars = options.isFirstChunk ? FIRST_CHUNK_SOFT_MIN_CHARS : SOFT_COMMA_FLUSH_CHARS;
+  const hardWrapChars = options.isFirstChunk ? FIRST_CHUNK_HARD_WRAP_CHARS : HARD_WRAP_CHARS;
   const chars = Array.from(text);
-  if (chars.length < minChars) return -1;
+  if (chars.length < strongMinChars) return -1;
 
   // Scan character-by-character using UTF-16 offsets accurately
   let charCount = 0;
@@ -44,7 +48,7 @@ function findSplitIndex(
     charCount += 1;
     utf16Offset += ch.length;
 
-    if (charCount < minChars) continue;
+    if (charCount < strongMinChars) continue;
 
     // Strong sentence break (Chinese/English punctuation; avoid decimal numbers like 12.5 or v2.5)
     if (STRONG_BREAK_RE.test(ch)) {
@@ -54,12 +58,23 @@ function findSplitIndex(
       return utf16Offset;
     }
 
-    // Grab fastest TTFA on first clause, or split long sentences gently at a comma
-    if (SOFT_BREAK_RE.test(ch) && (options.isFirstChunk || charCount >= SOFT_COMMA_FLUSH_CHARS)) {
+    // Grab fastest TTFA on first clause (>= 6 chars at comma/colon), or split long sentences gently
+    if (charCount >= softMinChars && SOFT_BREAK_RE.test(ch)) {
       return utf16Offset;
     }
 
-    if (charCount >= HARD_WRAP_CHARS) {
+    if (charCount >= hardWrapChars) {
+      // Avoid splitting mid-ASCII word when hard-wrapping
+      if (/[A-Za-z0-9]/.test(ch) && /[A-Za-z0-9]/.test(nextCh)) {
+        let backOffset = utf16Offset;
+        for (let back = i; back >= Math.max(strongMinChars, i - 8); back -= 1) {
+          const prev = chars[back]!;
+          if (/\s/.test(prev)) {
+            return backOffset;
+          }
+          backOffset -= prev.length;
+        }
+      }
       return utf16Offset;
     }
   }
@@ -180,8 +195,24 @@ export class StreamingSpeechChunker {
     if (!trimmed) return true;
     // Might still be ``` or --- or *** or ___
     if (/^(`{1,2}|-{1,3}|\*{1,3}|_{1,3})$/.test(trimmed)) return true;
-    // Wait for closing ')' if currently inside a Markdown link [label](url)
-    if (buf.includes('[') && !buf.includes(')') && buf.length < 180) return true;
+    // Only hold for a Markdown link `[label](url)` — never stall a whole line on ordinary brackets like `[1]` or `[待办]`
+    const openBracket = buf.indexOf('[');
+    if (openBracket >= 0) {
+      const closeBracket = buf.indexOf(']', openBracket + 1);
+      if (closeBracket < 0) {
+        if (buf.length - openBracket <= 40 && !STRONG_BREAK_RE.test(buf.slice(openBracket))) {
+          return true;
+        }
+      } else {
+        const afterClose = buf.slice(closeBracket + 1);
+        if (afterClose.length === 0) {
+          return true;
+        }
+        if (afterClose.startsWith('(') && !afterClose.includes(')') && buf.length < 180) {
+          return true;
+        }
+      }
+    }
     // Wait briefly if line contains a tab (might be a TSV table row)
     if (buf.includes('\t') && buf.length < 240) return true;
     return false;
