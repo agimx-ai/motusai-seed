@@ -816,6 +816,8 @@ export type SeedApi = {
   }): Promise<{ models: BuiltinAgentModelSummary[] }>;
   agentSetMemoryMode(mode: BuiltinAgentMemoryMode): Promise<BuiltinAgentMemoryView>;
   agentUpsertMemory(input: {
+    id?: string;
+    expected_revision?: number;
     content: string;
     category?: 'preference' | 'fact' | 'convention';
     layer?: 'identity' | 'principle' | 'recent';

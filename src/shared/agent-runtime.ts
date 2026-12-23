@@ -458,6 +458,8 @@ export type BuiltinAgentOperation =
   | { type: 'memory.set_mode'; mode: BuiltinAgentMemoryMode }
   | {
       type: 'memory.upsert';
+      id?: string;
+      expected_revision?: number;
       content: string;
       category?: BuiltinAgentMemoryEntry['category'];
       layer?: BuiltinAgentMemoryLayer;

@@ -266,6 +266,8 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.agentUpsertMemory, (_event, input) => {
     const parsed = z
       .object({
+        id: z.string().uuid().optional(),
+        expected_revision: z.number().int().min(0).optional(),
         content: z.string().min(1).max(2000),
         category: z.enum(['preference', 'fact', 'convention']).optional(),
         layer: z.enum(['identity', 'principle', 'recent']).optional(),

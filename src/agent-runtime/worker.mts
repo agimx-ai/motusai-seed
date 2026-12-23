@@ -340,6 +340,8 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       return memoryStore.view();
     case 'memory.upsert':
       return await memoryStore.upsertEntry({
+        id: operation.id,
+        expected_revision: operation.expected_revision,
         content: operation.content,
         category: operation.category,
         layer: operation.layer,

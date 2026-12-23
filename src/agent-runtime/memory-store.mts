@@ -555,6 +555,8 @@ export class BuiltinMemoryStore {
   }
 
   async upsertEntry(input: {
+    id?: string;
+    expected_revision?: number;
     content: string;
     category?: BuiltinAgentMemoryEntry['category'];
     layer?: BuiltinAgentMemoryLayer;
@@ -583,6 +585,55 @@ export class BuiltinMemoryStore {
       const liveEntries = this.state.entries
         .map((entry) => normalizeEntry(entry))
         .filter((entry) => !isExpiredRecent(entry, nowMs));
+
+      if (input.id) {
+        if (input.expected_revision !== undefined && this.state.revision !== input.expected_revision) {
+          throw Object.assign(new Error('Shared memory revision conflict.'), {
+            code: 'memory_revision_conflict',
+          });
+        }
+        const existing = liveEntries.find((entry) => entry.id === input.id);
+        if (!existing) {
+          throw Object.assign(new Error('Shared memory entry not found.'), {
+            code: 'memory_not_found',
+          });
+        }
+        const conflict = liveEntries.find(
+          (entry) => entry.id !== existing.id && normalized(entry.content) === normalized(content),
+        );
+        if (conflict) {
+          throw new Error('An identical memory entry already exists.');
+        }
+        const nextCategory =
+          input.category && CATEGORIES.has(input.category) ? input.category : existing.category;
+        const nextLayer: BuiltinAgentMemoryLayer =
+          input.layer && LAYERS.has(input.layer) ? input.layer : (existing.layer ?? inferLayerFromCategory(nextCategory));
+        const nextStatus: BuiltinAgentMemoryStatus =
+          input.status && STATUSES.has(input.status) ? input.status : (existing.status ?? 'confirmed');
+        const nextExpiresAt =
+          input.expires_at !== undefined
+            ? input.expires_at
+            : nextLayer === 'recent'
+              ? existing.expires_at ?? new Date(nowMs + DEFAULT_RECENT_TTL_MS).toISOString()
+              : null;
+        const updated: BuiltinAgentMemoryEntry = {
+          ...existing,
+          content,
+          category: nextCategory,
+          layer: nextLayer,
+          status: nextStatus,
+          locked: input.locked ?? existing.locked,
+          expires_at: nextExpiresAt,
+          revision: existing.revision + 1,
+          updated_at: nowIso,
+        };
+        await this.commitState({
+          ...this.state,
+          generation: this.state.generation + 1,
+          entries: liveEntries.map((entry) => (entry.id === existing.id ? updated : entry)),
+        });
+        return this.view();
+      }
 
       const expiresAt =
         input.expires_at !== undefined

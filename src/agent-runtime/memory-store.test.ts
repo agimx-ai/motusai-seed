@@ -171,4 +171,41 @@ describe('builtin memory store', () => {
     expect(boundedRecent.length).toBeLessThanOrEqual(30);
     expect(boundedRecent.some((e) => e.content === '近期事项 #33')).toBe(true);
   });
+
+  it('supports editing an existing entry in place via upsertEntry with CAS revision checks', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-builtin-memory-edit-'));
+    tempDirs.push(root);
+    const file = join(root, 'memory', 'state.json');
+
+    const store = new BuiltinMemoryStore(file);
+    await store.initialize('manual');
+
+    const created = await store.upsertEntry({
+      content: '晚上九点半后不要主动打扰我。',
+      category: 'preference',
+      layer: 'principle',
+      source: { kind: 'management' },
+    });
+    const entry = created.entries[0]!;
+    expect(entry.layer).toBe('principle');
+
+    await expect(
+      store.upsertEntry({
+        id: entry.id,
+        expected_revision: 999,
+        content: '晚上十点后不要主动打扰我。',
+      }),
+    ).rejects.toMatchObject({ code: 'memory_revision_conflict' });
+
+    const edited = await store.upsertEntry({
+      id: entry.id,
+      expected_revision: created.revision,
+      content: '晚上十点后不要主动打扰我。',
+    });
+    expect(edited.entries).toHaveLength(1);
+    expect(edited.entries[0]!.id).toBe(entry.id);
+    expect(edited.entries[0]!.content).toBe('晚上十点后不要主动打扰我。');
+    expect(edited.entries[0]!.layer).toBe('principle');
+    expect(edited.entries[0]!.revision).toBe(2);
+  });
 });
