@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
 import { copyTextToClipboard } from '../../lib/clipboard';
+import { userFacingErrorMessage } from '../../lib/errors';
 import type {
   MeetingDetail,
   MeetingExporterTarget,
@@ -402,7 +403,13 @@ export function MeetingSummaryPane({
                         key={record.target_key}
                         className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/20 bg-rose-500/[0.07] px-2.5 py-1 text-[11.5px] text-rose-600 dark:text-rose-300"
                       >
-                        <Tooltip content={record.error_message ?? t('meeting.export.failed')}>
+                        <Tooltip
+                          content={
+                            record.error_message
+                              ? userFacingErrorMessage(record.error_message)
+                              : t('meeting.export.failed')
+                          }
+                        >
                           <span className="inline-flex items-center gap-1.5">
                             <AlertCircle size={12} />
                             <span>{record.target_label}</span>

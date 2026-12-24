@@ -209,6 +209,10 @@ function createSeedCloudProvider(
         meta?.reasoning &&
           (supported.some((effort) => effort !== 'none' && effort !== 'off') || meta.reasoning.mandatory),
       );
+      const isOrgByok =
+        profile.model.startsWith('edge:') ||
+        meta?.billing_type === 'org_byok' ||
+        meta?.source === 'organization';
       return {
         id: profile.model,
         name: meta?.display_name || profile.model,
@@ -219,10 +223,14 @@ function createSeedCloudProvider(
         ...(reasoning
           ? {
               thinkingLevelMap: {
-                off: !meta?.reasoning?.mandatory ? 'none' : null,
+                ...(isOrgByok
+                  ? meta?.reasoning?.mandatory
+                    ? { off: null }
+                    : {}
+                  : { off: !meta?.reasoning?.mandatory ? 'none' : null }),
                 ...Object.fromEntries(levels.map((level) => [level, supported.includes(level) ? level : null])),
               },
-              compat: { thinkingFormat: 'openrouter' as const },
+              compat: { thinkingFormat: isOrgByok ? ('openai' as const) : ('openrouter' as const) },
             }
           : {}),
         input,

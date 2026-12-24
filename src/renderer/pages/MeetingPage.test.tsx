@@ -124,4 +124,25 @@ describe('MeetingPage deep-link initialMeetingId', () => {
       expect(screen.getByText(/组织拆分时要明确告知相关人员单据移转到哪个组织/)).toBeTruthy();
     });
   });
+
+  it('formats raw gateway JSON error_message into product-facing copy in the meeting recorder pane', async () => {
+    const rawGatewayError =
+      'Connection error.: { "error": { "message": "Unknown parameter: \'reasoning\'.", "type": "invalid_request_error", "param": "reasoning", "code": "unknown_parameter" } } (validation_error)';
+    const detail = buildMeetingDetail('meeting-err', '面聊记录 11:59');
+    detail.meeting.error_message = rawGatewayError;
+    (window.motusSeed.meetingGet as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => detail);
+
+    render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <MeetingPage initialMeetingId="meeting-err" />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('模型网关不支持参数「reasoning」，请联系管理员在模型配置中调整')).toBeTruthy();
+    });
+    expect(screen.queryByText(/Connection error/)).toBeNull();
+  });
 });

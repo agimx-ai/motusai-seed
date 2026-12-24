@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '@motus-ai/seed-sdk/react';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
+import { userFacingErrorMessage } from '../../lib/errors';
 import {
   MeetingLiveWaveformCanvas,
   MeetingWaveformPlayer,
@@ -357,7 +358,7 @@ export function MeetingRecorderPane({
             {meeting.error_message && (
               <div className="flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-700 dark:text-rose-300">
                 <AlertTriangle size={14} className="shrink-0" />
-                <span>{meeting.error_message}</span>
+                <span>{userFacingErrorMessage(meeting.error_message)}</span>
               </div>
             )}
           </div>

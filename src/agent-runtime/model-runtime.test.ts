@@ -407,4 +407,110 @@ describe('builtin agent model-runtime modalities', () => {
       await rm(dataPath, { recursive: true, force: true });
     }
   });
+
+  it('uses standard OpenAI thinking format for Edge/org BYOK models and omits reasoning params when thinking is off', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-edge-reasoning-runtime-'));
+    try {
+      const cloudModels: SeedCloudModel[] = [
+        {
+          model_id: 'edge:agimx:gpt-5',
+          display_name: 'AGIMX GPT-5',
+          source: 'organization',
+          billing_type: 'org_byok',
+          reasoning: { supported_efforts: ['low', 'medium', 'high'], mandatory: false, default_effort: 'medium' },
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        },
+        {
+          model_id: 'platform/claude-sonnet',
+          display_name: 'Platform Claude',
+          source: 'platform',
+          billing_type: 'credits',
+          reasoning: { supported_efforts: ['low', 'high'], mandatory: false, default_effort: 'low' },
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        },
+      ];
+
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: hostedProfileId('edge:agimx:gpt-5'),
+          profiles: [],
+        },
+        cloudModels,
+      );
+
+      const capturedPayloads: Array<Record<string, unknown>> = [];
+      let streamReads = 0;
+      const runtime = await createBuiltinModelRuntime({
+        config,
+        dataPath,
+        cloudModels,
+        cloudRelay: async (request) => {
+          if (request.operation === 'stream.start') {
+            capturedPayloads.push((request.payload ?? {}) as Record<string, unknown>);
+            streamReads = 0;
+            return { stream_id: 'stream-test-1' };
+          }
+          if (request.operation === 'stream.next') {
+            streamReads += 1;
+            if (streamReads === 1) {
+              const sse =
+                'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"edge:agimx:gpt-5","choices":[{"index":0,"delta":{"role":"assistant","content":"{\\"ok\\":true}"},"finish_reason":null}]}\n\n' +
+                'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"edge:agimx:gpt-5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n' +
+                'data: [DONE]\n\n';
+              return { done: false, chunk: Buffer.from(sse, 'utf8').toString('base64') };
+            }
+            return { done: true };
+          }
+          return { ok: true };
+        },
+      });
+
+      const listed = listAvailableModels(config, runtime, cloudModels);
+      const byId = new Map(listed.map((item) => [item.id, item]));
+      expect(byId.get(hostedProfileId('edge:agimx:gpt-5'))?.thinking_levels).toEqual([
+        'off',
+        'low',
+        'medium',
+        'high',
+      ]);
+
+      const edgeProfile = config.model_profiles.find((p) => p.model === 'edge:agimx:gpt-5')!;
+      const edgeModel = resolveBuiltinModel(runtime, edgeProfile) as any;
+      expect(edgeModel.compat).toEqual({ thinkingFormat: 'openai' });
+      expect(edgeModel.thinkingLevelMap?.off).toBeUndefined();
+
+      const platformProfile = config.model_profiles.find((p) => p.model === 'platform/claude-sonnet')!;
+      const platformModel = resolveBuiltinModel(runtime, platformProfile) as any;
+      expect(platformModel.compat).toEqual({ thinkingFormat: 'openrouter' });
+      expect(platformModel.thinkingLevelMap?.off).toBe('none');
+
+      const response = await runtime.completeSimple(
+        edgeModel,
+        {
+          systemPrompt: 'Respond with JSON.',
+          messages: [{ role: 'user', content: 'Summarize.', timestamp: Date.now() }],
+        },
+        { maxTokens: 512 },
+      );
+      expect(response.stopReason).toBe('stop');
+      expect(capturedPayloads).toHaveLength(1);
+      expect(capturedPayloads[0]).not.toHaveProperty('reasoning');
+      expect(capturedPayloads[0]).not.toHaveProperty('reasoning_effort');
+
+      const thinkingResponse = await runtime.complete(
+        edgeModel,
+        {
+          systemPrompt: 'Respond with JSON.',
+          messages: [{ role: 'user', content: 'Reason deeply.', timestamp: Date.now() }],
+        },
+        { maxTokens: 512, reasoningEffort: 'medium' } as any,
+      );
+      expect(thinkingResponse.stopReason).toBe('stop');
+      expect(capturedPayloads).toHaveLength(2);
+      expect(capturedPayloads[1]).not.toHaveProperty('reasoning');
+      expect(capturedPayloads[1]?.reasoning_effort).toBe('medium');
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
 });
