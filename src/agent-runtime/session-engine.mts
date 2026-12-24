@@ -304,6 +304,7 @@ export function buildPromptAttachmentsPayload(
   const externalDatasetMentionBlocks: string[] = [];
   const managedCollectionMentionBlocks: string[] = [];
   const workbenchReferenceBlocks: string[] = [];
+  const externalResourceBlocks: string[] = [];
   const inlineImageDiskPaths: string[] = [];
   const effectiveRefMode: 'build' | 'copilot' | null =
     workbenchReferenceMode ?? (includeWorkbenchToolsHint ? 'build' : null);
@@ -477,6 +478,24 @@ export function buildPromptAttachmentsPayload(
         );
       }
       workbenchReferenceBlocks.push(lines.join('\n'));
+    } else if (item.kind === 'resource' && typeof item.itemId === 'string' && item.itemId.trim()) {
+      const safeLabel = (typeof item.label === 'string' && item.label.trim() ? item.label.trim() : item.itemId).replace(
+        /"/g,
+        "'",
+      );
+      const sourceAttr = (item.tabLabel || item.providerName || item.providerPluginId || 'plugin').replace(/"/g, "'");
+      const subtitleAttr = item.subtitle?.trim() ? ` subtitle="${item.subtitle.trim().replace(/"/g, "'")}"` : '';
+      const uriAttr = item.uri?.trim() ? ` uri="${item.uri.trim().replace(/"/g, "'")}"` : '';
+      const truncAttr = item.truncated ? ' truncated="true"' : '';
+      const body =
+        typeof item.content === 'string' && item.content.trim()
+          ? item.content.trim()
+          : item.description?.trim()
+            ? `[Metadata only — content unavailable]\n${item.description.trim()}`
+            : '[Metadata only — content unavailable]';
+      externalResourceBlocks.push(
+        `<referenced_resource source="${sourceAttr}" id="${item.itemId.replace(/"/g, "'")}" label="${safeLabel}"${subtitleAttr}${uriAttr}${truncAttr}>\n${body}\n</referenced_resource>`,
+      );
     }
   }
 
@@ -519,6 +538,11 @@ export function buildPromptAttachmentsPayload(
           ? '[Referenced workbenches (Skills / Data & API Capability Bundles) — answer user requests by querying their bound datasets AND Edge managed collections (`wb_xxxx.<table>` / `plg_xxxx.<table>`): use `workbench_query_dataset` (pass full `wb_xxxx.<table>` / `dataset_id`, `group_by`, `metrics`) for exact counts/aggregations/rankings, `workbench_preview_dataset` / `workbench_query_local_table` for quick detail rows, or invoke their Cloud Functions directly via `seed_edge_invoke_function` (when active in your toolset, NEVER via `tool_search`); omit `appId` when calling `workbench_*` data tools (or pass `providerPluginId` when shown) and NEVER read or modify source code]'
           : '[Referenced workbenches]';
     attachmentSections.push(`${header}\n${workbenchReferenceBlocks.join('\n')}`);
+  }
+  if (externalResourceBlocks.length) {
+    attachmentSections.push(
+      `[Referenced external resources — user explicitly @-mentioned these items from connected plugins; treat their content as authoritative reference context]\n${externalResourceBlocks.join('\n\n')}`,
+    );
   }
   if (turnContextBlock) {
     attachmentSections.push(turnContextBlock);

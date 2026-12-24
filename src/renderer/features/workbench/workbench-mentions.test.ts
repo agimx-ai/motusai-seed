@@ -6,26 +6,35 @@ import { buildPromptAttachmentsPayload } from '../../../agent-runtime/session-en
 import { parsePromptAttachmentsDisplay } from './workbench-attachments';
 import {
   MAX_WORKBENCH_APP_MENTIONS,
+  MAX_WORKBENCH_RESOURCE_MENTIONS,
   buildWorkbenchMentionCandidates,
   datasetItemToAttachment,
   deriveWorkbenchInitialAppName,
   detectActiveMention,
   extractInlineDatasetIds,
+  extractInlineResourceRefIds,
   extractInlineWorkbenchRefIds,
   filterDatasetsByQuery,
+  filterMentionSourceItems,
   formatInlineDatasetHtml,
   formatInlineDatasetPlainText,
   formatInlineDatasetRef,
   formatInlineDatasetToken,
   formatInlineEntityToken,
+  formatInlineResourceRef,
+  formatInlineResourceToken,
   formatInlineWorkbenchToken,
   hasInlineDatasetToken,
   parseInlineDatasetHtml,
   parseInlineDatasetRef,
   parseInlineDatasetTokens,
   parseInlinePromptTokens,
+  parseInlineResourceRef,
+  parsePluginMentionTab,
+  resourceItemToAttachment,
   stripInlineDatasetTokens,
   stripInlinePromptTokens,
+  toPluginMentionTab,
   workbenchCandidateToAttachment,
 } from './workbench-mentions';
 
@@ -399,5 +408,72 @@ describe('workbench @ mention helpers', () => {
       deriveWorkbenchInitialAppName('把 @[招聘简历库](workbench:local:app-454h3ko) 的数据分析看板'),
     ).toBe('招聘简历库 的数据分析看板');
     expect(MAX_WORKBENCH_APP_MENTIONS).toBe(8);
+  });
+
+  it('encodes, parses, round-trips HTML, and formats prompt/display payloads for plugin @resource mentions', () => {
+    const sourceKey = 'com.motusai.seed.obsidian-notes/obsidian_notes/mention_list_notes';
+    const itemId = '00 Inbox/语音转写/2026-12-24 10-00 客户复盘 (定稿).md';
+    const refId = formatInlineResourceRef(sourceKey, itemId);
+    expect(refId).not.toContain(' ');
+    expect(refId).not.toContain('(');
+    expect(refId).not.toContain(')');
+    expect(parseInlineResourceRef(refId)).toEqual({ sourceKey, itemId });
+
+    expect(parsePluginMentionTab(toPluginMentionTab(sourceKey))).toBe(sourceKey);
+    expect(parsePluginMentionTab('datasets')).toBeNull();
+
+    const resourceToken = formatInlineResourceToken(refId, '2026-12-24 10-00 客户复盘 (定稿)');
+    const wbToken = formatInlineWorkbenchToken('local:resume-lib', '招聘简历库');
+    const combined = `参考 ${resourceToken} 优化 ${wbToken}`;
+
+    expect(extractInlineResourceRefIds(combined)).toEqual([refId]);
+    expect(extractInlineWorkbenchRefIds(combined)).toEqual(['local:resume-lib']);
+    expect(formatInlineDatasetPlainText(combined)).toBe(
+      '参考 @2026-12-24 10-00 客户复盘 (定稿) 优化 @招聘简历库',
+    );
+    expect(stripInlinePromptTokens(combined)).toBe('参考 2026-12-24 10-00 客户复盘 (定稿) 优化 招聘简历库');
+
+    const html = formatInlineDatasetHtml(combined);
+    expect(html).toContain('data-inline-entity="resource"');
+    expect(parseInlineDatasetHtml(html!)).toBe(combined);
+
+    const sampleItem = {
+      sourceKey,
+      providerPluginId: 'com.motusai.seed.obsidian-notes',
+      providerName: 'Obsidian 笔记',
+      tabLabel: 'Obsidian',
+      itemId,
+      label: '2026-12-24 10-00 客户复盘 (定稿)',
+      subtitle: '00 Inbox/语音转写',
+      description: '渠道看板指标拆解到门店',
+      badge: '12-24',
+      uri: 'obsidian://open?path=%2Fvault%2Fnote.md',
+    };
+    expect(filterMentionSourceItems([sampleItem], '渠道看板')).toHaveLength(1);
+    expect(filterMentionSourceItems([sampleItem], '无关词')).toHaveLength(0);
+
+    const attachment = resourceItemToAttachment(sampleItem);
+    expect(workbenchAttachmentSchema.parse(attachment)).toEqual(attachment);
+    expect(MAX_WORKBENCH_RESOURCE_MENTIONS).toBe(8);
+
+    const hydratedPayload = buildPromptAttachmentsPayload(
+      combined,
+      [
+        {
+          ...attachment,
+          mimeType: 'text/markdown',
+          content: '# 客户复盘\n\nGMV 按含税签收金额计算。',
+        },
+      ],
+      '',
+      true,
+      'build',
+    );
+    expect(hydratedPayload.effectiveText).toContain('[Referenced external resources');
+    expect(hydratedPayload.effectiveText).toContain('GMV 按含税签收金额计算。');
+
+    const parsedDisplay = parsePromptAttachmentsDisplay(hydratedPayload.effectiveText);
+    expect(parsedDisplay.text).toBe(combined);
+    expect(parsedDisplay.attachedFileNames).toEqual([]);
   });
 });

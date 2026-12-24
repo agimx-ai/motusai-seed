@@ -1159,7 +1159,16 @@
       "relationsPrefix": "关联: {{items}}",
       "relationsMore": " 等 {{count}} 条",
       "fieldsPrefix": "字段: {{items}}",
-      "fieldsMore": " 等 {{count}} 个"
+      "fieldsMore": " 等 {{count}} 个",
+      "maxResourcesWarning": "单次最多可同时引用 {{max}} 条外部资料",
+      "loadingResources": "正在读取内容…",
+      "resourceUnconfiguredTitle": "尚未配置「{{source}}」",
+      "resourceUnconfiguredDesc": "请先在插件设置中完成配置后再引用。",
+      "resourceErrorTitle": "无法读取来源内容",
+      "noResourcesMatch": "在「{{source}}」中未找到匹配「{{query}}」的内容",
+      "emptyResources": "「{{source}}」暂无可引用内容",
+      "emptyFolder": "空文件夹",
+      "viewAllResources": "查看全部 {{count}} 条 {{source}}"
     },
     "deleteApp": "删除应用",
     "deleteConfirm": "确定删除微应用「{{name}}」？其本地文件将被移除。",

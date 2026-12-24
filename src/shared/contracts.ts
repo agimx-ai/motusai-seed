@@ -125,6 +125,50 @@ export type WorkbenchDatasetCatalogResult = {
   errorCode?: string;
 };
 
+export type WorkbenchMentionSourceMeta = {
+  sourceKey: string;
+  providerPluginId: string;
+  providerName: string;
+  capability: string;
+  listMethod: string;
+  resolveMethod?: string;
+  tabLabel: string;
+  description?: string;
+  iconDataUrl?: string;
+  iconDarkDataUrl?: string;
+  supportsSearch: boolean;
+  supportsHierarchy?: boolean;
+};
+
+export type WorkbenchMentionSourceItem = {
+  sourceKey: string;
+  providerPluginId: string;
+  providerName: string;
+  tabLabel: string;
+  itemId: string;
+  itemKind?: 'item' | 'folder';
+  hasChildren?: boolean;
+  label: string;
+  subtitle?: string;
+  description?: string;
+  badge?: string;
+  uri?: string;
+  iconDataUrl?: string;
+  iconDarkDataUrl?: string;
+};
+
+export type WorkbenchMentionSourceResult = {
+  source: WorkbenchMentionSourceMeta;
+  status: 'ready' | 'unconfigured' | 'error';
+  items: WorkbenchMentionSourceItem[];
+  message?: string;
+};
+
+export type WorkbenchMentionSourcesCatalogResult = {
+  sources: WorkbenchMentionSourceResult[];
+  fetchedAt: string;
+};
+
 export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
@@ -881,6 +925,13 @@ export type SeedApi = {
     active_session_id: string;
   }>;
   workbenchListDatasets(options?: { refresh?: boolean }): Promise<WorkbenchDatasetCatalogResult>;
+  workbenchListMentionSources(options?: {
+    query?: string;
+    sourceKey?: string;
+    parentId?: string;
+    mode?: 'flat' | 'hierarchy';
+    refresh?: boolean;
+  }): Promise<WorkbenchMentionSourcesCatalogResult>;
   workbenchBuildSubmit(input: {
     appId?: string;
     profile?: import('./agent-runtime').WorkbenchAssistantProfile;
@@ -1313,6 +1364,7 @@ export const ipcChannels = {
   workbenchOpenExportedFile: 'seed:workbench:open-exported-file',
   workbenchReadSessionImage: 'seed:workbench:read-session-image',
   workbenchListDatasets: 'seed:workbench:list-datasets',
+  workbenchListMentionSources: 'seed:workbench:list-mention-sources',
   workbenchBuildSession: 'seed:workbench:build-session',
   workbenchListSessions: 'seed:workbench:list-sessions',
   workbenchDeleteSession: 'seed:workbench:delete-session',

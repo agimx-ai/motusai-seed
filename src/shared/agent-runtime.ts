@@ -326,6 +326,22 @@ export type WorkbenchBuildAttachment =
         description?: string;
         endpoints?: string[];
       }>;
+    }
+  | {
+      kind: 'resource';
+      refId: string;
+      sourceKey: string;
+      providerPluginId: string;
+      providerName?: string;
+      tabLabel?: string;
+      itemId: string;
+      label: string;
+      subtitle?: string;
+      description?: string;
+      uri?: string;
+      mimeType?: string;
+      content?: string;
+      truncated?: boolean;
     };
 
 export type BuiltinAgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';

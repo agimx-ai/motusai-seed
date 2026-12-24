@@ -523,4 +523,22 @@ export const workbenchAttachmentSchema = z.discriminatedUnion('kind', [
         .optional(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('resource'),
+      refId: z.string().min(1).max(1_024),
+      sourceKey: z.string().min(1).max(256),
+      providerPluginId: z.string().min(1).max(128),
+      providerName: z.string().max(200).optional(),
+      tabLabel: z.string().max(80).optional(),
+      itemId: z.string().min(1).max(1_024),
+      label: z.string().min(1).max(240),
+      subtitle: z.string().max(512).optional(),
+      description: z.string().max(1_000).optional(),
+      uri: z.string().max(2_048).optional(),
+      mimeType: z.string().max(120).optional(),
+      content: z.string().max(24_000).optional(),
+      truncated: z.boolean().optional(),
+    })
+    .strict(),
 ]);

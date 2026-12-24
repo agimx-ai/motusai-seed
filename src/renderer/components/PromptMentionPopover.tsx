@@ -80,6 +80,7 @@ export type PromptMentionTabOption<T extends string = string> = {
   id: T;
   label: string;
   title?: string;
+  icon?: ReactNode;
 };
 
 export function PromptMentionTabPills<T extends string>({
@@ -87,7 +88,7 @@ export function PromptMentionTabPills<T extends string>({
   activeTab,
   onSelectTab,
   dataSlot = 'mention-kind-tabs',
-  className = 'flex min-w-0 flex-1 items-center gap-1',
+  className = 'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
   pillClassName = 'px-2.5',
 }: {
   tabs: readonly PromptMentionTabOption<T>[];
@@ -110,13 +111,14 @@ export function PromptMentionTabPills<T extends string>({
             title={tab.title}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSelectTab(tab.id)}
-            className={`h-6 shrink-0 cursor-pointer rounded-full text-[11px] font-medium transition-colors ${pillClassName} ${
+            className={`inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full text-[11px] font-medium transition-colors ${pillClassName} ${
               isActive
                 ? 'bg-black/[0.09] text-black/90 dark:bg-white/[0.14] dark:text-white/95'
                 : 'text-black/45 hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80'
             }`}
           >
-            {tab.label}
+            {tab.icon}
+            <span>{tab.label}</span>
           </button>
         );
       })}

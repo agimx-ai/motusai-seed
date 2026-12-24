@@ -5,15 +5,18 @@ import type {
   WorkbenchDatasetCatalogItem,
   WorkbenchDatasetCatalogProvider,
   WorkbenchDatasetCatalogResult,
+  WorkbenchMentionSourceItem,
 } from '../../../shared/contracts';
 
 export type WorkbenchMentionLocalAppEntry = WorkbenchManifest['apps'][number];
 
 export const MAX_WORKBENCH_DATASET_MENTIONS = 8;
 export const MAX_WORKBENCH_APP_MENTIONS = 8;
+export const MAX_WORKBENCH_RESOURCE_MENTIONS = 8;
+export const PLUGIN_MENTION_TAB_PREFIX = 'plugin:' as const;
 
 export type InlinePromptEntity = {
-  kind: 'dataset' | 'workbench' | 'user';
+  kind: 'dataset' | 'workbench' | 'user' | 'resource';
   id: string;
   label: string;
 };
@@ -21,7 +24,18 @@ export type InlinePromptEntity = {
 export function parseInlineEntityKind(raw: string | null | undefined): InlinePromptEntity['kind'] {
   if (raw === 'workbench') return 'workbench';
   if (raw === 'user') return 'user';
+  if (raw === 'resource') return 'resource';
   return 'dataset';
+}
+
+export function toPluginMentionTab(sourceKey: string): `plugin:${string}` {
+  return `${PLUGIN_MENTION_TAB_PREFIX}${sourceKey}`;
+}
+
+export function parsePluginMentionTab(tab: string): string | null {
+  return tab.startsWith(PLUGIN_MENTION_TAB_PREFIX)
+    ? tab.slice(PLUGIN_MENTION_TAB_PREFIX.length) || null
+    : null;
 }
 
 export type WorkbenchMentionCandidate = {
@@ -64,7 +78,34 @@ export type ActiveMentionMatch = {
 };
 
 export const MENTION_BOUNDARY_RE = /[\s,.;:!?(\[{'"，。！？、；：（【「『]/;
-const INLINE_ENTITY_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\((dataset|workbench|user):([^\\s)]+)\\)';
+const INLINE_ENTITY_TOKEN_SOURCE = '@\\[([^\\]]+)\\]\\((dataset|workbench|user|resource):([^\\s)]+)\\)';
+
+function encodeInlineResourceSegment(raw: string): string {
+  return encodeURIComponent(raw).replace(/\(/g, '%28').replace(/\)/g, '%29');
+}
+
+export function formatInlineResourceRef(sourceKey: string, itemId: string): string {
+  return `${encodeInlineResourceSegment(sourceKey.trim())}::${encodeInlineResourceSegment(itemId.trim())}`;
+}
+
+export function parseInlineResourceRef(rawRef: string): { sourceKey: string; itemId: string } {
+  const trimmed = rawRef.trim();
+  const sep = trimmed.indexOf('::');
+  if (sep > 0) {
+    try {
+      return {
+        sourceKey: decodeURIComponent(trimmed.slice(0, sep)),
+        itemId: decodeURIComponent(trimmed.slice(sep + 2)),
+      };
+    } catch {
+      return {
+        sourceKey: trimmed.slice(0, sep),
+        itemId: trimmed.slice(sep + 2),
+      };
+    }
+  }
+  return { sourceKey: '', itemId: trimmed };
+}
 
 export function formatInlineDatasetRef(datasetId: string, providerPluginId?: string): string {
   const parsed = providerPluginId ? { datasetId, providerPluginId } : parseInlineDatasetRef(datasetId);
@@ -152,6 +193,12 @@ export function formatInlineUserToken(userId: string, name: string): string {
   return `@[${sanitizeInlineLabel(name, safeRef)}](user:${safeRef})`;
 }
 
+export function formatInlineResourceToken(refId: string, label: string): string {
+  const safeRef = refId.trim().replace(/[)\s]/g, '');
+  if (!safeRef) return label;
+  return `@[${sanitizeInlineLabel(label, safeRef)}](resource:${safeRef})`;
+}
+
 export function formatInlineEntityToken(
   kind: InlinePromptEntity['kind'],
   id: string,
@@ -159,6 +206,7 @@ export function formatInlineEntityToken(
 ): string {
   if (kind === 'workbench') return formatInlineWorkbenchToken(id, label);
   if (kind === 'user') return formatInlineUserToken(id, label);
+  if (kind === 'resource') return formatInlineResourceToken(id, label);
   return formatInlineDatasetToken(id, label);
 }
 
@@ -209,6 +257,18 @@ export function extractInlineWorkbenchRefIds(text: string): string[] {
   const seen = new Set<string>();
   for (const seg of parseInlinePromptTokens(text)) {
     if (seg.type !== 'entity' || seg.entity.kind !== 'workbench') continue;
+    if (seen.has(seg.entity.id)) continue;
+    seen.add(seg.entity.id);
+    ids.push(seg.entity.id);
+  }
+  return ids;
+}
+
+export function extractInlineResourceRefIds(text: string): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of parseInlinePromptTokens(text)) {
+    if (seg.type !== 'entity' || seg.entity.kind !== 'resource') continue;
     if (seen.has(seg.entity.id)) continue;
     seen.add(seg.entity.id);
     ids.push(seg.entity.id);
@@ -736,6 +796,59 @@ export function workbenchCandidateToAttachment(
     ...(item.icon ? { icon: item.icon } : {}),
     permission: item.permission,
   };
+}
+
+function getResourceMatchRank(item: WorkbenchMentionSourceItem, q: string): number {
+  const label = item.label.toLowerCase();
+  const subtitle = item.subtitle?.toLowerCase() ?? '';
+  const itemId = item.itemId.toLowerCase();
+  if (label === q || itemId === q) return 0;
+  if (label.startsWith(q)) return 1;
+  if (label.includes(q)) return 2;
+  if (subtitle.includes(q) || itemId.includes(q) || item.description?.toLowerCase().includes(q)) return 3;
+  return -1;
+}
+
+export function filterMentionSourceItems(
+  items: readonly WorkbenchMentionSourceItem[],
+  query: string,
+): WorkbenchMentionSourceItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...items];
+  return items
+    .map((item, index) => ({ item, rank: getResourceMatchRank(item, q), index }))
+    .filter((entry) => entry.rank >= 0)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.item);
+}
+
+export function resourceItemToAttachment(
+  item: WorkbenchMentionSourceItem,
+): Extract<WorkbenchBuildAttachment, { kind: 'resource' }> {
+  const refId = formatInlineResourceRef(item.sourceKey, item.itemId);
+  return {
+    kind: 'resource',
+    refId,
+    sourceKey: item.sourceKey,
+    providerPluginId: item.providerPluginId,
+    providerName: item.providerName,
+    tabLabel: item.tabLabel,
+    itemId: item.itemId,
+    label: item.label,
+    ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.uri ? { uri: item.uri } : {}),
+  };
+}
+
+export function formatResourceTooltip(item: WorkbenchMentionSourceItem): string {
+  return [
+    `${item.label} · ${item.tabLabel || item.providerName}`,
+    item.subtitle || '',
+    item.description || '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export function formatWorkbenchTooltip(

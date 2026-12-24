@@ -62,7 +62,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   });
 
   cleaned = cleaned.replace(
-    /\n*\[Attached reference files\]\n([\s\S]*?)(?=\n*\[(?:Attached workspace files|Referenced live enterprise datasets|Referenced enterprise shared collections|Referenced workbenches)|$)/,
+    /\n*\[Attached reference files\]\n([\s\S]*?)(?=\n*\[(?:Attached workspace files|Referenced live enterprise datasets|Referenced enterprise shared collections|Referenced workbenches|Referenced external resources)|$)/,
     (_, block: string) => {
       const nameRe = /<attached_file name="([^"]*)">/g;
       let match: RegExpExecArray | null;
@@ -74,7 +74,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
-    /\n*\[Attached local files[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced live enterprise datasets|Referenced enterprise shared collections|Referenced workbenches)|$)/,
+    /\n*\[Attached local files[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced live enterprise datasets|Referenced enterprise shared collections|Referenced workbenches|Referenced external resources)|$)/,
     (_, block: string) => {
       const nameRe = /name="([^"]*)"/g;
       let match: RegExpExecArray | null;
@@ -86,7 +86,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
-    /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced live enterprise datasets|Referenced enterprise shared collections|Referenced workbenches)|$)/,
+    /\n*\[Attached workspace files[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced live enterprise datasets|Referenced enterprise shared collections|Referenced workbenches|Referenced external resources)|$)/,
     (_, block: string) => {
       const nameRe = /name="([^"]*)"/g;
       let match: RegExpExecArray | null;
@@ -100,7 +100,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   const inlineDatasetMentionPresent = hasInlineDatasetToken(cleaned);
 
   cleaned = cleaned.replace(
-    /\n*\[Referenced live enterprise datasets[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced enterprise shared collections|Referenced workbenches)|$)/,
+    /\n*\[Referenced live enterprise datasets[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced enterprise shared collections|Referenced workbenches|Referenced external resources)|$)/,
     (_, block: string) => {
       if (!inlineDatasetMentionPresent) {
         const nameRe = /name="([^"]*)"/g;
@@ -114,7 +114,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
   );
 
   cleaned = cleaned.replace(
-    /\n*\[Referenced enterprise shared collections[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced workbenches|$)/,
+    /\n*\[Referenced enterprise shared collections[^\]]*\]\n([\s\S]*?)(?=\n*\[(?:Referenced workbenches|Referenced external resources)|$)/,
     (_, block: string) => {
       if (!inlineDatasetMentionPresent) {
         const nameRe = /name="([^"]*)"/g;
@@ -127,7 +127,12 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
     },
   );
 
-  cleaned = cleaned.replace(/\n*\[Referenced workbenches[^\]]*\]\n([\s\S]*)$/, '');
+  cleaned = cleaned.replace(
+    /\n*\[Referenced workbenches[^\]]*\]\n([\s\S]*?)(?=\n*\[Referenced external resources|$)/,
+    '',
+  );
+
+  cleaned = cleaned.replace(/\n*\[Referenced external resources[^\]]*\]\n([\s\S]*)$/, '');
 
   return {
     text: cleaned.trim(),
@@ -137,7 +142,7 @@ export function parsePromptAttachmentsDisplay(rawText: string): {
 
 export type WorkbenchAttachmentDraft = {
   id: string;
-  attachment: Exclude<WorkbenchBuildAttachment, { kind: 'dataset' | 'workbench' }>;
+  attachment: Exclude<WorkbenchBuildAttachment, { kind: 'dataset' | 'workbench' | 'resource' }>;
   previewUrl?: string;
   previewText?: string;
 };

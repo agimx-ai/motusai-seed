@@ -339,6 +339,20 @@ export function registerIpc(runtime: SeedRuntime) {
     const parsed = z.object({ refresh: z.boolean().optional() }).strict().optional().parse(input);
     return runtime.workbenchListDatasets(parsed);
   });
+  handle(ipcChannels.workbenchListMentionSources, (_event, input) => {
+    const parsed = z
+      .object({
+        query: z.string().max(200).optional(),
+        sourceKey: z.string().min(1).max(256).optional(),
+        parentId: z.string().max(1024).optional(),
+        mode: z.enum(['flat', 'hierarchy']).optional(),
+        refresh: z.boolean().optional(),
+      })
+      .strict()
+      .optional()
+      .parse(input);
+    return runtime.workbenchListMentionSources(parsed);
+  });
   handle(ipcChannels.workbenchBuildSession, (_event, input) => {
     const parsed = z
       .object({

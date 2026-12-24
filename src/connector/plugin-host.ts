@@ -1436,6 +1436,8 @@ export class SeedPluginHost {
                   ],
                 },
                 { match: { method_annotation: 'agent.tool', equals: true } },
+                { match: { method_annotation: 'mention.source', equals: true } },
+                { match: { method_annotation: 'mention.resolve', equals: true } },
               ],
               capabilities: [],
             }

@@ -8,7 +8,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { EditorState as PmEditorState } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Database, LayoutGrid, User } from 'lucide-react';
+import { Database, FileText, LayoutGrid, User } from 'lucide-react';
 import {
   forwardRef,
   useCallback,
@@ -138,6 +138,31 @@ function createUserSvgElement(): SVGSVGElement {
   return svg;
 }
 
+function createResourceSvgElement(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '11');
+  svg.setAttribute('height', '11');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const docPath = document.createElementNS(SVG_NS, 'path');
+  docPath.setAttribute('d', 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z');
+  const foldPath = document.createElementNS(SVG_NS, 'path');
+  foldPath.setAttribute('d', 'M14 2v4a2 2 0 0 0 2 2h4');
+  const line1 = document.createElementNS(SVG_NS, 'path');
+  line1.setAttribute('d', 'M8 13h8');
+  const line2 = document.createElementNS(SVG_NS, 'path');
+  line2.setAttribute('d', 'M8 17h5');
+
+  svg.append(docPath, foldPath, line1, line2);
+  return svg;
+}
+
 function createInlineEntityExtension(
   getEntityTooltipRef: { current?: (kind: InlinePromptEntity['kind'], id: string) => string | undefined },
 ) {
@@ -254,20 +279,26 @@ function createInlineEntityExtension(
                 ? createWorkbenchSvgElement()
                 : kind === 'user'
                   ? createUserSvgElement()
-                  : createDatabaseSvgElement(),
+                  : kind === 'resource'
+                    ? createResourceSvgElement()
+                    : createDatabaseSvgElement(),
             );
             badge.className =
               kind === 'workbench'
                 ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#6366f1] text-white dark:bg-[#818cf8] dark:text-slate-950'
                 : kind === 'user'
                   ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
-                  : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
+                  : kind === 'resource'
+                    ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#7c3aed] text-white dark:bg-[#a78bfa] dark:text-slate-950'
+                    : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
             dom.className =
               kind === 'workbench'
                 ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#4f46e5] select-none dark:text-[#818cf8]'
                 : kind === 'user'
                   ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-emerald-700 select-none dark:text-emerald-400'
-                  : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
+                  : kind === 'resource'
+                    ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#6d28d9] select-none dark:text-[#c4b5fd]'
+                    : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
           }
           dom.setAttribute('data-inline-entity', kind);
           dom.setAttribute('data-entity-id', id);
@@ -418,6 +449,7 @@ export function InlineDatasetBadge({
 }) {
   const isWorkbench = kind === 'workbench';
   const isUser = kind === 'user';
+  const isResource = kind === 'resource';
   return (
     <span
       data-inline-entity={kind}
@@ -431,7 +463,9 @@ export function InlineDatasetBadge({
             ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#4f46e5] dark:text-[#818cf8]'
             : isUser
               ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-emerald-700 dark:text-emerald-400'
-              : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
+              : isResource
+                ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#6d28d9] dark:text-[#c4b5fd]'
+                : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
       }
     >
       <span
@@ -443,13 +477,17 @@ export function InlineDatasetBadge({
               ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#6366f1] text-white select-none dark:bg-[#818cf8] dark:text-slate-950'
               : isUser
                 ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-emerald-600 text-white select-none dark:bg-emerald-500 dark:text-slate-950'
-                : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white select-none dark:bg-[#0a84ff] dark:text-white'
+                : isResource
+                  ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#7c3aed] text-white select-none dark:bg-[#a78bfa] dark:text-slate-950'
+                  : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white select-none dark:bg-[#0a84ff] dark:text-white'
         }
       >
         {isWorkbench ? (
           <LayoutGrid size={11} strokeWidth={2.1} />
         ) : isUser ? (
           <User size={11} strokeWidth={2.1} />
+        ) : isResource ? (
+          <FileText size={11} strokeWidth={2.1} />
         ) : (
           <Database size={11} strokeWidth={2.1} />
         )}

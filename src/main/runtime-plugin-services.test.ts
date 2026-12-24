@@ -1157,4 +1157,204 @@ describe('generic plugin SDK brokers', () => {
       invokeWorkbenchHost('seed.workbench.npm_fetch', { url: 'https://evil.example.com/exceljs.tgz' }),
     ).rejects.toMatchObject({ code: 'forbidden_npm_host' });
   });
+
+  it('discovers generic mention.source plugins, isolates failures, and hydrates resource attachments via mention.resolve', async () => {
+    const invokePluginCapability = vi.fn(async (_caller: string, req: Record<string, unknown>) => {
+      if (req.provider_plugin_id === 'com.example.notes' && req.method === 'list_items') {
+        const reqArgs = (req.arguments ?? {}) as Record<string, unknown>;
+        if (reqArgs.mode === 'hierarchy') {
+          if (reqArgs.parent_id === 'docs') {
+            return {
+              status: 'ready',
+              items: [
+                {
+                  id: 'docs/plan.md',
+                  kind: 'item',
+                  label: '项目规划',
+                  subtitle: 'docs',
+                  badge: '12-24',
+                },
+              ],
+            };
+          }
+          return {
+            status: 'ready',
+            items: [{ id: 'docs', kind: 'folder', label: 'docs', has_children: true }],
+          };
+        }
+        return {
+          status: 'ready',
+          items: [
+            {
+              id: 'docs/plan.md',
+              label: '项目规划',
+              subtitle: 'docs',
+              badge: '12-24',
+              uri: 'notes://docs/plan.md',
+            },
+          ],
+        };
+      }
+      if (req.provider_plugin_id === 'com.example.notes' && req.method === 'read_item') {
+        return {
+          id: 'docs/plan.md',
+          label: '项目规划',
+          subtitle: 'docs',
+          mime_type: 'text/markdown',
+          content: '# 项目规划\n\n第一阶段完成插件扩展协议。',
+          truncated: false,
+          uri: 'notes://docs/plan.md',
+        };
+      }
+      if (req.provider_plugin_id === 'com.example.broken' && req.method === 'list_items') {
+        throw Object.assign(new Error('请先选择知识库'), { code: 'not_configured' });
+      }
+      return null;
+    });
+
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      startupPluginsReady: Promise.resolve(),
+      waitForWorkbenchPluginsReady: vi.fn(async () => undefined),
+      pluginIsAuthorized: vi.fn(() => true),
+      runtimePlugins: [
+        {
+          package_id: 'com.example.notes',
+          name: { zh_Hans: '外部笔记', en_US: 'External Notes' },
+          icon_data_url: 'data:image/svg+xml;base64,AAA',
+        },
+        {
+          package_id: 'com.example.broken',
+          name: 'Broken Provider',
+        },
+      ],
+      pluginCapabilityCatalog: {
+        capabilities: (plugin: { package_id: string }) => {
+          if (plugin.package_id === 'com.example.notes') {
+            return [
+              {
+                id: 'notes',
+                exposure: 'plugin',
+                methods: [
+                  {
+                    name: 'list_items',
+                    annotations: {
+                      'mention.source': true,
+                      'mention.source_label': 'Notes',
+                      'mention.supports_search': true,
+                      'mention.supports_hierarchy': true,
+                      'mention.resolve_method': 'read_item',
+                    },
+                  },
+                  {
+                    name: 'read_item',
+                    annotations: { 'mention.resolve': true },
+                  },
+                ],
+              },
+            ];
+          }
+          return [
+            {
+              id: 'broken',
+              exposure: 'plugin',
+              methods: [
+                {
+                  name: 'list_items',
+                  annotations: {
+                    'mention.source': true,
+                    'mention.source_label': 'Broken',
+                  },
+                },
+              ],
+            },
+          ];
+        },
+      },
+      connector: { invokePluginCapability },
+      store: { languagePreference: () => 'zh-CN' },
+      diagnostics: { record: vi.fn() },
+    });
+
+    const catalog = await runtime.workbenchListMentionSources({ refresh: true });
+    expect(catalog.sources).toHaveLength(2);
+    const notesSource = catalog.sources.find(
+      (entry: { source: { providerPluginId: string } }) => entry.source.providerPluginId === 'com.example.notes',
+    );
+    const brokenSource = catalog.sources.find(
+      (entry: { source: { providerPluginId: string } }) => entry.source.providerPluginId === 'com.example.broken',
+    );
+    expect(notesSource).toMatchObject({
+      status: 'ready',
+      source: {
+        sourceKey: 'com.example.notes/notes/list_items',
+        providerName: '外部笔记',
+        tabLabel: 'Notes',
+        resolveMethod: 'read_item',
+        supportsHierarchy: true,
+        iconDataUrl: 'data:image/svg+xml;base64,AAA',
+      },
+      items: [
+        expect.objectContaining({
+          itemId: 'docs/plan.md',
+          label: '项目规划',
+          subtitle: 'docs',
+        }),
+      ],
+    });
+    expect(brokenSource).toMatchObject({
+      status: 'unconfigured',
+      items: [],
+      message: '请先选择知识库',
+    });
+
+    const treeRoot = await runtime.workbenchListMentionSources({
+      sourceKey: 'com.example.notes/notes/list_items',
+      mode: 'hierarchy',
+      parentId: '',
+    });
+    expect(treeRoot.sources[0]?.items).toEqual([
+      expect.objectContaining({
+        itemId: 'docs',
+        itemKind: 'folder',
+        hasChildren: true,
+        label: 'docs',
+      }),
+    ]);
+
+    const treeChild = await runtime.workbenchListMentionSources({
+      sourceKey: 'com.example.notes/notes/list_items',
+      mode: 'hierarchy',
+      parentId: 'docs',
+    });
+    expect(treeChild.sources[0]?.items).toEqual([
+      expect.objectContaining({
+        itemId: 'docs/plan.md',
+        label: '项目规划',
+      }),
+    ]);
+
+    const hydrate = Reflect.get(SeedRuntime.prototype, 'hydrateWorkbenchReferenceAttachments').bind(runtime);
+    const hydrated = await hydrate(
+      [
+        {
+          kind: 'resource',
+          refId: 'com.example.notes/notes/list_items::docs%2Fplan.md',
+          sourceKey: 'com.example.notes/notes/list_items',
+          providerPluginId: 'com.example.notes',
+          providerName: '外部笔记',
+          tabLabel: 'Notes',
+          itemId: 'docs/plan.md',
+          label: '项目规划',
+        },
+      ],
+      'workbench-build',
+    );
+    expect(hydrated).toHaveLength(1);
+    expect(hydrated[0]).toMatchObject({
+      kind: 'resource',
+      mimeType: 'text/markdown',
+      content: '# 项目规划\n\n第一阶段完成插件扩展协议。',
+      uri: 'notes://docs/plan.md',
+    });
+  });
 });

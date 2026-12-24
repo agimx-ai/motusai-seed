@@ -472,6 +472,10 @@ export class SeedRuntime {
     expiresAt: number;
     result: import('../shared/contracts').WorkbenchDatasetCatalogResult;
   } | null = null;
+  private workbenchMentionSourcesCache: {
+    expiresAt: number;
+    result: import('../shared/contracts').WorkbenchMentionSourcesCatalogResult;
+  } | null = null;
   private readonly pluginSnapshotCache?: PluginRuntimeSnapshotCache;
   private readonly nativeHost: NativePluginManager;
   private readonly pluginViewHosts = new Map<string, SeedPluginViewHost>();
@@ -4856,6 +4860,7 @@ export class SeedRuntime {
     this.activeOrganizationId = nextId;
     this.entitlementsLoadedScopeKey = null;
     this.workbenchDatasetCatalogCache = null;
+    this.workbenchMentionSourcesCache = null;
     this.workbenchBadgesByProvider?.clear();
     this.homeProviderCache?.clear();
     this.enterpriseBranding = null;
@@ -4870,6 +4875,7 @@ export class SeedRuntime {
         this.entitlementsLoadedScopeKey = previousEntitlementsScopeKey;
       }
       this.workbenchDatasetCatalogCache = null;
+      this.workbenchMentionSourcesCache = null;
       await this.syncWorkbenchScope().catch(() => undefined);
       await this.publishSnapshot().catch(() => undefined);
       throw error;
@@ -5187,6 +5193,7 @@ export class SeedRuntime {
 
   private reloadPlugins(activate = true): Promise<void> {
     this.workbenchDatasetCatalogCache = null;
+    this.workbenchMentionSourcesCache = null;
     const work = this.pluginReloadWork
       .catch(() => undefined)
       .then(async () => {
@@ -6113,6 +6120,7 @@ export class SeedRuntime {
       );
       if ((input as { operation?: string }).operation === 'save') {
         this.workbenchDatasetCatalogCache = null;
+        this.workbenchMentionSourcesCache = null;
       }
       return result;
     }
@@ -7848,6 +7856,195 @@ export class SeedRuntime {
     return result;
   }
 
+  private listWorkbenchMentionSourcesMeta(): import('../shared/contracts').WorkbenchMentionSourceMeta[] {
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const sources: import('../shared/contracts').WorkbenchMentionSourceMeta[] = [];
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+        if (capability.exposure === 'local') continue;
+        for (const method of capability.methods) {
+          if (method.annotations?.['mention.source'] !== true) continue;
+          if (method.platforms && !method.platforms.some((platform) => platform === process.platform)) continue;
+          const rawProviderName = plugin.name ?? plugin.sdk_manifest?.name;
+          const providerName =
+            typeof rawProviderName === 'string'
+              ? rawProviderName.trim() || plugin.package_id
+              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id) || plugin.package_id;
+          const rawTabLabel = method.annotations['mention.source_label'];
+          const tabLabel =
+            typeof rawTabLabel === 'string' && rawTabLabel.trim()
+              ? rawTabLabel.trim()
+              : resolveSeedLocalizedText(method.display_name, locale, providerName);
+          const description = method.description
+            ? resolveSeedLocalizedText(method.description, locale, '') || undefined
+            : undefined;
+          const explicitResolve =
+            typeof method.annotations['mention.resolve_method'] === 'string'
+              ? method.annotations['mention.resolve_method'].trim()
+              : '';
+          const resolveMethodObj = explicitResolve
+            ? capability.methods.find((candidate) => candidate.name === explicitResolve)
+            : capability.methods.find((candidate) => candidate.annotations?.['mention.resolve'] === true);
+          sources.push({
+            sourceKey: `${plugin.package_id}/${capability.id}/${method.name}`,
+            providerPluginId: plugin.package_id,
+            providerName,
+            capability: capability.id,
+            listMethod: method.name,
+            ...(resolveMethodObj ? { resolveMethod: resolveMethodObj.name } : {}),
+            tabLabel,
+            ...(description ? { description } : {}),
+            ...(plugin.icon_data_url ? { iconDataUrl: plugin.icon_data_url } : {}),
+            ...(plugin.icon_dark_data_url ? { iconDarkDataUrl: plugin.icon_dark_data_url } : {}),
+            supportsSearch: method.annotations['mention.supports_search'] !== false,
+            ...(method.annotations['mention.supports_hierarchy'] === true ? { supportsHierarchy: true } : {}),
+          });
+        }
+      }
+    }
+    return sources.sort(
+      (left, right) =>
+        left.tabLabel.localeCompare(right.tabLabel) ||
+        left.providerName.localeCompare(right.providerName) ||
+        left.sourceKey.localeCompare(right.sourceKey),
+    );
+  }
+
+  async workbenchListMentionSources(options?: {
+    query?: string;
+    sourceKey?: string;
+    parentId?: string;
+    mode?: 'flat' | 'hierarchy';
+    refresh?: boolean;
+  }): Promise<import('../shared/contracts').WorkbenchMentionSourcesCatalogResult> {
+    const query = options?.query?.trim() || '';
+    const sourceKeyFilter = options?.sourceKey?.trim() || '';
+    const hasParentId = typeof options?.parentId === 'string';
+    const parentId = hasParentId ? options.parentId!.trim() : undefined;
+    const isHierarchy = !query && (options?.mode === 'hierarchy' || hasParentId);
+    const cacheable = !query && !sourceKeyFilter && !isHierarchy;
+    if (
+      cacheable &&
+      !options?.refresh &&
+      this.workbenchMentionSourcesCache &&
+      this.workbenchMentionSourcesCache.expiresAt > Date.now()
+    ) {
+      return this.workbenchMentionSourcesCache.result;
+    }
+
+    await this.waitForWorkbenchPluginsReady();
+    const allMetas = this.listWorkbenchMentionSourcesMeta();
+    const targetMetas = sourceKeyFilter
+      ? allMetas.filter((meta) => meta.sourceKey === sourceKeyFilter)
+      : allMetas;
+
+    const sources = await Promise.all(
+      targetMetas.map(async (meta): Promise<import('../shared/contracts').WorkbenchMentionSourceResult> => {
+        try {
+          const useHierarchy = isHierarchy && meta.supportsHierarchy === true;
+          const raw = (await this.connector.invokePluginCapability(
+            'builtin.workbench',
+            {
+              provider_plugin_id: meta.providerPluginId,
+              capability: meta.capability,
+              method: meta.listMethod,
+              arguments: {
+                ...(query ? { query } : {}),
+                ...(useHierarchy
+                  ? { mode: 'hierarchy', parent_id: parentId ?? '', limit: 200 }
+                  : { limit: query ? 30 : 20 }),
+              },
+              request_id: randomUUID(),
+            },
+            ['builtin.workbench'],
+          )) as Record<string, unknown> | null;
+          const rawStatus = typeof raw?.status === 'string' ? raw.status.trim() : 'ready';
+          const status: 'ready' | 'unconfigured' | 'error' =
+            rawStatus === 'unconfigured' || rawStatus === 'error' ? rawStatus : 'ready';
+          const message =
+            typeof raw?.message === 'string' && raw.message.trim() ? raw.message.trim().slice(0, 400) : undefined;
+          const rawItems = Array.isArray(raw?.items) ? raw.items : [];
+          const seenKeys = new Set<string>();
+          const items: import('../shared/contracts').WorkbenchMentionSourceItem[] = [];
+          const maxItems = useHierarchy ? 200 : 50;
+          for (const entry of rawItems) {
+            if (!entry || typeof entry !== 'object') continue;
+            const rec = entry as Record<string, unknown>;
+            const itemId = typeof rec.id === 'string' ? rec.id.trim() : '';
+            const label = typeof rec.label === 'string' ? rec.label.trim() : '';
+            const itemKind = rec.kind === 'folder' ? ('folder' as const) : undefined;
+            const dedupeKey = `${itemKind ?? 'item'}:${itemId}`;
+            if (!itemId || !label || seenKeys.has(dedupeKey)) continue;
+            seenKeys.add(dedupeKey);
+            const hasChildren =
+              typeof rec.has_children === 'boolean'
+                ? rec.has_children
+                : itemKind === 'folder'
+                  ? true
+                  : undefined;
+            const subtitle =
+              typeof rec.subtitle === 'string' && rec.subtitle.trim() ? rec.subtitle.trim().slice(0, 300) : undefined;
+            const description =
+              typeof rec.description === 'string' && rec.description.trim()
+                ? rec.description.trim().slice(0, 600)
+                : undefined;
+            const badge =
+              typeof rec.badge === 'string' && rec.badge.trim() ? rec.badge.trim().slice(0, 48) : undefined;
+            const uri = typeof rec.uri === 'string' && rec.uri.trim() ? rec.uri.trim().slice(0, 2048) : undefined;
+            items.push({
+              sourceKey: meta.sourceKey,
+              providerPluginId: meta.providerPluginId,
+              providerName: meta.providerName,
+              tabLabel: meta.tabLabel,
+              itemId,
+              ...(itemKind ? { itemKind } : {}),
+              ...(hasChildren !== undefined ? { hasChildren } : {}),
+              label: label.slice(0, 200),
+              ...(subtitle ? { subtitle } : {}),
+              ...(description ? { description } : {}),
+              ...(badge ? { badge } : {}),
+              ...(uri ? { uri } : {}),
+              ...(meta.iconDataUrl ? { iconDataUrl: meta.iconDataUrl } : {}),
+              ...(meta.iconDarkDataUrl ? { iconDarkDataUrl: meta.iconDarkDataUrl } : {}),
+            });
+            if (items.length >= maxItems) break;
+          }
+          return {
+            source: meta,
+            status,
+            items,
+            ...(message ? { message } : {}),
+          };
+        } catch (err) {
+          const code =
+            err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+          const message = err instanceof Error ? err.message : String(err);
+          const isUnconfigured =
+            code === 'not_configured' || code === 'unconfigured' || /not configured|未配置|选择.*库/i.test(message);
+          return {
+            source: meta,
+            status: isUnconfigured ? 'unconfigured' : 'error',
+            items: [],
+            message: message.slice(0, 400),
+          };
+        }
+      }),
+    );
+
+    const result: import('../shared/contracts').WorkbenchMentionSourcesCatalogResult = {
+      sources,
+      fetchedAt: new Date().toISOString(),
+    };
+    if (cacheable) {
+      this.workbenchMentionSourcesCache = {
+        expiresAt: Date.now() + 15_000,
+        result,
+      };
+    }
+    return result;
+  }
+
   private sanitizeEnterpriseBrandUrl(raw: unknown): string | null {
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
@@ -9287,6 +9484,7 @@ export class SeedRuntime {
   private async syncWorkbenchScope(): Promise<void> {
     const nextScope = this.activeWorkbenchScopeId();
     this.workbenchDatasetCatalogCache = null;
+    this.workbenchMentionSourcesCache = null;
     this.workbenchCopilotState?.clear?.();
     this.workbenchAppNames?.clear?.();
     if (Array.isArray(this.workbenchTrayApps)) {
@@ -9471,7 +9669,16 @@ export class SeedRuntime {
     if (!attachments?.length) return attachments;
     const includeSource = profile === 'workbench-build';
     const seenRefIds = new Set<string>();
+    const seenResourceRefIds = new Set<string>();
     let workbenchRefCount = 0;
+    let resourceRefCount = 0;
+    let mentionSourceMetas: import('../shared/contracts').WorkbenchMentionSourceMeta[] | null = null;
+    const getMentionSourceMetas = () => {
+      if (!mentionSourceMetas) {
+        mentionSourceMetas = this.listWorkbenchMentionSourcesMeta();
+      }
+      return mentionSourceMetas;
+    };
 
     type InspectedWorkbenchResult = {
       source: 'local' | 'cloud';
@@ -9503,6 +9710,82 @@ export class SeedRuntime {
 
     const tasks = attachments.map(
       async (item): Promise<import('../shared/agent-runtime').WorkbenchBuildAttachment | null> => {
+        if (item.kind === 'resource') {
+          if (seenResourceRefIds.has(item.refId) || resourceRefCount >= 8) {
+            return null;
+          }
+          seenResourceRefIds.add(item.refId);
+          resourceRefCount += 1;
+          if (typeof item.content === 'string' && item.content.length > 0) {
+            return {
+              ...item,
+              content: item.content.slice(0, 24_000),
+            };
+          }
+          const meta =
+            getMentionSourceMetas().find((candidate) => candidate.sourceKey === item.sourceKey) ??
+            getMentionSourceMetas().find(
+              (candidate) => candidate.providerPluginId === item.providerPluginId && Boolean(candidate.resolveMethod),
+            );
+          if (!meta?.resolveMethod) {
+            return item;
+          }
+          try {
+            const resolved = (await this.connector.invokePluginCapability(
+              'builtin.workbench',
+              {
+                provider_plugin_id: meta.providerPluginId,
+                capability: meta.capability,
+                method: meta.resolveMethod,
+                arguments: {
+                  id: item.itemId,
+                  max_chars: 20_000,
+                },
+                request_id: randomUUID(),
+              },
+              ['builtin.workbench'],
+            )) as Record<string, unknown> | null;
+            const rawContent = typeof resolved?.content === 'string' ? resolved.content : '';
+            const content = rawContent.length > 24_000 ? rawContent.slice(0, 24_000) : rawContent;
+            const mimeType =
+              typeof resolved?.mime_type === 'string' && resolved.mime_type.trim()
+                ? resolved.mime_type.trim()
+                : item.mimeType;
+            const uri =
+              typeof resolved?.uri === 'string' && resolved.uri.trim() ? resolved.uri.trim() : item.uri;
+            const subtitle =
+              typeof resolved?.subtitle === 'string' && resolved.subtitle.trim()
+                ? resolved.subtitle.trim()
+                : item.subtitle;
+            const label =
+              typeof resolved?.label === 'string' && resolved.label.trim() ? resolved.label.trim() : item.label;
+            const truncated = resolved?.truncated === true || rawContent.length > 24_000;
+            return {
+              ...item,
+              providerName: item.providerName || meta.providerName,
+              tabLabel: item.tabLabel || meta.tabLabel,
+              label,
+              ...(subtitle ? { subtitle } : {}),
+              ...(uri ? { uri } : {}),
+              ...(mimeType ? { mimeType } : {}),
+              ...(content ? { content } : {}),
+              ...(truncated ? { truncated: true } : {}),
+            };
+          } catch (err) {
+            this.diagnostics.record({
+              level: 'warn',
+              source: 'main',
+              event: 'workbench.mention_resource_resolve_failed',
+              message: err instanceof Error ? err.message : String(err),
+              details: {
+                refId: item.refId,
+                sourceKey: item.sourceKey,
+                providerPluginId: item.providerPluginId,
+              },
+            });
+            return item;
+          }
+        }
         if (item.kind !== 'workbench') {
           return item;
         }
@@ -9986,7 +10269,7 @@ export class SeedRuntime {
           const providerName =
             typeof rawProviderName === 'string'
               ? rawProviderName.trim() || plugin.package_id
-              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id);
+              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id) || plugin.package_id;
           const rawLabel = method.annotations['meeting.exporter_label'];
           const label =
             typeof rawLabel === 'string' && rawLabel.trim()
@@ -10132,7 +10415,7 @@ export class SeedRuntime {
           const providerName =
             typeof rawProviderName === 'string'
               ? rawProviderName.trim() || plugin.package_id
-              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id);
+              : resolveSeedLocalizedText(rawProviderName, locale, plugin.package_id) || plugin.package_id;
           const label = resolveSeedLocalizedText(method.display_name, locale, providerName);
           matches.push({
             target_key: `${plugin.package_id}/${capability.id}/${method.name}`,

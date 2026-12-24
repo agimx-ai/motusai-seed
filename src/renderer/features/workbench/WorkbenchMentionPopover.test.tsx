@@ -4,10 +4,21 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WorkbenchDatasetCatalogResult } from '../../../shared/contracts';
+import type {
+  WorkbenchDatasetCatalogResult,
+  WorkbenchMentionSourceResult,
+} from '../../../shared/contracts';
 import { seedI18nResources } from '../../i18n/resources';
 import { WorkbenchMentionPopover, type WorkbenchMentionTab } from './WorkbenchMentionPopover';
-import type { WorkbenchMentionCandidate } from './workbench-mentions';
+import {
+  hierarchyNodeCacheKey,
+  type WorkbenchMentionHierarchyState,
+} from './use-workbench-mention-sources';
+import {
+  formatInlineResourceRef,
+  toPluginMentionTab,
+  type WorkbenchMentionCandidate,
+} from './workbench-mentions';
 
 function buildCatalog(): WorkbenchDatasetCatalogResult {
   return {
@@ -560,5 +571,322 @@ describe('WorkbenchMentionPopover', () => {
     expect(slots).toHaveLength(4);
     expect(slots[0]?.querySelector('svg')).toBeNull();
     expect(slots[1]?.querySelector('svg')).toBeTruthy();
+  });
+
+  it('renders plugin mention source tabs, previews items in all tab, supports dedicated tab and unconfigured state', async () => {
+    const i18n = await createTestI18n();
+    const sourceKey = 'com.motusai.seed.obsidian-notes/obsidian_notes/mention_list_notes';
+    const pluginTab = toPluginMentionTab(sourceKey);
+    const mentionSources: WorkbenchMentionSourceResult[] = [
+      {
+        source: {
+          sourceKey,
+          providerPluginId: 'com.motusai.seed.obsidian-notes',
+          providerName: 'Obsidian 笔记',
+          capability: 'obsidian_notes',
+          listMethod: 'mention_list_notes',
+          resolveMethod: 'mention_resolve_note',
+          tabLabel: 'Obsidian',
+          supportsSearch: true,
+        },
+        status: 'ready',
+        items: Array.from({ length: 6 }, (_, idx) => ({
+          sourceKey,
+          providerPluginId: 'com.motusai.seed.obsidian-notes',
+          providerName: 'Obsidian 笔记',
+          tabLabel: 'Obsidian',
+          itemId: `notes/note-${idx + 1}.md`,
+          label: `笔记 ${idx + 1}`,
+          subtitle: '01 Projects',
+          badge: '12-24',
+        })),
+      },
+    ];
+
+    const onTabChange = vi.fn();
+    const onSelectResource = vi.fn();
+    const noProviderCatalog: WorkbenchDatasetCatalogResult = {
+      status: 'no_provider',
+      datasets: [],
+    };
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={noProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={[]}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            mentionSources={mentionSources}
+            selectedResourceRefIds={new Set([formatInlineResourceRef(sourceKey, 'notes/note-2.md')])}
+            onSelectResource={onSelectResource}
+            activeTab="all"
+            onActiveTabChange={onTabChange}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    // Plugin tab appears dynamically next to 全部 / 工作台 / 数据表
+    expect(screen.getByRole('button', { name: 'Obsidian' })).toBeTruthy();
+
+    // All tab caps preview at 5 items, shows "View all" jump button, and suppresses redundant no_provider banner
+    const allTabOptions = screen.getAllByRole('option');
+    expect(allTabOptions).toHaveLength(5);
+    expect(allTabOptions[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(document.body.textContent).not.toContain('未连接企业数据源');
+
+    fireEvent.click(allTabOptions[0]!);
+    expect(onSelectResource).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'notes/note-1.md' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /查看全部 6 条\s*Obsidian/ }));
+    expect(onTabChange).toHaveBeenCalledWith(pluginTab);
+
+    // Switching to dedicated plugin tab renders all 6 notes
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={noProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={[]}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            mentionSources={mentionSources}
+            selectedResourceRefIds={new Set()}
+            onSelectResource={onSelectResource}
+            activeTab={pluginTab}
+            onActiveTabChange={onTabChange}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(screen.getAllByRole('option')).toHaveLength(6);
+
+    // Unconfigured plugin source shows friendly status message cleanly
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={noProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={[]}
+            selectedWorkbenchIds={new Set()}
+            onSelectWorkbench={vi.fn()}
+            mentionSources={[
+              {
+                ...mentionSources[0]!,
+                status: 'unconfigured',
+                items: [],
+                message: '请先在「Obsidian 笔记」插件设置中选择目标笔记库。',
+              },
+            ]}
+            selectedResourceRefIds={new Set()}
+            onSelectResource={onSelectResource}
+            activeTab={pluginTab}
+            onActiveTabChange={onTabChange}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    expect(document.body.textContent).toContain('请先在「Obsidian 笔记」插件设置中选择目标笔记库。');
+  });
+
+  it('renders an inline collapsible folder tree in hierarchical plugin tab and falls back to flat search on query', async () => {
+    const i18n = await createTestI18n();
+    const sourceKey = 'com.motusai.seed.obsidian-notes/obsidian_notes/mention_list_notes';
+    const pluginTab = toPluginMentionTab(sourceKey);
+    const mentionSources: WorkbenchMentionSourceResult[] = [
+      {
+        source: {
+          sourceKey,
+          providerPluginId: 'com.motusai.seed.obsidian-notes',
+          providerName: 'Obsidian 笔记',
+          capability: 'obsidian_notes',
+          listMethod: 'mention_list_notes',
+          resolveMethod: 'mention_resolve_note',
+          tabLabel: 'Obsidian',
+          supportsSearch: true,
+          supportsHierarchy: true,
+        },
+        status: 'ready',
+        items: [
+          {
+            sourceKey,
+            providerPluginId: 'com.motusai.seed.obsidian-notes',
+            providerName: 'Obsidian 笔记',
+            tabLabel: 'Obsidian',
+            itemId: '工作资料/周报-2026-12-14.md',
+            label: '周报-2026-12-14',
+            subtitle: '工作资料',
+            badge: '12-14',
+          },
+        ],
+      },
+    ];
+
+    const hierarchyState: WorkbenchMentionHierarchyState = {
+      childrenByNodeKey: {
+        [hierarchyNodeCacheKey(sourceKey, '')]: [
+          {
+            sourceKey,
+            providerPluginId: 'com.motusai.seed.obsidian-notes',
+            providerName: 'Obsidian 笔记',
+            tabLabel: 'Obsidian',
+            itemId: '工作资料',
+            itemKind: 'folder',
+            hasChildren: true,
+            label: '工作资料',
+          },
+          {
+            sourceKey,
+            providerPluginId: 'com.motusai.seed.obsidian-notes',
+            providerName: 'Obsidian 笔记',
+            tabLabel: 'Obsidian',
+            itemId: '空目录',
+            itemKind: 'folder',
+            hasChildren: true,
+            label: '空目录',
+          },
+          {
+            sourceKey,
+            providerPluginId: 'com.motusai.seed.obsidian-notes',
+            providerName: 'Obsidian 笔记',
+            tabLabel: 'Obsidian',
+            itemId: '根目录笔记.md',
+            label: '根目录笔记',
+            subtitle: 'Obsidian Vault',
+            badge: '12-21',
+          },
+        ],
+        [hierarchyNodeCacheKey(sourceKey, '工作资料')]: [
+          {
+            sourceKey,
+            providerPluginId: 'com.motusai.seed.obsidian-notes',
+            providerName: 'Obsidian 笔记',
+            tabLabel: 'Obsidian',
+            itemId: '工作资料/周报-2026-12-14.md',
+            label: '周报-2026-12-14',
+            subtitle: '工作资料',
+            badge: '12-14',
+          },
+        ],
+        [hierarchyNodeCacheKey(sourceKey, '空目录')]: [],
+      },
+      loadingNodeKeys: new Set(),
+      expandedFolderIdsBySource: {
+        [sourceKey]: new Set(['工作资料', '空目录']),
+      },
+    };
+
+    const onToggleResourceFolder = vi.fn();
+    const onSelectResource = vi.fn();
+    const noProviderCatalog: WorkbenchDatasetCatalogResult = { status: 'no_provider', datasets: [] };
+
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={noProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={[]}
+            mentionSources={mentionSources}
+            hierarchyState={hierarchyState}
+            selectedResourceRefIds={
+              new Set([formatInlineResourceRef(sourceKey, '工作资料/周报-2026-12-14.md')])
+            }
+            onSelectResource={onSelectResource}
+            onToggleResourceFolder={onToggleResourceFolder}
+            activeTab={pluginTab}
+            onActiveTabChange={vi.fn()}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(document.querySelector('[data-slot="mention-resource-tree"]')).not.toBeNull();
+    const options = screen.getAllByRole('option');
+    // 2 folders + 1 nested file + 1 root file = 4 interactive options (empty-folder label is non-option)
+    expect(options).toHaveLength(4);
+    expect(options[0]?.getAttribute('aria-expanded')).toBe('true');
+    expect(options[1]?.textContent).toContain('周报-2026-12-14');
+    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('[data-slot="mention-tree-empty-folder"]')?.textContent).toContain(
+      '空文件夹',
+    );
+
+    fireEvent.click(options[0]!);
+    expect(onToggleResourceFolder).toHaveBeenCalledWith(sourceKey, '工作资料');
+
+    fireEvent.click(options[1]!);
+    expect(onSelectResource).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: '工作资料/周报-2026-12-14.md' }),
+    );
+
+    // Non-empty query switches back from tree view to flat full-vault search results
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query="周报"
+            catalog={noProviderCatalog}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={[]}
+            mentionSources={mentionSources}
+            hierarchyState={hierarchyState}
+            selectedResourceRefIds={new Set()}
+            onSelectResource={onSelectResource}
+            onToggleResourceFolder={onToggleResourceFolder}
+            activeTab={pluginTab}
+            onActiveTabChange={vi.fn()}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(document.querySelector('[data-slot="mention-resource-tree"]')).toBeNull();
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getAllByRole('option')[0]?.textContent).toContain('工作资料');
   });
 });

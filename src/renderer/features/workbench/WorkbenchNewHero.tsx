@@ -21,6 +21,7 @@ import type {
   WorkbenchBuildAttachment,
   WorkbenchDatasetCatalogItem,
   WorkbenchDatasetCatalogResult,
+  WorkbenchMentionSourceItem,
 } from '../../../shared/contracts';
 import { AppLogo } from '../../components/AppBrand';
 import {
@@ -45,18 +46,26 @@ import {
 import {
   MAX_WORKBENCH_APP_MENTIONS,
   MAX_WORKBENCH_DATASET_MENTIONS,
+  MAX_WORKBENCH_RESOURCE_MENTIONS,
   datasetItemToAttachment,
   extractInlineDatasetIds,
+  extractInlineResourceRefIds,
   extractInlineWorkbenchRefIds,
   filterDatasetsForMention,
   formatDatasetTooltip,
   formatInlineDatasetRef,
+  formatInlineResourceRef,
+  formatResourceTooltip,
   formatWorkbenchTooltip,
   parseInlineDatasetRef,
+  parseInlineResourceRef,
+  parsePluginMentionTab,
   resolveMentionProviders,
+  resourceItemToAttachment,
   workbenchCandidateToAttachment,
   type WorkbenchMentionCandidate,
 } from './workbench-mentions';
+import { useWorkbenchMentionSources } from './use-workbench-mention-sources';
 import { WorkbenchAttachmentTray } from './WorkbenchAttachmentTray';
 import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import {
@@ -312,6 +321,44 @@ export function WorkbenchNewHero({
       }),
     [knownWorkbenchesByRefId, referencedWorkbenchIds],
   );
+  const activePluginMentionSourceKey = parsePluginMentionTab(mentionTab);
+  const {
+    mentionSources,
+    mentionSourcesLoading,
+    knownResourcesByRefId,
+    hierarchyState,
+    loadMentionSources,
+    toggleFolderExpanded,
+    setFolderExpanded,
+    registerKnownResource,
+  } = useWorkbenchMentionSources({
+    open: mentionOpen,
+    query: mentionMatch?.query ?? '',
+    activeSourceKey: activePluginMentionSourceKey,
+  });
+  const referencedResourceRefIds = useMemo(() => extractInlineResourceRefIds(prompt), [prompt]);
+  const selectedResourceRefIds = useMemo(() => new Set(referencedResourceRefIds), [referencedResourceRefIds]);
+  const selectedResources = useMemo(
+    () =>
+      referencedResourceRefIds.flatMap((refId) => {
+        const known = knownResourcesByRefId[refId];
+        if (known) return [known];
+        const parsed = parseInlineResourceRef(refId);
+        const providerPluginId = parsed.sourceKey.split('/')[0] || '';
+        if (!parsed.sourceKey || !parsed.itemId || !providerPluginId) return [];
+        return [
+          {
+            sourceKey: parsed.sourceKey,
+            providerPluginId,
+            providerName: providerPluginId,
+            tabLabel: providerPluginId,
+            itemId: parsed.itemId,
+            label: parsed.itemId,
+          },
+        ];
+      }),
+    [knownResourcesByRefId, referencedResourceRefIds],
+  );
   const mentionProviders = useMemo(() => resolveMentionProviders(datasetCatalog), [datasetCatalog]);
   const activeMentionProviderId =
     mentionProviders.length > 1 &&
@@ -331,12 +378,22 @@ export function WorkbenchNewHero({
   const visibleMentionState = useMemo(
     () =>
       computeVisibleMentionItems({
-        activeTab: workbenches !== undefined ? mentionTab : 'datasets',
+        activeTab: workbenches !== undefined || mentionSources.length > 0 ? mentionTab : 'datasets',
         query: mentionMatch?.query ?? '',
         workbenches,
         datasets: datasetCatalog?.status === 'ready' ? filteredDatasets : [],
+        mentionSources,
+        hierarchyState,
       }),
-    [datasetCatalog?.status, filteredDatasets, mentionMatch?.query, mentionTab, workbenches],
+    [
+      datasetCatalog?.status,
+      filteredDatasets,
+      hierarchyState,
+      mentionMatch?.query,
+      mentionSources,
+      mentionTab,
+      workbenches,
+    ],
   );
   const slashMatch = useMemo(
     () => (!mentionOpen ? matchWorkbenchSlashQuery(prompt) : null),
@@ -488,17 +545,50 @@ export function WorkbenchNewHero({
     [mentionMatch, referencedWorkbenchIds, t],
   );
 
+  const handleSelectResource = useCallback(
+    (item: WorkbenchMentionSourceItem) => {
+      const refId = formatInlineResourceRef(item.sourceKey, item.itemId);
+      if (
+        !referencedResourceRefIds.includes(refId) &&
+        referencedResourceRefIds.length >= MAX_WORKBENCH_RESOURCE_MENTIONS
+      ) {
+        toast.warning(
+          t('workbench.mention.maxResourcesWarning', {
+            max: MAX_WORKBENCH_RESOURCE_MENTIONS,
+            defaultValue: `单次最多可同时引用 ${MAX_WORKBENCH_RESOURCE_MENTIONS} 条外部资料`,
+          }),
+        );
+        return;
+      }
+      registerKnownResource(item);
+      editorRef.current?.insertInlineEntity(
+        { kind: 'resource', id: refId, label: item.label },
+        mentionMatch,
+      );
+      mentionWasOpenRef.current = false;
+      setMentionMatch(null);
+      setMentionOpen(false);
+      setMentionProviderId(null);
+      setMentionTab('all');
+    },
+    [mentionMatch, referencedResourceRefIds, registerKnownResource, t],
+  );
+
   const getEntityTooltip = useCallback(
-    (kind: 'dataset' | 'workbench' | 'user', id: string) => {
+    (kind: 'dataset' | 'workbench' | 'user' | 'resource', id: string) => {
       if (kind === 'workbench') {
         const wb = knownWorkbenchesByRefId[id];
         return wb ? formatWorkbenchTooltip(wb, 'build', t) : id;
+      }
+      if (kind === 'resource') {
+        const res = knownResourcesByRefId[id];
+        return res ? formatResourceTooltip(res) : parseInlineResourceRef(id).itemId;
       }
       if (kind === 'user') return id;
       const item = knownDatasetsById[id] ?? knownDatasetsById[parseInlineDatasetRef(id).datasetId];
       return item ? formatDatasetTooltip(item, t) : parseInlineDatasetRef(id).datasetId;
     },
-    [knownDatasetsById, knownWorkbenchesByRefId, t],
+    [knownDatasetsById, knownResourcesByRefId, knownWorkbenchesByRefId, t],
   );
 
   const syncAgentSettings = useCallback((dualEnabledJustActivated = false) => {
@@ -684,7 +774,8 @@ export function WorkbenchNewHero({
       !parsed.cleanText.trim() &&
       attachments.length === 0 &&
       selectedDatasets.length === 0 &&
-      selectedWorkbenches.length === 0
+      selectedWorkbenches.length === 0 &&
+      selectedResources.length === 0
     ) {
       handleSelectBuildMode(parsed.modeOverride);
       setPrompt('');
@@ -695,7 +786,15 @@ export function WorkbenchNewHero({
       handleSelectBuildMode(parsed.modeOverride);
     }
     const trimmed = parsed.cleanText.trim();
-    if ((!trimmed && attachments.length === 0 && selectedDatasets.length === 0 && selectedWorkbenches.length === 0) || busy) return;
+    if (
+      (!trimmed &&
+        attachments.length === 0 &&
+        selectedDatasets.length === 0 &&
+        selectedWorkbenches.length === 0 &&
+        selectedResources.length === 0) ||
+      busy
+    )
+      return;
     if (imageBlockedByModel) {
       toast.warning(
         t('workbench.hero.imageUnsupportedWarning', {
@@ -719,11 +818,14 @@ export function WorkbenchNewHero({
         ? t('workbench.assistant.defaultHeroPromptWorkbench', '请参考并融合我引用的工作台构建这个新工作台应用。')
         : selectedDatasets.length > 0
           ? t('workbench.assistant.defaultHeroPromptDataset', '请基于我引用的真实企业数据集构建这个工作台应用。')
-          : t('workbench.assistant.defaultHeroPromptAttachment', '请参考我上传的附件来构建这个工作台应用。'));
+          : selectedResources.length > 0
+            ? t('workbench.assistant.defaultHeroPromptResource', '请参考我引用的外部资料内容构建这个新工作台应用。')
+            : t('workbench.assistant.defaultHeroPromptAttachment', '请参考我上传的附件来构建这个工作台应用。'));
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
       ...selectedWorkbenches.map(workbenchCandidateToAttachment),
+      ...selectedResources.map(resourceItemToAttachment),
     ];
     clearComposerDraft(HERO_COMPOSER_SCOPE);
     setPrompt('');
@@ -834,12 +936,47 @@ export function WorkbenchNewHero({
                 setMentionActiveIndex((prev) => (prev - 1 + flatItems.length) % flatItems.length);
                 return;
               }
+              if (event.key === 'ArrowRight' && !(mentionMatch?.query ?? '') && flatItems.length > 0) {
+                const candidate = flatItems[mentionActiveIndex];
+                if (candidate?.kind === 'resource-folder' && !candidate.expanded) {
+                  event.preventDefault();
+                  setFolderExpanded(candidate.sourceKey, candidate.item.itemId, true);
+                  return;
+                }
+              }
+              if (event.key === 'ArrowLeft' && !(mentionMatch?.query ?? '') && flatItems.length > 0) {
+                const candidate = flatItems[mentionActiveIndex];
+                if (candidate?.kind === 'resource-folder' && candidate.expanded) {
+                  event.preventDefault();
+                  setFolderExpanded(candidate.sourceKey, candidate.item.itemId, false);
+                  return;
+                }
+                if (
+                  (candidate?.kind === 'resource-folder' || candidate?.kind === 'resource') &&
+                  candidate.parentFolderId
+                ) {
+                  const parentIdx = flatItems.findIndex(
+                    (entry) =>
+                      entry.kind === 'resource-folder' &&
+                      entry.item.itemId === candidate.parentFolderId,
+                  );
+                  if (parentIdx >= 0) {
+                    event.preventDefault();
+                    setMentionActiveIndex(parentIdx);
+                    return;
+                  }
+                }
+              }
               if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.isComposing) {
                 const candidate = flatItems[mentionActiveIndex];
                 if (candidate) {
                   event.preventDefault();
                   if (candidate.kind === 'workbench') {
                     handleSelectWorkbench(candidate.item);
+                  } else if (candidate.kind === 'resource-folder') {
+                    toggleFolderExpanded(candidate.sourceKey, candidate.item.itemId);
+                  } else if (candidate.kind === 'resource') {
+                    handleSelectResource(candidate.item);
                   } else {
                     handleSelectDataset(candidate.item);
                   }
@@ -909,7 +1046,11 @@ export function WorkbenchNewHero({
           submitLoading={busy}
           submitDisabled={
             busy ||
-            (!prompt.trim() && attachments.length === 0 && selectedDatasets.length === 0 && selectedWorkbenches.length === 0) ||
+            (!prompt.trim() &&
+              attachments.length === 0 &&
+              selectedDatasets.length === 0 &&
+              selectedWorkbenches.length === 0 &&
+              selectedResources.length === 0) ||
             imageBlockedByModel
           }
           submitLabel={t('workbench.builder.send')}
@@ -965,6 +1106,12 @@ export function WorkbenchNewHero({
                 workbenchesLoading={workbenchesLoading}
                 selectedWorkbenchIds={selectedWorkbenchIds}
                 onSelectWorkbench={handleSelectWorkbench}
+                mentionSources={mentionSources}
+                mentionSourcesLoading={mentionSourcesLoading}
+                hierarchyState={hierarchyState}
+                selectedResourceRefIds={selectedResourceRefIds}
+                onSelectResource={handleSelectResource}
+                onToggleResourceFolder={toggleFolderExpanded}
                 mentionMode="build"
                 activeTab={mentionTab}
                 onActiveTabChange={(tab) => {
@@ -976,6 +1123,7 @@ export function WorkbenchNewHero({
                 onSelect={handleSelectDataset}
                 onRefresh={() => {
                   void loadDatasetCatalog(true);
+                  void loadMentionSources({ refresh: true, query: mentionMatch?.query ?? '' });
                   onRefreshWorkbenches?.();
                 }}
                 onClose={() => {

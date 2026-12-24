@@ -1159,7 +1159,16 @@
       "relationsPrefix": "Relations: {{items}}",
       "relationsMore": " ({{count}} total)",
       "fieldsPrefix": "Fields: {{items}}",
-      "fieldsMore": " ({{count}} total)"
+      "fieldsMore": " ({{count}} total)",
+      "maxResourcesWarning": "You can reference up to {{max}} external items at once",
+      "loadingResources": "Loading items…",
+      "resourceUnconfiguredTitle": "“{{source}}” is not configured yet",
+      "resourceUnconfiguredDesc": "Configure this plugin in Plugin Settings first.",
+      "resourceErrorTitle": "Failed to load items",
+      "noResourcesMatch": "No item matching “{{query}}” in {{source}}",
+      "emptyResources": "No referenceable items in {{source}}",
+      "emptyFolder": "Empty folder",
+      "viewAllResources": "View all {{count}} {{source}} items"
     },
     "deleteApp": "Delete app",
     "deleteConfirm": "Delete micro-app “{{name}}”? Its local files will be removed.",
