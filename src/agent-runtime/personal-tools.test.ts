@@ -153,4 +153,40 @@ describe('buildPersonalAgentTools', () => {
       limit: 4,
     });
   });
+
+  it('caps personal_query_workbench invocations per run so agents cannot bypass consult budgets with unbounded queries', async () => {
+    const invokePersonal = vi.fn(async (_action: string, args: Record<string, unknown>) => ({
+      ok: true,
+      app_id: args.app_id,
+    }));
+    const tools = buildPersonalAgentTools(invokePersonal, { maxQueriesPerRun: 3 });
+    const queryTool = tools.find((t) => t.name === 'personal_query_workbench')!;
+
+    const results = [];
+    for (let i = 1; i <= 5; i++) {
+      results.push(
+        await queryTool.execute(
+          `tc-q-${i}`,
+          { app_id: `wb-${i}`, mode: 'inspect' },
+          undefined,
+          undefined,
+          {} as never,
+        ),
+      );
+    }
+
+    expect(invokePersonal).toHaveBeenCalledTimes(3);
+    expect(results[3]?.details).toMatchObject({
+      app_id: 'wb-4',
+      skipped: true,
+      reason: 'query_limit_reached',
+      limit: 3,
+    });
+    expect(results[4]?.details).toMatchObject({
+      app_id: 'wb-5',
+      skipped: true,
+      reason: 'query_limit_reached',
+      limit: 3,
+    });
+  });
 });

@@ -33,10 +33,12 @@ export type PersonalToolsOptions = {
   authId?: string;
   approve?: (req: CapabilityApprovalInput) => Promise<unknown>;
   maxConsultsPerRun?: number;
+  maxQueriesPerRun?: number;
 };
 
 const MAX_OUTPUT_CHARS = 24_000;
 const DEFAULT_MAX_CONSULTS_PER_RUN = 4;
+const DEFAULT_MAX_QUERIES_PER_RUN = 8;
 
 function formatJsonResult(value: unknown) {
   const raw = JSON.stringify(value, null, 2) ?? 'null';
@@ -52,7 +54,9 @@ export function buildPersonalAgentTools(
   options: PersonalToolsOptions = {},
 ): ToolDefinition[] {
   const maxConsultsPerRun = Math.max(1, Math.floor(options.maxConsultsPerRun ?? DEFAULT_MAX_CONSULTS_PER_RUN));
+  const maxQueriesPerRun = Math.max(1, Math.floor(options.maxQueriesPerRun ?? DEFAULT_MAX_QUERIES_PER_RUN));
   let consultsDispatched = 0;
+  let queriesDispatched = 0;
 
   const requireApproval = async (
     method: string,
@@ -104,7 +108,7 @@ export function buildPersonalAgentTools(
       name: 'personal_query_workbench',
       label: '跨工作台查询数据或云函数',
       description:
-        '对指定工作台执行只读探查或实时数据查询：mode="inspect" 查看该工作台的集合/数据集/云函数清单；mode="query_collection" 查询业务表记录；mode="query_dataset" 查询绑定的企业只读数据集；mode="invoke_function" 调用只读云函数端点。',
+        '对指定工作台执行只读探查或实时数据查询：mode="inspect" 查看该工作台的集合/数据集/云函数清单；mode="query_collection" 查询业务表记录；mode="query_dataset" 查询绑定的企业只读数据集；mode="invoke_function" 调用只读云函数端点。单轮最多调用 8 次，拿到核心数据即可收口汇报，不要无休止逐表翻查。',
       parameters: Type.Object({
         app_id: Type.String({ description: '目标工作台的 appId（可先调用 personal_list_workbenches 获取）。' }),
         mode: Type.Union([
@@ -124,6 +128,16 @@ export function buildPersonalAgentTools(
         function_input: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       }),
       execute: async (_id, params, signal) => {
+        if (queriesDispatched >= maxQueriesPerRun) {
+          return formatJsonResult({
+            app_id: params.app_id,
+            skipped: true,
+            reason: 'query_limit_reached',
+            limit: maxQueriesPerRun,
+            message: `已达到单轮最多直接探查/查询工作台数据 ${maxQueriesPerRun} 次的上限。请立即基于已查到的核心事实向用户汇总汇报，不要继续追加查询，可在结尾询问用户是否需要展开查看其余明细。`,
+          });
+        }
+        queriesDispatched += 1;
         const res = await invokePersonal('workbench.query', params as Record<string, unknown>, signal);
         return formatJsonResult(res);
       },
@@ -149,7 +163,7 @@ export function buildPersonalAgentTools(
             skipped: true,
             reason: 'consult_limit_reached',
             limit: maxConsultsPerRun,
-            message: `已达到单轮最多深入委派 ${maxConsultsPerRun} 个工作台业务助手的上限。请先基于已获取的重点结论向用户汇报，并询问是否需要继续展开其余工作台。`,
+            message: `已达到单轮最多深入委派 ${maxConsultsPerRun} 个工作台业务助手的上限。请直接基于已获取的重点结论向用户汇报，不要改用 personal_query_workbench 继续遍历其余工作台，并在结尾询问是否需要继续展开其余工作台。`,
           });
         }
         consultsDispatched += 1;

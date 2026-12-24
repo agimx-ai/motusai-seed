@@ -1796,7 +1796,7 @@ export class SeedRuntime {
       if (plugin.api_version === 2 && configured) {
         this.pluginCapabilityCatalog.publish(configured, snapshot.capabilityDefinitions ?? []);
         this.meetingManager?.notifyExportersChanged();
-        this.notifyExperienceTipsProviderChangedIfApplicable(configured);
+        this.notifyDynamicCapabilitiesChangedIfApplicable(configured);
         void this.publishSnapshot().catch(() => undefined);
       }
       return snapshot;
@@ -4302,17 +4302,28 @@ export class SeedRuntime {
     await shell.openExternal(validateChangelogExternalUrl(url, this.changelog.getOrigin()));
   }
 
-  private notifyExperienceTipsProviderChangedIfApplicable(plugin: SeedPluginRuntimeDefinition): void {
+  private notifyDynamicCapabilitiesChangedIfApplicable(plugin: SeedPluginRuntimeDefinition): void {
     const capabilities = this.pluginCapabilityCatalog?.capabilities(plugin) ?? [];
     const providesOrgTips = capabilities.some(
       (cap) =>
         cap.exposure !== 'local' &&
         cap.methods.some((method) => method.annotations?.['experience_tips.org_provider'] === true),
     );
-    if (!providesOrgTips) return;
-    this.experienceTipsRouter?.reset?.();
-    this.emit?.({ type: 'experience.articles.changed' });
-    this.emit?.({ type: 'experience.comments.changed' });
+    if (providesOrgTips) {
+      this.experienceTipsRouter?.reset?.();
+      this.emit?.({ type: 'experience.articles.changed' });
+      this.emit?.({ type: 'experience.comments.changed' });
+    }
+    const providesOrgModels = capabilities.some(
+      (cap) =>
+        cap.id === 'workbench_cloud' &&
+        cap.exposure !== 'local' &&
+        cap.methods.some((method) => method.name === 'list_org_models'),
+    );
+    if (providesOrgModels) {
+      void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
+      this.emit?.({ type: 'org.models.changed' });
+    }
   }
 
   private findExperienceTipsEdgeProvider(
@@ -4873,6 +4884,10 @@ export class SeedRuntime {
     this.experienceTipsRouter.reset();
     this.emit({ type: 'experience.articles.changed' });
     this.emit({ type: 'experience.comments.changed' });
+    if (this.agentRuntime && typeof this.agentRuntime.call === 'function') {
+      await this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
+    }
+    this.emit({ type: 'org.models.changed' });
     if (typeof this.syncWorkbenchDataCatalogBestEffort === 'function') {
       await this.syncWorkbenchDataCatalogBestEffort(2000);
     }
@@ -5831,7 +5846,7 @@ export class SeedRuntime {
       this.pluginCapabilityCatalog.publish(plugin, argumentsValue.definitions);
       this.pluginEvents.reconcile();
       this.meetingManager?.notifyExportersChanged();
-      this.notifyExperienceTipsProviderChangedIfApplicable(plugin);
+      this.notifyDynamicCapabilitiesChangedIfApplicable(plugin);
       void this.publishSnapshot().catch(() => undefined);
       // Sandboxed registrations are code-owned too. Refresh the authoritative router on publication or withdrawal.
       if (plugin.runtime_kind === 'sandboxed-web') this.configureWorker();

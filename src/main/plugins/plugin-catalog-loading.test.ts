@@ -2479,6 +2479,10 @@ describe('Runtime plugin catalog loading', () => {
     const order: string[] = []
     const resetTips = vi.fn(() => order.push('reset'))
     const emit = vi.fn((event: { type: string }) => order.push(`emit:${event.type}`))
+    const agentCall = vi.fn(async (op: { type: string }) => {
+      order.push(`agent:${op.type}`)
+      return { models: [] }
+    })
     const runtime = setup()
     Object.assign(runtime, {
       user: { id: 'u-1', displayName: 'Dev', username: 'dev', role: 'developer' },
@@ -2489,6 +2493,7 @@ describe('Runtime plugin catalog loading', () => {
       ],
       experienceTipsRouter: { reset: resetTips },
       store: { setActiveOrganizationId: vi.fn(async () => {}) },
+      agentRuntime: { call: agentCall },
       emit,
       meetingManager: { refreshVoiceprintDirectory: vi.fn(async () => {}) },
       syncWorkbenchScope: vi.fn(async () => {}),
@@ -2504,12 +2509,17 @@ describe('Runtime plugin catalog loading', () => {
     await runtime.setActiveOrganization(orgB)
     const waitIdx = order.indexOf('waitForPluginServices')
     const articlesIdx = order.indexOf('emit:experience.articles.changed')
+    const modelsIdx = order.indexOf('agent:models.list')
+    const modelsEventIdx = order.indexOf('emit:org.models.changed')
     expect(waitIdx).toBeGreaterThanOrEqual(0)
     expect(articlesIdx).toBeGreaterThan(waitIdx)
+    expect(modelsIdx).toBeGreaterThan(waitIdx)
+    expect(modelsEventIdx).toBeGreaterThan(modelsIdx)
 
-    // Publishing org_experience_tips capability also notifies renderer so org dropdown appears immediately
+    // Publishing org_experience_tips + workbench_cloud.list_org_models notifies renderer & refreshes models
     emit.mockClear()
     resetTips.mockClear()
+    agentCall.mockClear()
     const edgePlugin = {
       package_id: 'com.motusai.seed.edge.org-2',
       version: '0.1.13',
@@ -2534,12 +2544,19 @@ describe('Runtime plugin catalog loading', () => {
             version: 1,
             methods: [{ name: 'request', risk: 'write', annotations: { 'experience_tips.org_provider': true } }],
           },
+          {
+            id: 'workbench_cloud',
+            version: 1,
+            methods: [{ name: 'list_org_models', risk: 'read' }],
+          },
         ],
       },
     })
-    Reflect.get(runtime, 'notifyExperienceTipsProviderChangedIfApplicable').call(runtime, edgePlugin)
+    Reflect.get(runtime, 'notifyDynamicCapabilitiesChangedIfApplicable').call(runtime, edgePlugin)
     expect(resetTips).toHaveBeenCalledTimes(1)
     expect(emit).toHaveBeenCalledWith({ type: 'experience.articles.changed' })
     expect(emit).toHaveBeenCalledWith({ type: 'experience.comments.changed' })
+    expect(agentCall).toHaveBeenCalledWith({ type: 'models.list' })
+    expect(emit).toHaveBeenCalledWith({ type: 'org.models.changed' })
   })
 })

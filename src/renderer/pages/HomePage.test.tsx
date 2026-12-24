@@ -893,4 +893,66 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       expect(screen.getByText('展开 3')).toBeTruthy();
     });
   });
+
+  it('activates border beam on inline reply card only while actively running and turns it off once completed', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+    let releaseFinish!: () => void;
+    const finishGate = new Promise<void>((resolve) => {
+      releaseFinish = resolve;
+    });
+
+    mockRun.mockResolvedValue({ run_id: 'run-beam', session_id: 'sess-beam' });
+    mockPoll
+      .mockResolvedValueOnce({
+        next_cursor: 1,
+        run: { status: 'running' },
+        events: [{ type: 'assistant.delta', payload: { delta: '正在整理排产数据…' } }],
+      })
+      .mockImplementationOnce(async () => {
+        await finishGate;
+        return {
+          next_cursor: 2,
+          run: { status: 'completed' },
+          events: [{ type: 'assistant.message', payload: { text: '排产盘点已完成。', stop_reason: 'stop' } }],
+        };
+      });
+
+    const { container } = render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+    fireEvent.change(input, { target: { value: '帮我看一下生产排产' } });
+    fireEvent.submit(input.closest('form')!);
+
+    // While running, the inline reply card has data-active=""
+    await waitFor(() => {
+      const card = container.querySelector('article[data-beam]');
+      expect(card).toBeTruthy();
+      expect(card?.hasAttribute('data-active')).toBe(true);
+    });
+
+    // Once completed, data-active is removed so beam stops spinning and GPU rests
+    releaseFinish();
+    await waitFor(() => {
+      expect(screen.getByText('排产盘点已完成。')).toBeTruthy();
+      const card = container.querySelector('article[data-beam]');
+      expect(card?.hasAttribute('data-active')).toBe(false);
+    });
+  });
 });

@@ -892,11 +892,12 @@ export function HomeInlineReplyCard({
   const promptText = latest.displayPrompt ?? latest.prompt;
   const isLongPrompt = promptText.length > 76;
   const awaitingUserAction = Boolean(pendingApproval || (pendingQuestion && pendingQuestion.questions.length > 0));
+  const beamActive = running && !awaitingUserAction;
 
   return (
     <article
       data-beam={beamId}
-      data-active=""
+      {...(beamActive ? { 'data-active': '' } : {})}
       style={{ ['--home-composer-radius' as string]: '18px' }}
       className="relative flex max-h-full min-h-0 w-full flex-col rounded-[18px] border border-border/80 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.1)] dark:bg-[#14171d] dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65)]"
     >
