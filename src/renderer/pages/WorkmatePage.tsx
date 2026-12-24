@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Check,
   ChevronLeft,
   Copy,
@@ -10,6 +11,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -94,7 +96,10 @@ import { WorkbenchCopilotAvatar } from '../features/workbench/WorkbenchAssistant
 import type { WorkbenchAttachmentDraft } from '../features/workbench/workbench-attachments';
 import { WorkbenchAttachmentTray } from '../features/workbench/WorkbenchAttachmentTray';
 import { workbenchSidebar } from '../features/workbench/workbench-sidebar-store';
-import { WorkmateCreateRoomDialog } from '../features/workmate/WorkmateCreateRoomDialog';
+import {
+  WorkmateCreateRoomDialog,
+  type WorkmatePublishableWorkbench,
+} from '../features/workmate/WorkmateCreateRoomDialog';
 import {
   WorkmateGroupAvatar,
   type WorkmateGroupAvatarItem,
@@ -124,6 +129,22 @@ function snapshotWorkmateAnchor(el: HTMLElement | null): LiquidGlassAnchor | nul
     element: el,
   };
 }
+
+const WORKMATE_AGENT_TIMEOUT_MS = 25_000;
+
+type PendingAgentReply = {
+  id: string;
+  roomId: string;
+  workbenchId: string;
+  displayName: string;
+  icon?: string;
+  triggerSeq: number;
+  sentAt: number;
+  promptBody: string;
+  mentions: WorkmateMention[];
+  attachmentIds?: string[];
+  timedOut: boolean;
+};
 
 const RECEIPT_STATUS_META: Record<
   WorkmateReceipt['status'],
@@ -380,9 +401,13 @@ export function WorkmatePage({
   const [sending, setSending] = useState(false);
   const [sendScrollSeq, setSendScrollSeq] = useState(0);
   const [busyReceiptId, setBusyReceiptId] = useState<string | null>(null);
+  const [pendingAgentsByRoom, setPendingAgentsByRoom] = useState<
+    Record<string, PendingAgentReply[]>
+  >({});
   const selectedRoomIdRef = useRef<string | null>(selectedRoomId);
   selectedRoomIdRef.current = selectedRoomId;
   const markedReadSeqRef = useRef<Map<string, number>>(new Map());
+  const roomsRequestSeqRef = useRef(0);
 
   // Unified PromptComposer state, persisted per-room drafts, attachments & @mention picker
   const [composerValue, setComposerValue] = useState(() =>
@@ -420,12 +445,14 @@ export function WorkmatePage({
 
   const loadRooms = useCallback(
     async (silent = false) => {
+      const reqSeq = ++roomsRequestSeqRef.current;
       if (!silent) setLoadingRooms(true);
       try {
         const list = await window.motusSeed.workmateListRooms({
           scope: scopeFilter,
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
+        if (roomsRequestSeqRef.current !== reqSeq) return;
         setRooms(list);
         setSelectedRoomId((prev) => {
           if (prev && list.some((r) => r.id === prev)) return prev;
@@ -434,7 +461,9 @@ export function WorkmatePage({
       } catch {
         // Offline cache already handled inside WorkmateManager
       } finally {
-        setLoadingRooms(false);
+        if (roomsRequestSeqRef.current === reqSeq) {
+          setLoadingRooms(false);
+        }
       }
     },
     [scopeFilter, searchQuery],
@@ -541,13 +570,29 @@ export function WorkmatePage({
     const prev = prevWorkmateOrgIdRef.current;
     prevWorkmateOrgIdRef.current = activeWorkmateOrgId;
     if (prev === undefined || prev === activeWorkmateOrgId) return;
+    roomsRequestSeqRef.current += 1;
     directoryRequestSeqRef.current += 1;
+    lastSelectedWorkmateRoomId = null;
+    setRooms([]);
+    setSelectedRoomId(null);
+    setRoomDetail(null);
+    setLoadingRoom(false);
+    setPendingAgentsByRoom({});
     setDirectory({ colleagues: [], workbenches: [] });
     resetInvitePickerState();
+    void loadRooms(false);
     if (createOpen || (membersOpen && membersSubView === 'invite')) {
       void loadInviteDirectory();
     }
-  }, [activeWorkmateOrgId, createOpen, loadInviteDirectory, membersOpen, membersSubView, resetInvitePickerState]);
+  }, [
+    activeWorkmateOrgId,
+    createOpen,
+    loadInviteDirectory,
+    loadRooms,
+    membersOpen,
+    membersSubView,
+    resetInvitePickerState,
+  ]);
 
   const openCreateDialog = async () => {
     setMembersOpen(false);
@@ -656,21 +701,158 @@ export function WorkmatePage({
     }
   };
 
+  const currentUserId = snapshot.user?.id;
+  const activeRoom =
+    (roomDetail?.room.id === selectedRoomId ? roomDetail.room : null) ??
+    rooms.find((r) => r.id === selectedRoomId) ??
+    null;
+  const activeMessages = useMemo(
+    () => (roomDetail?.room.id === selectedRoomId ? roomDetail.messages : []),
+    [roomDetail, selectedRoomId],
+  );
+  const activeRoomDirectAgent = useMemo(() => {
+    if (!activeRoom) return null;
+    const humans = activeRoom.members.filter((m) => m.member_kind === 'user');
+    const agents = activeRoom.members.filter(
+      (m) => m.member_kind === 'workbench' && Boolean(m.workbench_id),
+    );
+    return humans.length === 1 && agents.length === 1 ? agents[0]! : null;
+  }, [activeRoom]);
+  const activePendingAgents = useMemo(
+    () => (activeRoom ? (pendingAgentsByRoom[activeRoom.id] ?? []) : []),
+    [activeRoom, pendingAgentsByRoom],
+  );
+
+  // Clear pending agent entries as soon as that workbench replies (or a system block notice arrives)
+  useEffect(() => {
+    if (!selectedRoomId || activeMessages.length === 0) return;
+    setPendingAgentsByRoom((prev) => {
+      const list = prev[selectedRoomId];
+      if (!list || list.length === 0) return prev;
+      const remaining = list.filter((item) => {
+        const resolved = activeMessages.some(
+          (msg) =>
+            msg.seq > item.triggerSeq &&
+            ((msg.sender_kind === 'workbench' && msg.sender_id === item.workbenchId) ||
+              (msg.kind === 'system' && msg.body.includes(item.displayName))),
+        );
+        return !resolved;
+      });
+      if (remaining.length === list.length) return prev;
+      const next = { ...prev };
+      if (remaining.length === 0) delete next[selectedRoomId];
+      else next[selectedRoomId] = remaining;
+      return next;
+    });
+  }, [activeMessages, selectedRoomId]);
+
+  const hasWaitingPendingAgents = useMemo(
+    () => Object.values(pendingAgentsByRoom).some((list) => list.some((item) => !item.timedOut)),
+    [pendingAgentsByRoom],
+  );
+
+  // Track 25s response timeout and run a light fallback poll while waiting for an agent reply
+  useEffect(() => {
+    if (!hasWaitingPendingAgents) return;
+    let tickCount = 0;
+    const timer = window.setInterval(() => {
+      tickCount += 1;
+      const now = Date.now();
+      setPendingAgentsByRoom((prev) => {
+        let changed = false;
+        const next: Record<string, PendingAgentReply[]> = {};
+        for (const [rid, list] of Object.entries(prev)) {
+          const updated = list.map((item) => {
+            if (!item.timedOut && now - item.sentAt >= WORKMATE_AGENT_TIMEOUT_MS) {
+              changed = true;
+              return { ...item, timedOut: true };
+            }
+            return item;
+          });
+          next[rid] = updated;
+        }
+        return changed ? next : prev;
+      });
+      if (tickCount % 5 === 0 && selectedRoomIdRef.current) {
+        void loadRoomDetail(selectedRoomIdRef.current, true);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasWaitingPendingAgents, loadRoomDetail]);
+
+  const handleDismissPendingAgent = useCallback((roomId: string, pendingId: string) => {
+    setPendingAgentsByRoom((prev) => {
+      const list = prev[roomId];
+      if (!list) return prev;
+      const remaining = list.filter((item) => item.id !== pendingId);
+      const next = { ...prev };
+      if (remaining.length === 0) delete next[roomId];
+      else next[roomId] = remaining;
+      return next;
+    });
+  }, []);
+
   const handleSendMessage = useCallback(
     async (payload: { body: string; mentions: WorkmateMention[]; attachmentIds?: string[] }) => {
-      if (!selectedRoomId) return;
+      const roomId = selectedRoomId;
+      if (!roomId) return;
+      const targetRoom =
+        (roomDetail?.room.id === roomId ? roomDetail.room : null) ??
+        rooms.find((r) => r.id === roomId) ??
+        null;
+      const wbMembers =
+        targetRoom?.members.filter(
+          (m) => m.member_kind === 'workbench' && Boolean(m.workbench_id),
+        ) ?? [];
+      const humanMembers = targetRoom?.members.filter((m) => m.member_kind === 'user') ?? [];
+      const calledWbIds = new Set(
+        payload.mentions.filter((m) => m.kind === 'workbench').map((m) => m.id),
+      );
+      for (const wb of wbMembers) {
+        if (wb.display_name && payload.body.includes(`@${wb.display_name}`)) {
+          calledWbIds.add(wb.workbench_id!);
+        }
+      }
+      let calledWorkbenches = wbMembers.filter((wb) => calledWbIds.has(wb.workbench_id!));
+      if (calledWorkbenches.length === 0 && humanMembers.length === 1 && wbMembers.length === 1) {
+        calledWorkbenches = [wbMembers[0]!];
+      }
+
       setSending(true);
       setSendScrollSeq((n) => n + 1);
       try {
-        await window.motusSeed.workmateSendMessage(selectedRoomId, payload);
-        await Promise.all([loadRoomDetail(selectedRoomId, true), loadRooms(true)]);
+        const sent = await window.motusSeed.workmateSendMessage(roomId, payload);
+        if (calledWorkbenches.length > 0 && sent?.message) {
+          const sentAt = Date.now();
+          const triggerSeq = sent.message.seq;
+          setPendingAgentsByRoom((prev) => {
+            const existing = prev[roomId] ?? [];
+            const calledSet = new Set(calledWorkbenches.map((wb) => wb.workbench_id!));
+            const kept = existing.filter((item) => !calledSet.has(item.workbenchId));
+            const added: PendingAgentReply[] = calledWorkbenches.map((wb) => ({
+              id: `${roomId}:${wb.workbench_id}:${triggerSeq}:${sentAt}`,
+              roomId,
+              workbenchId: wb.workbench_id!,
+              displayName: wb.display_name,
+              icon: wb.workbench_icon ?? undefined,
+              triggerSeq,
+              sentAt,
+              promptBody: payload.body,
+              mentions: payload.mentions,
+              attachmentIds: payload.attachmentIds,
+              timedOut: false,
+            }));
+            return { ...prev, [roomId]: [...kept, ...added] };
+          });
+        }
+        await Promise.all([loadRoomDetail(roomId, true), loadRooms(true)]);
       } catch (err) {
         toast.error(userFacingErrorMessage(err));
       } finally {
         setSending(false);
       }
     },
-    [selectedRoomId, loadRoomDetail, loadRooms],
+    [selectedRoomId, roomDetail, rooms, loadRoomDetail, loadRooms],
   );
 
   // Direct inline receipt decision RIGHT INSIDE the IM chat bubble (no page switch!)
@@ -712,16 +894,6 @@ export function WorkmatePage({
       setBusyReceiptId(null);
     }
   };
-
-  const currentUserId = snapshot.user?.id;
-  const activeRoom =
-    (roomDetail?.room.id === selectedRoomId ? roomDetail.room : null) ??
-    rooms.find((r) => r.id === selectedRoomId) ??
-    null;
-  const activeMessages = useMemo(
-    () => (roomDetail?.room.id === selectedRoomId ? roomDetail.messages : []),
-    [roomDetail, selectedRoomId],
-  );
 
   useEffect(() => {
     if (activeRoom) {
@@ -837,6 +1009,54 @@ export function WorkmatePage({
       return undefined;
     },
     [localWorkbenchIcons],
+  );
+
+  const publishableWorkbenches = useMemo<WorkmatePublishableWorkbench[]>(() => {
+    const enabledIds = new Set(directory.workbenches.map((wb) => wb.workbench_id));
+    return workbenchState.apps
+      .filter((app) => {
+        const wbId = app.cloud?.workbenchId;
+        if (!wbId || app.cloud?.role !== 'owner') return false;
+        if (enabledIds.has(wbId)) return false;
+        if (activeWorkmateOrgId && app.organizationId && app.organizationId !== activeWorkmateOrgId) {
+          return false;
+        }
+        return true;
+      })
+      .map((app) => ({
+        appId: app.id,
+        workbenchId: app.cloud!.workbenchId,
+        name: app.name,
+        icon: resolveWorkbenchIcon(app.cloud!.workbenchId, app.icon, app.name),
+      }));
+  }, [activeWorkmateOrgId, directory.workbenches, resolveWorkbenchIcon, workbenchState.apps]);
+
+  const handleQuickEnableWorkbench = useCallback(
+    async (wb: WorkmatePublishableWorkbench): Promise<WorkmateShareCard | null> => {
+      const card = await window.motusSeed.workmateUpsertShareCard({
+        workbenchId: wb.workbenchId,
+        workbenchTitle: wb.name,
+        workbenchIcon: resolveWorkbenchIcon(wb.workbenchId, wb.icon, wb.name) ?? null,
+        scope: 'org',
+        internalScope: 'owner',
+        externalEnabled: false,
+      });
+      if (typeof window.motusSeed.workbenchCall === 'function') {
+        void window.motusSeed
+          .workbenchCall({
+            type: 'cloud.workmate_mode',
+            appId: wb.appId,
+            workmateMode: 'org',
+          })
+          .catch(() => undefined);
+      }
+      if (card) {
+        toast.success(`已为「${wb.name}」开启搭子（仅自己可用）`);
+        void loadInviteDirectory();
+      }
+      return card;
+    },
+    [loadInviteDirectory, resolveWorkbenchIcon],
   );
 
   const buildRoomAvatarItems = useCallback(
@@ -1883,7 +2103,7 @@ export function WorkmatePage({
             {/* Messages Area — unified with Workbench Builder & Business Copilot ai-elements */}
             <Conversation
               resetKey={`${activeRoom.id}:${sendScrollSeq}`}
-              stickKey={`${activeRoom.id}:${activeMessages.length}:${activeMessages[activeMessages.length - 1]?.id ?? ''}:${activeMessages[activeMessages.length - 1]?.body.length ?? 0}:${activeMessages[activeMessages.length - 1]?.receipt?.status ?? ''}`}
+              stickKey={`${activeRoom.id}:${activeMessages.length}:${activeMessages[activeMessages.length - 1]?.id ?? ''}:${activeMessages[activeMessages.length - 1]?.body.length ?? 0}:${activeMessages[activeMessages.length - 1]?.receipt?.status ?? ''}:${activePendingAgents.map((p) => `${p.id}:${p.timedOut ? '1' : '0'}`).join(',')}`}
               className="bg-background"
             >
               <ConversationContent className="px-4 py-5 [scrollbar-gutter:stable_both-edges]">
@@ -1894,49 +2114,134 @@ export function WorkmatePage({
                       加载聊天记录…
                     </div>
                   ) : (
-                    activeMessages.map((msg, idx, arr) => {
-                      const replyTarget = resolveWorkmateReplyTarget(arr, idx);
-                      const grouped = shouldGroupWorkmateMessage(
-                        arr[idx - 1],
-                        msg,
-                        Boolean(replyTarget),
-                      );
-                      const senderExternalOrgName =
-                        msg.sender_kind === 'workbench'
-                          ? activeRoomMemberMeta.workbenchExternalOrgById.get(msg.sender_id)
-                          : msg.sender_kind === 'user'
-                            ? activeRoomMemberMeta.userExternalOrgById.get(msg.sender_id)
-                            : undefined;
-                      return (
-                        <MessageBubble
-                          key={msg.id}
-                          message={msg}
-                          isSelf={msg.sender_kind === 'user' && msg.sender_id === currentUserId}
-                          isLatest={idx === arr.length - 1}
-                          grouped={grouped}
-                          replyTarget={replyTarget}
-                          roomMentionLabels={activeRoomMemberMeta.memberMentionLabels}
-                          senderExternalOrgName={senderExternalOrgName}
-                          senderIcon={
-                            msg.sender_kind === 'workbench'
-                              ? (activeRoomMemberMeta.workbenchIconById.get(msg.sender_id) ??
-                                resolveWorkbenchIcon(msg.sender_id, null, msg.sender_name))
-                              : undefined
-                          }
-                          senderAvatarUrl={
-                            msg.sender_kind === 'user'
-                              ? activeRoomMemberMeta.userAvatarById.get(msg.sender_id)
-                              : undefined
-                          }
-                          locale={i18n.language}
-                          copyLabel={t('common.copy', '复制')}
-                          copiedLabel={t('common.copied', '已复制')}
-                          busyReceiptId={busyReceiptId}
-                          onDecideReceipt={handleDecideReceipt}
-                          onRevokeReceipt={handleRevokeReceipt}
-                        />
-                      );
-                    })
+                    <>
+                      {activeMessages.map((msg, idx, arr) => {
+                        const replyTarget = resolveWorkmateReplyTarget(arr, idx);
+                        const grouped = shouldGroupWorkmateMessage(
+                          arr[idx - 1],
+                          msg,
+                          Boolean(replyTarget),
+                        );
+                        const senderExternalOrgName =
+                          msg.sender_kind === 'workbench'
+                            ? activeRoomMemberMeta.workbenchExternalOrgById.get(msg.sender_id)
+                            : msg.sender_kind === 'user'
+                              ? activeRoomMemberMeta.userExternalOrgById.get(msg.sender_id)
+                              : undefined;
+                        return (
+                          <MessageBubble
+                            key={msg.id}
+                            message={msg}
+                            isSelf={msg.sender_kind === 'user' && msg.sender_id === currentUserId}
+                            isLatest={idx === arr.length - 1}
+                            grouped={grouped}
+                            replyTarget={replyTarget}
+                            roomMentionLabels={activeRoomMemberMeta.memberMentionLabels}
+                            senderExternalOrgName={senderExternalOrgName}
+                            senderIcon={
+                              msg.sender_kind === 'workbench'
+                                ? (activeRoomMemberMeta.workbenchIconById.get(msg.sender_id) ??
+                                  resolveWorkbenchIcon(msg.sender_id, null, msg.sender_name))
+                                : undefined
+                            }
+                            senderAvatarUrl={
+                              msg.sender_kind === 'user'
+                                ? activeRoomMemberMeta.userAvatarById.get(msg.sender_id)
+                                : undefined
+                            }
+                            locale={i18n.language}
+                            copyLabel={t('common.copy', '复制')}
+                            copiedLabel={t('common.copied', '已复制')}
+                            busyReceiptId={busyReceiptId}
+                            onDecideReceipt={handleDecideReceipt}
+                            onRevokeReceipt={handleRevokeReceipt}
+                          />
+                        );
+                      })}
+                      {activePendingAgents.map((pending) => {
+                        const pendingIcon =
+                          activeRoomMemberMeta.workbenchIconById.get(pending.workbenchId) ??
+                          resolveWorkbenchIcon(
+                            pending.workbenchId,
+                            pending.icon,
+                            pending.displayName,
+                          );
+                        return (
+                          <Message key={pending.id} from="assistant">
+                            <div className="flex w-full items-start gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] border border-black/[0.06] bg-black/[0.04] text-foreground dark:border-white/[0.08] dark:bg-white/[0.08]"
+                              >
+                                <WorkbenchCopilotAvatar
+                                  icon={pendingIcon}
+                                  size={16.5}
+                                  className="h-[16.5px] w-[16.5px] shrink-0"
+                                />
+                              </span>
+                              <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                                <div className="flex min-h-[16px] flex-wrap items-center gap-1.5 leading-4">
+                                  <span className="text-[12.5px] font-semibold leading-4 text-foreground">
+                                    {pending.displayName}
+                                  </span>
+                                  <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-blue-500/12 px-1.5 text-[10px] font-medium leading-none text-blue-700 dark:text-blue-300">
+                                    Agent
+                                  </span>
+                                </div>
+                                {pending.timedOut ? (
+                                  <div className="mt-0.5 flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-2.5 text-[12.5px] text-foreground/90 dark:bg-amber-500/[0.09]">
+                                    <div className="flex items-start gap-2 leading-relaxed">
+                                      <AlertCircle
+                                        size={14}
+                                        className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400"
+                                      />
+                                      <span>
+                                        「{pending.displayName}」暂未响应（已等待 25 秒），可能所在企业 Edge
+                                        中继未启用或节点离线。
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 pl-5.5">
+                                      <button
+                                        type="button"
+                                        disabled={sending}
+                                        onClick={() => {
+                                          handleDismissPendingAgent(pending.roomId, pending.id);
+                                          void handleSendMessage({
+                                            body: pending.promptBody,
+                                            mentions: pending.mentions,
+                                            ...(pending.attachmentIds?.length
+                                              ? { attachmentIds: pending.attachmentIds }
+                                              : {}),
+                                          });
+                                        }}
+                                        className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                                      >
+                                        <RotateCcw size={11.5} />
+                                        <span>重新发送</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDismissPendingAgent(pending.roomId, pending.id)
+                                        }
+                                        className="inline-flex h-6 items-center rounded-md px-2 text-[11.5px] text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                                      >
+                                        忽略
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="mt-0.5 inline-flex items-center gap-2 rounded-xl bg-muted/60 px-3 py-2 text-[12.5px] text-muted-foreground">
+                                    <Loader2 size={13.5} className="animate-spin text-foreground/70" />
+                                    <span>正在读取工作台数据…</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </Message>
+                        );
+                      })}
+                    </>
                   )}
                 </div>
               </ConversationContent>
@@ -1955,7 +2260,11 @@ export function WorkmatePage({
                   onKeyDown={handleComposerKeyDown}
                   editorRef={composerEditorRef}
                   getEntityTooltip={getMentionEntityTooltip}
-                  placeholder="发消息，或输入 @ 呼叫智能体…"
+                  placeholder={
+                    activeRoomDirectAgent
+                      ? `直接给「${activeRoomDirectAgent.display_name}」发消息（无需 @）…`
+                      : '发消息，或输入 @ 呼叫智能体…'
+                  }
                   onSubmit={handleComposerSubmit}
                   onPaste={handleComposerPaste}
                   onDragOver={handleComposerDragOver}
@@ -2269,6 +2578,8 @@ export function WorkmatePage({
         loadingDirectory={loadingDirectory}
         submitting={submittingModal}
         resolveWorkbenchIcon={resolveWorkbenchIcon}
+        publishableWorkbenches={publishableWorkbenches}
+        onQuickEnableWorkbench={handleQuickEnableWorkbench}
         onResolveShareCode={handleResolveExternalCard}
         onClose={() => setCreateOpen(false)}
         onSubmit={handleCreateRoom}

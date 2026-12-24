@@ -671,6 +671,11 @@ export function WorkbenchCloudModal({
           setWebSnapshots([]);
           setWebSnapshotsEnabled(true);
           setSnapshotAccessMode('off');
+          setWorkmateMode('off');
+          setWorkmateShareCard(null);
+          setWorkmateGovernance(null);
+          workmateCardRef.current = null;
+          setLoadingWorkmateGovernance(false);
           workbenchSidebar.setAppCloudDirty(currentApp.id, false);
           return;
         }
@@ -685,9 +690,15 @@ export function WorkbenchCloudModal({
           void window.motusSeed
             .workmateGetGovernance({ workbenchId: targetWorkbenchId })
             .then((gov) => {
-              if (reqSeq !== loadSeqRef.current) return;
+              if (
+                reqSeq !== loadSeqRef.current ||
+                activeAppRef.current?.cloud?.workbenchId !== targetWorkbenchId
+              ) {
+                return;
+              }
               setWorkmateGovernance(gov);
               if (gov.share_card) {
+                workmateCardRef.current = gov.share_card;
                 setWorkmateShareCard(gov.share_card);
                 const syncedMode: WorkmatePublishMode = !gov.share_card.active
                   ? 'off'
@@ -709,27 +720,48 @@ export function WorkbenchCloudModal({
                     scope: derivedWorkmateMode,
                   })
                   .then((card) => {
-                    if (reqSeq === loadSeqRef.current) {
+                    if (
+                      reqSeq === loadSeqRef.current &&
+                      activeAppRef.current?.cloud?.workbenchId === targetWorkbenchId
+                    ) {
+                      workmateCardRef.current = card;
                       setWorkmateShareCard(card);
                       setWorkmateGovernance((prev) => (prev ? { ...prev, share_card: card } : prev));
                     }
                   })
                   .catch(() => undefined);
               } else {
+                workmateCardRef.current = null;
                 setWorkmateShareCard(null);
               }
             })
             .catch(() => {
-              if (reqSeq !== loadSeqRef.current) return;
+              if (
+                reqSeq !== loadSeqRef.current ||
+                activeAppRef.current?.cloud?.workbenchId !== targetWorkbenchId
+              ) {
+                return;
+              }
               setWorkmateGovernance(null);
-              if (derivedWorkmateMode === 'off') setWorkmateShareCard(null);
+              if (derivedWorkmateMode === 'off') {
+                workmateCardRef.current = null;
+                setWorkmateShareCard(null);
+              }
             })
             .finally(() => {
-              if (reqSeq === loadSeqRef.current) setLoadingWorkmateGovernance(false);
+              if (
+                reqSeq === loadSeqRef.current &&
+                activeAppRef.current?.cloud?.workbenchId === targetWorkbenchId
+              ) {
+                setLoadingWorkmateGovernance(false);
+              }
             });
         } else {
           setWorkmateGovernance(null);
-          if (derivedWorkmateMode === 'off') setWorkmateShareCard(null);
+          if (derivedWorkmateMode === 'off') {
+            workmateCardRef.current = null;
+            setWorkmateShareCard(null);
+          }
         }
 
         const [shareRes, localStatusRes, channelPubsRes, snapshotsRes] = await Promise.all([
@@ -812,6 +844,11 @@ export function WorkbenchCloudModal({
         setWebSnapshots([]);
         setWebSnapshotsEnabled(true);
         setSnapshotAccessMode('off');
+        setWorkmateMode('off');
+        setWorkmateShareCard(null);
+        setWorkmateGovernance(null);
+        workmateCardRef.current = null;
+        setLoadingWorkmateGovernance(false);
       }
     } catch (error) {
       if (reqSeq !== loadSeqRef.current) return;
@@ -902,23 +939,38 @@ export function WorkbenchCloudModal({
 
   useEffect(() => {
     if (!open) {
+      loadSeqRef.current += 1;
+      workmatePolicySeqRef.current += 1;
       prevAppKeyRef.current = '';
       detectedBoundRef.current = null;
       setDetectedBoundProviderId(null);
       setShowCommitInput(false);
       setPickerTarget(null);
       setWorkmateExternalSubViewOpen(false);
+      setWorkmateMode('off');
+      setWorkmateShareCard(null);
+      setWorkmateGovernance(null);
+      workmateCardRef.current = null;
+      setLoadingWorkmateGovernance(false);
+      setSavingWorkmateMode(false);
       return;
     }
     if (prevAppKeyRef.current === activeAppKey) {
       return;
     }
     prevAppKeyRef.current = activeAppKey;
+    workmatePolicySeqRef.current += 1;
     detectedBoundRef.current = null;
     setDetectedBoundProviderId(null);
     setShowCommitInput(false);
     setPickerTarget(null);
     setWorkmateExternalSubViewOpen(false);
+    setWorkmateMode('off');
+    setWorkmateShareCard(null);
+    setWorkmateGovernance(null);
+    workmateCardRef.current = null;
+    setLoadingWorkmateGovernance(false);
+    setSavingWorkmateMode(false);
     setChannelPubs({});
     setHasLocalChanges(
       Boolean(
@@ -1322,10 +1374,18 @@ export function WorkbenchCloudModal({
   const refreshWorkmateGovernance = useCallback(async () => {
     const workbenchId = activeApp?.cloud?.workbenchId;
     if (!workbenchId || typeof window.motusSeed.workmateGetGovernance !== 'function') return;
+    const reqSeq = loadSeqRef.current;
     setLoadingWorkmateGovernance(true);
     try {
       const gov = await window.motusSeed.workmateGetGovernance({ workbenchId });
+      if (
+        reqSeq !== loadSeqRef.current ||
+        activeAppRef.current?.cloud?.workbenchId !== workbenchId
+      ) {
+        return;
+      }
       setWorkmateGovernance(gov);
+      workmateCardRef.current = gov.share_card;
       setWorkmateShareCard(gov.share_card);
       const syncedMode: WorkmatePublishMode = !gov.share_card?.active
         ? 'off'
@@ -1336,11 +1396,23 @@ export function WorkbenchCloudModal({
     } catch {
       // Ignore refresh errors
     } finally {
-      setLoadingWorkmateGovernance(false);
+      if (
+        reqSeq === loadSeqRef.current &&
+        activeAppRef.current?.cloud?.workbenchId === workbenchId
+      ) {
+        setLoadingWorkmateGovernance(false);
+      }
     }
   }, [activeApp?.cloud?.workbenchId]);
 
-  workmateCardRef.current = workmateGovernance?.share_card ?? workmateShareCard;
+  const activeCloudWorkbenchId = activeApp?.cloud?.workbenchId ?? null;
+  const candidateWorkmateCard = workmateGovernance?.share_card ?? workmateShareCard;
+  workmateCardRef.current =
+    candidateWorkmateCard &&
+    activeCloudWorkbenchId &&
+    candidateWorkmateCard.workbench_id === activeCloudWorkbenchId
+      ? candidateWorkmateCard
+      : null;
 
   const applyWorkmatePolicyChange = async (patch: {
     internalScope?: WorkmateInternalScope;
@@ -1356,9 +1428,12 @@ export function WorkbenchCloudModal({
   }): Promise<boolean> => {
     const currentApp = activeAppRef.current;
     if (!currentApp?.cloud) return false;
+    const targetWorkbenchId = currentApp.cloud.workbenchId;
     const seq = ++workmatePolicySeqRef.current;
-    const prevCard = workmateCardRef.current;
-    const prevEdgeMode = workmateMode;
+    const rawPrevCard = workmateCardRef.current;
+    const prevCard =
+      rawPrevCard && rawPrevCard.workbench_id === targetWorkbenchId ? rawPrevCard : null;
+    const prevEdgeMode = prevCard ? workmateMode : 'off';
 
     const nextInternalScope: WorkmateInternalScope =
       patch.internalScope ??
@@ -1445,7 +1520,10 @@ export function WorkbenchCloudModal({
             .catch(() => undefined);
         }
 
-        if (seq === workmatePolicySeqRef.current) {
+        if (
+          seq === workmatePolicySeqRef.current &&
+          activeAppRef.current?.cloud?.workbenchId === targetWorkbenchId
+        ) {
           workmateCardRef.current = card;
           setWorkmateShareCard(card);
           setWorkmateMode(nextEdgeMode);
@@ -1459,7 +1537,10 @@ export function WorkbenchCloudModal({
         }
         return true;
       } catch (error) {
-        if (seq === workmatePolicySeqRef.current) {
+        if (
+          seq === workmatePolicySeqRef.current &&
+          activeAppRef.current?.cloud?.workbenchId === targetWorkbenchId
+        ) {
           workmateCardRef.current = prevCard;
           setWorkmateShareCard(prevCard);
           setWorkmateMode(prevEdgeMode);
@@ -1468,7 +1549,10 @@ export function WorkbenchCloudModal({
         toast.error(userFacingErrorMessage(error));
         return false;
       } finally {
-        if (seq === workmatePolicySeqRef.current) {
+        if (
+          seq === workmatePolicySeqRef.current &&
+          activeAppRef.current?.cloud?.workbenchId === targetWorkbenchId
+        ) {
           setSavingWorkmateMode(false);
         }
       }
@@ -1706,7 +1790,14 @@ export function WorkbenchCloudModal({
   const subViewOpen = pickerOpen || workmateExternalSubViewOpen;
   const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
 
-  const effectiveWorkmateCard = workmateGovernance?.share_card ?? workmateShareCard;
+  const rawEffectiveWorkmateCard = workmateGovernance?.share_card ?? workmateShareCard;
+  const effectiveWorkmateCard =
+    rawEffectiveWorkmateCard &&
+    activeCloudWorkbenchId &&
+    rawEffectiveWorkmateCard.workbench_id === activeCloudWorkbenchId
+      ? rawEffectiveWorkmateCard
+      : null;
+  const workmateControlsDisabled = loading || loadingWorkmateGovernance || savingWorkmateMode;
   const effectiveWorkmateInternalScope: WorkmateInternalScope = effectiveWorkmateCard?.active
     ? (effectiveWorkmateCard.internal_scope ?? 'org')
     : workmateMode === 'off'
@@ -2618,7 +2709,7 @@ export function WorkbenchCloudModal({
                         <span>{t('workbench.cloud.workmateScopeLabel', '可用范围')}</span>
                       </div>
                       <Select
-                        disabled={savingWorkmateMode}
+                        disabled={workmateControlsDisabled}
                         value={effectiveWorkmateInternalScope}
                         onValueChange={(val) => {
                           const nextScope = val as WorkmateInternalScope;
@@ -2656,7 +2747,7 @@ export function WorkbenchCloudModal({
                     {effectiveWorkmateInternalScope === 'custom' && (
                       <button
                         type="button"
-                        disabled={savingWorkmateMode}
+                        disabled={workmateControlsDisabled}
                         onClick={() => void openScopePicker({ kind: 'workmate' })}
                         className="mt-2 flex w-full items-center justify-between rounded-lg bg-muted/60 px-2.5 py-1.5 text-[11px] text-foreground transition-colors hover:bg-muted disabled:opacity-60"
                       >
@@ -2693,7 +2784,7 @@ export function WorkbenchCloudModal({
                         <span>协作权限</span>
                       </div>
                       <Select
-                        disabled={savingWorkmateMode}
+                        disabled={workmateControlsDisabled}
                         value={effectiveWorkmateInteractionMode}
                         onValueChange={(val) => {
                           const mode = val as WorkmateInteractionMode;
@@ -2739,7 +2830,7 @@ export function WorkbenchCloudModal({
                         <Switch
                           checked={effectiveWorkmateExternalEnabled}
                           disabled={
-                            savingWorkmateMode ||
+                            workmateControlsDisabled ||
                             (!effectiveWorkmateExternalEnabled && !orgAllowsExternalWorkmate)
                           }
                           aria-label="外部协作"

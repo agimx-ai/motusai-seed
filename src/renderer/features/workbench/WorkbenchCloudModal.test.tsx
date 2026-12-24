@@ -1858,4 +1858,186 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('resets Workmate state immediately when switching between published workbenches without leaking stale settings', async () => {
+    const appA = {
+      ...SAMPLE_APP,
+      id: 'app-a',
+      name: '生产交期风险追踪',
+      cloud: {
+        ...SAMPLE_APP.cloud!,
+        workbenchId: 'wb-a',
+      },
+    };
+    const appB = {
+      ...SAMPLE_APP,
+      id: 'app-b',
+      name: '客户回款与账期管理',
+      cloud: {
+        ...SAMPLE_APP.cloud!,
+        workbenchId: 'wb-b',
+      },
+    };
+
+    let resolveGovB!: (value: unknown) => void;
+    const govBPromise = new Promise((resolve) => {
+      resolveGovB = resolve;
+    });
+
+    const workmateGetGovernance = vi.fn(async ({ workbenchId }: { workbenchId: string }) => {
+      if (workbenchId === 'wb-a') {
+        return {
+          share_card: {
+            id: 'card-a',
+            share_code: 'WM-AAAA-1111',
+            org_id: 'org-1',
+            org_name: 'AGIMX',
+            workbench_id: 'wb-a',
+            workbench_title: '生产交期风险追踪',
+            scope: 'org',
+            internal_scope: 'owner',
+            interaction_mode: 'propose_mutations',
+            external_enabled: false,
+            external_interaction_mode: 'read_only',
+            external_join_approval: false,
+            external_redaction_fields: [],
+            allowed_department_ids: [],
+            allowed_user_ids: [],
+            allowed_usernames: [],
+            active: true,
+            created_at: '2026-12-24T00:00:00.000Z',
+            updated_at: '2026-12-24T00:00:00.000Z',
+          },
+          invite_codes: [],
+          pending_join_requests: [],
+          connected_rooms: [],
+          org_allow_external: true,
+        };
+      }
+      return await govBPromise;
+    });
+
+    const workbenchCall = vi.fn(async (op: { type: string }) => {
+      if (op.type === 'cloud.available') {
+        return {
+          available: true,
+          connected: true,
+          activeProviderPluginId: 'com.motusai.seed.edge.org-agimx',
+          providers: [
+            {
+              pluginId: 'com.motusai.seed.edge.org-agimx',
+              displayName: 'AGIMX 数据网关',
+              organizationId: 'org-1',
+              organizationName: 'AGIMX',
+            },
+          ],
+        };
+      }
+      if (op.type === 'cloud.list') {
+        return {
+          owned: [
+            {
+              id: 'wb-a',
+              slug: 'wb-a',
+              title: '生产交期风险追踪',
+              description: '',
+              owner_username: 'yeuolir',
+              owner_display_name: 'Yeuolir',
+              data_space_id: 'ds-a',
+              head_seq: 1,
+              is_fork: false,
+              upstream_title: null,
+              ahead_count: 0,
+              behind_count: 0,
+              fork_count: 0,
+              share_count: 0,
+              data_record_count: 0,
+              workmate_mode: 'org',
+              access: { role: 'owner', permission: 'allow_fork', data_access: 'read_write' },
+              updated_at: '2026-12-24T00:00:00.000Z',
+            },
+            {
+              id: 'wb-b',
+              slug: 'wb-b',
+              title: '客户回款与账期管理',
+              description: '',
+              owner_username: 'yeuolir',
+              owner_display_name: 'Yeuolir',
+              data_space_id: 'ds-b',
+              head_seq: 1,
+              is_fork: false,
+              upstream_title: null,
+              ahead_count: 0,
+              behind_count: 0,
+              fork_count: 0,
+              share_count: 0,
+              data_record_count: 0,
+              workmate_mode: 'off',
+              access: { role: 'owner', permission: 'allow_fork', data_access: 'read_write' },
+              updated_at: '2026-12-24T00:00:00.000Z',
+            },
+          ],
+          shared_with_me: [],
+          web_origin: 'http://127.0.0.1:43281',
+        };
+      }
+      if (op.type === 'cloud.shares') return { shares: [] };
+      if (op.type === 'cloud.local_status') return { published: true, hasLocalChanges: false, headSeq: 1 };
+      if (op.type === 'cloud.channel_publications') return { publications: [] };
+      if (op.type === 'cloud.list_web_snapshots') return { enabled: true, snapshots: [] };
+      if (op.type === 'cloud.publish_channels') return { channels: [] };
+      return {};
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workmateGetGovernance,
+        workmateUpsertShareCard: vi.fn(),
+      },
+    });
+
+    const { rerender } = render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={appA}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    // Wait for workbench A's Workmate scope ("仅自己") to load
+    await waitFor(() => {
+      expect(workmateGetGovernance).toHaveBeenCalledWith({ workbenchId: 'wb-a' });
+      expect(screen.getByText('外部协作')).toBeTruthy();
+    });
+
+    // Rapidly switch to workbench B (whose governance fetch is still pending)
+    rerender(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={appB}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    // Workbench A's "外部协作" row must vanish IMMEDIATELY instead of bleeding into workbench B
+    expect(screen.queryByText('外部协作')).toBeNull();
+
+    // Resolve workbench B's governance as off (share_card: null)
+    resolveGovB({
+      share_card: null,
+      invite_codes: [],
+      pending_join_requests: [],
+      connected_rooms: [],
+      org_allow_external: true,
+    });
+
+    await waitFor(() => {
+      expect(workmateGetGovernance).toHaveBeenCalledWith({ workbenchId: 'wb-b' });
+    });
+    expect(screen.queryByText('外部协作')).toBeNull();
+  });
 });

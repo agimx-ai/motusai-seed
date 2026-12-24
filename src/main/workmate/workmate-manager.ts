@@ -64,9 +64,40 @@ export class WorkmateManager {
       CREATE TABLE IF NOT EXISTS workmate_receipts_cache (
         id TEXT PRIMARY KEY,
         json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        org_scope TEXT NOT NULL DEFAULT ''
       );
     `);
+    this.ensureColumn('workmate_receipts_cache', 'org_scope', "TEXT NOT NULL DEFAULT ''");
+  }
+
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
+  }
+
+  private activeOrgId(): string | null {
+    return this.options.getActiveOrgId()?.trim() || null;
+  }
+
+  private roomMatchesOrg(room: WorkmateRoom, orgId: string | null): boolean {
+    if (!orgId) return true;
+    if (room.org_id === orgId) return true;
+    return (
+      Array.isArray(room.members) &&
+      room.members.some((m) => m.member_kind === 'workbench' && m.workbench_org_id === orgId)
+    );
+  }
+
+  private receiptMatchesOrg(receipt: WorkmateReceipt, orgId: string | null): boolean {
+    if (!orgId) return true;
+    if (receipt.workbench_org_id) {
+      return receipt.workbench_org_id === orgId;
+    }
+    const cachedRoom = this.readRoomsCache(orgId).find((r) => r.id === receipt.room_id);
+    return Boolean(cachedRoom && this.roomMatchesOrg(cachedRoom, orgId));
   }
 
   dispose(): void {
@@ -118,7 +149,8 @@ export class WorkmateManager {
     return (await response.json()) as T;
   }
 
-  private saveRoomsCache(rooms: WorkmateRoom[], replaceAll = false): void {
+  private saveRoomsCache(rooms: WorkmateRoom[], replaceAll = false, orgId?: string | null): void {
+    const activeOrg = orgId !== undefined ? orgId : this.activeOrgId();
     const upsert = this.db.prepare(
       `INSERT INTO workmate_rooms_cache (id, json, last_seq, updated_at)
        VALUES (?, ?, ?, ?)
@@ -127,10 +159,24 @@ export class WorkmateManager {
     const tx = this.db.transaction((items: WorkmateRoom[]) => {
       if (replaceAll) {
         const keepIds = new Set(items.map((r) => r.id));
-        const existing = this.db.prepare('SELECT id FROM workmate_rooms_cache').all() as Array<{ id: string }>;
+        const existing = this.db
+          .prepare('SELECT id, json FROM workmate_rooms_cache')
+          .all() as Array<{ id: string; json: string }>;
         const del = this.db.prepare('DELETE FROM workmate_rooms_cache WHERE id = ?');
         for (const row of existing) {
-          if (!keepIds.has(row.id)) del.run(row.id);
+          if (keepIds.has(row.id)) continue;
+          if (!activeOrg) {
+            del.run(row.id);
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(row.json) as WorkmateRoom;
+            if (this.roomMatchesOrg(parsed, activeOrg)) {
+              del.run(row.id);
+            }
+          } catch {
+            del.run(row.id);
+          }
         }
       }
       for (const room of items) {
@@ -138,10 +184,11 @@ export class WorkmateManager {
       }
     });
     tx(rooms);
-    this.options.onRoomsUpdated?.(this.readRoomsCache());
+    this.options.onRoomsUpdated?.(this.readRoomsCache(activeOrg));
   }
 
-  private readRoomsCache(): WorkmateRoom[] {
+  private readRoomsCache(orgId?: string | null): WorkmateRoom[] {
+    const activeOrg = orgId !== undefined ? orgId : this.activeOrgId();
     const rows = this.db
       .prepare('SELECT json FROM workmate_rooms_cache ORDER BY updated_at DESC')
       .all() as Array<{ json: string }>;
@@ -153,7 +200,7 @@ export class WorkmateManager {
           return null;
         }
       })
-      .filter((r): r is WorkmateRoom => Boolean(r));
+      .filter((r): r is WorkmateRoom => r !== null && this.roomMatchesOrg(r, activeOrg));
   }
 
   private saveMessagesCache(roomId: string, messages: WorkmateMessage[]): void {
@@ -340,22 +387,28 @@ export class WorkmateManager {
   }
 
   async listRooms(opts?: { scope?: 'all' | WorkmateRoomScope; q?: string }): Promise<WorkmateRoom[]> {
+    const activeOrgId = this.activeOrgId();
     const params = new URLSearchParams();
     if (opts?.scope && opts.scope !== 'all') params.set('scope', opts.scope);
     if (opts?.q?.trim()) params.set('q', opts.q.trim());
+    if (activeOrgId) params.set('org_id', activeOrgId);
     const qs = params.toString();
     try {
       const res = await this.cloudFetch<{ rooms: WorkmateRoom[] }>(
         `/workmate/rooms${qs ? `?${qs}` : ''}`,
       );
+      const rawRooms = Array.isArray(res?.rooms) ? res.rooms : [];
+      const filteredRooms = activeOrgId
+        ? rawRooms.filter((room) => this.roomMatchesOrg(room, activeOrgId))
+        : rawRooms;
       if (!opts?.scope || opts.scope === 'all') {
         if (!opts?.q?.trim()) {
-          this.saveRoomsCache(res.rooms, true);
+          this.saveRoomsCache(filteredRooms, true, activeOrgId);
         }
       }
-      return res.rooms;
+      return filteredRooms;
     } catch {
-      const cached = this.readRoomsCache();
+      const cached = this.readRoomsCache(activeOrgId);
       const q = opts?.q?.trim().toLowerCase() ?? '';
       return cached.filter((room) => {
         if (opts?.scope && opts.scope !== 'all' && room.scope !== opts.scope) return false;
@@ -601,25 +654,48 @@ export class WorkmateManager {
   }
 
   async listPendingReceipts(): Promise<WorkmateReceipt[]> {
+    const activeOrgId = this.activeOrgId();
+    const orgScope = activeOrgId ?? '';
+    const qs = activeOrgId ? `?org_id=${encodeURIComponent(activeOrgId)}` : '';
     try {
       const res = await this.cloudFetch<{ receipts: WorkmateReceipt[] }>(
-        '/workmate/receipts/pending',
+        `/workmate/receipts/pending${qs}`,
       );
+      const rawReceipts = Array.isArray(res?.receipts) ? res.receipts : [];
+      const filteredReceipts = activeOrgId
+        ? rawReceipts.filter((r) => this.receiptMatchesOrg(r, activeOrgId))
+        : rawReceipts;
       const tx = this.db.transaction((items: WorkmateReceipt[]) => {
-        this.db.prepare('DELETE FROM workmate_receipts_cache').run();
+        if (activeOrgId) {
+          this.db
+            .prepare("DELETE FROM workmate_receipts_cache WHERE org_scope = ? OR org_scope = ''")
+            .run(orgScope);
+        } else {
+          this.db.prepare('DELETE FROM workmate_receipts_cache').run();
+        }
         const insert = this.db.prepare(
-          'INSERT INTO workmate_receipts_cache (id, json, updated_at) VALUES (?, ?, ?)',
+          `INSERT INTO workmate_receipts_cache (id, json, updated_at, org_scope)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at, org_scope = excluded.org_scope`,
         );
         for (const r of items) {
-          insert.run(r.id, JSON.stringify(r), r.updated_at);
+          insert.run(r.id, JSON.stringify(r), r.updated_at, orgScope);
         }
       });
-      tx(res.receipts);
-      return res.receipts;
+      tx(filteredReceipts);
+      return filteredReceipts;
     } catch {
-      const rows = this.db
-        .prepare('SELECT json FROM workmate_receipts_cache ORDER BY updated_at DESC')
-        .all() as Array<{ json: string }>;
+      const rows = (
+        activeOrgId
+          ? this.db
+              .prepare(
+                'SELECT json FROM workmate_receipts_cache WHERE org_scope = ? ORDER BY updated_at DESC',
+              )
+              .all(orgScope)
+          : this.db
+              .prepare('SELECT json FROM workmate_receipts_cache ORDER BY updated_at DESC')
+              .all()
+      ) as Array<{ json: string }>;
       return rows
         .map((r) => {
           try {
@@ -628,7 +704,7 @@ export class WorkmateManager {
             return null;
           }
         })
-        .filter((r): r is WorkmateReceipt => Boolean(r));
+        .filter((r): r is WorkmateReceipt => r !== null && this.receiptMatchesOrg(r, activeOrgId));
     }
   }
 

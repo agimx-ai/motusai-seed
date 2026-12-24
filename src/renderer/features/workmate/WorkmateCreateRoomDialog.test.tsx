@@ -173,4 +173,57 @@ describe('WorkmateCreateRoomDialog', () => {
 
     errorSpy.mockRestore();
   });
+
+  it('shows cold-start onboarding guidance and 1-click quick-enable when no team agents are enabled yet', async () => {
+    const enabledCard: WorkmateShareCard = {
+      id: 'wb-card-new',
+      share_code: 'WM-QUICK-001',
+      org_id: 'org-1',
+      org_name: 'Agimx',
+      workbench_id: 'wb-local-1',
+      workbench_title: '生产交期风险追踪',
+      workbench_icon: 'calendar-clock',
+      scope: 'org',
+      internal_scope: 'owner',
+      active: true,
+      created_at: '2026-12-24T00:00:00.000Z',
+      updated_at: '2026-12-24T00:00:00.000Z',
+    };
+    const onQuickEnableWorkbench = vi.fn().mockResolvedValue(enabledCard);
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <WorkmateCreateRoomDialog
+        open
+        directory={{ colleagues: directory.colleagues, workbenches: [] }}
+        submitting={false}
+        resolveWorkbenchIcon={() => 'calendar-clock'}
+        publishableWorkbenches={[
+          { appId: 'app-1', workbenchId: 'wb-local-1', name: '生产交期风险追踪', icon: 'calendar-clock' },
+        ]}
+        onQuickEnableWorkbench={onQuickEnableWorkbench}
+        onResolveShareCode={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(screen.getByText(/暂无已开启搭子的工作台/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '开启并选中' }));
+
+    await waitFor(() => {
+      expect(onQuickEnableWorkbench).toHaveBeenCalledWith(
+        expect.objectContaining({ workbenchId: 'wb-local-1', name: '生产交期风险追踪' }),
+      );
+      expect(screen.getByText('已选 1 位')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '创建会话' }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({
+        memberUserIds: [],
+        shareCodes: ['WM-QUICK-001'],
+      });
+    });
+  });
 });

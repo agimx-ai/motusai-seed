@@ -14,6 +14,13 @@ import { UserAvatar } from '../../components/UserAvatar';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchCopilotAvatar } from '../workbench/WorkbenchAssistantIcon';
 
+export type WorkmatePublishableWorkbench = {
+  appId: string;
+  workbenchId: string;
+  name: string;
+  icon?: string;
+};
+
 export type WorkmateCreateRoomDialogProps = {
   open: boolean;
   directory: WorkmateDirectory;
@@ -24,6 +31,10 @@ export type WorkmateCreateRoomDialogProps = {
     serverIcon?: string | null,
     title?: string | null,
   ) => string | undefined;
+  publishableWorkbenches?: WorkmatePublishableWorkbench[];
+  onQuickEnableWorkbench?: (
+    wb: WorkmatePublishableWorkbench,
+  ) => Promise<WorkmateShareCard | null>;
   onResolveShareCode: (code: string) => Promise<WorkmateShareCard>;
   onClose: () => void;
   onSubmit: (payload: {
@@ -75,6 +86,8 @@ export function WorkmateCreateRoomDialog({
   loadingDirectory = false,
   submitting,
   resolveWorkbenchIcon,
+  publishableWorkbenches = [],
+  onQuickEnableWorkbench,
   onResolveShareCode,
   onClose,
   onSubmit,
@@ -82,6 +95,8 @@ export function WorkmateCreateRoomDialog({
   const [query, setQuery] = useState('');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [externalCards, setExternalCards] = useState<WorkmateShareCard[]>([]);
+  const [quickEnabledCards, setQuickEnabledCards] = useState<WorkmateShareCard[]>([]);
+  const [enablingWorkbenchId, setEnablingWorkbenchId] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [inviteCodeOpen, setInviteCodeOpen] = useState(false);
   const [resolvingCode, setResolvingCode] = useState(false);
@@ -91,6 +106,8 @@ export function WorkmateCreateRoomDialog({
     setQuery('');
     setSelectedKeys([]);
     setExternalCards([]);
+    setQuickEnabledCards([]);
+    setEnablingWorkbenchId(null);
     setCodeInput('');
     setInviteCodeOpen(false);
     setResolvingCode(false);
@@ -98,18 +115,43 @@ export function WorkmateCreateRoomDialog({
 
   const trimmedQuery = query.trim().toLowerCase();
 
+  const mergedTeamWorkbenches = useMemo(() => {
+    const seen = new Set<string>();
+    const list: WorkmateShareCard[] = [];
+    for (const wb of directory.workbenches) {
+      seen.add(wb.workbench_id);
+      list.push(wb);
+    }
+    for (const card of quickEnabledCards) {
+      if (seen.has(card.workbench_id)) continue;
+      seen.add(card.workbench_id);
+      list.push(card);
+    }
+    return list;
+  }, [directory.workbenches, quickEnabledCards]);
+
   const teamAgentKeySet = useMemo(
-    () => new Set(directory.workbenches.map((wb) => `agent:${wb.share_code}`)),
-    [directory.workbenches],
+    () => new Set(mergedTeamWorkbenches.map((wb) => `agent:${wb.share_code}`)),
+    [mergedTeamWorkbenches],
   );
 
   const visibleAgents = useMemo(
     () =>
-      directory.workbenches.filter(
+      mergedTeamWorkbenches.filter(
         (wb) => !trimmedQuery || wb.workbench_title.toLowerCase().includes(trimmedQuery),
       ),
-    [directory.workbenches, trimmedQuery],
+    [mergedTeamWorkbenches, trimmedQuery],
   );
+
+  const unenabledOwnedWorkbenches = useMemo(() => {
+    if (!onQuickEnableWorkbench || publishableWorkbenches.length === 0) return [];
+    const enabledIds = new Set(mergedTeamWorkbenches.map((wb) => wb.workbench_id));
+    return publishableWorkbenches.filter(
+      (wb) =>
+        !enabledIds.has(wb.workbenchId) &&
+        (!trimmedQuery || wb.name.toLowerCase().includes(trimmedQuery)),
+    );
+  }, [mergedTeamWorkbenches, onQuickEnableWorkbench, publishableWorkbenches, trimmedQuery]);
 
   const visibleExternalCards = useMemo(
     () =>
@@ -136,7 +178,7 @@ export function WorkmateCreateRoomDialog({
 
   const entryByKey = useMemo(() => {
     const map = new Map<string, SelectedEntry>();
-    for (const wb of directory.workbenches) {
+    for (const wb of mergedTeamWorkbenches) {
       const key = `agent:${wb.share_code}`;
       map.set(key, {
         key,
@@ -174,7 +216,7 @@ export function WorkmateCreateRoomDialog({
       });
     }
     return map;
-  }, [directory.colleagues, directory.workbenches, externalCards, resolveWorkbenchIcon]);
+  }, [directory.colleagues, externalCards, mergedTeamWorkbenches, resolveWorkbenchIcon]);
 
   const selectedEntries = useMemo(
     () =>
@@ -231,8 +273,30 @@ export function WorkmateCreateRoomDialog({
     });
   };
 
+  const handleQuickEnable = async (wb: WorkmatePublishableWorkbench) => {
+    if (!onQuickEnableWorkbench || submitting || enablingWorkbenchId) return;
+    setEnablingWorkbenchId(wb.workbenchId);
+    try {
+      const card = await onQuickEnableWorkbench(wb);
+      if (card) {
+        setQuickEnabledCards((prev) =>
+          prev.some((c) => c.workbench_id === card.workbench_id) ? prev : [...prev, card],
+        );
+        const key = `agent:${card.share_code}`;
+        setSelectedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+      }
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err));
+    } finally {
+      setEnablingWorkbenchId(null);
+    }
+  };
+
   const hasAnyVisibleResult =
-    visibleAgents.length > 0 || visibleExternalCards.length > 0 || visibleColleagues.length > 0;
+    visibleAgents.length > 0 ||
+    visibleExternalCards.length > 0 ||
+    visibleColleagues.length > 0 ||
+    (!trimmedQuery && mergedTeamWorkbenches.length === 0);
 
   return (
     <DialogRoot
@@ -326,6 +390,63 @@ export function WorkmateCreateRoomDialog({
                           </button>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {visibleAgents.length === 0 && !trimmedQuery && mergedTeamWorkbenches.length === 0 && (
+                    <div className="space-y-1.5">
+                      <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                        团队智能体
+                      </div>
+                      <div className="rounded-[10px] border border-dashed border-border/80 bg-muted/35 px-3 py-2.5 text-[11.5px] leading-relaxed text-muted-foreground dark:bg-white/[0.03]">
+                        {unenabledOwnedWorkbenches.length > 0 ? (
+                          <div className="space-y-2">
+                            <p className="m-0">
+                              暂无已开启搭子的工作台，可一键为自己开启并加入会话：
+                            </p>
+                            <div className="space-y-1">
+                              {unenabledOwnedWorkbenches.slice(0, 4).map((wb) => {
+                                const busy = enablingWorkbenchId === wb.workbenchId;
+                                return (
+                                  <div
+                                    key={wb.workbenchId}
+                                    className="flex items-center justify-between gap-2 rounded-lg bg-background/85 px-2 py-1.5 dark:bg-white/[0.05]"
+                                  >
+                                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                                      <span
+                                        aria-hidden="true"
+                                        className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-black/[0.06] text-foreground dark:bg-white/[0.12]"
+                                      >
+                                        <WorkbenchCopilotAvatar
+                                          icon={resolveWorkbenchIcon(wb.workbenchId, wb.icon, wb.name)}
+                                          size={13.5}
+                                          className="h-[13.5px] w-[13.5px] shrink-0"
+                                        />
+                                      </span>
+                                      <span className="truncate text-[12px] font-medium text-foreground">
+                                        {wb.name}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={submitting || Boolean(enablingWorkbenchId)}
+                                      onClick={() => void handleQuickEnable(wb)}
+                                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-foreground px-2 text-[11px] font-medium text-background transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-45"
+                                    >
+                                      {busy && <Loader2 size={11} className="animate-spin" />}
+                                      <span>{busy ? '开启中…' : '开启并选中'}</span>
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="m-0">
+                            暂无已开启搭子的团队智能体。可先将工作台发布到企业云端，并在「发布 → 搭子协作」中开启。
+                          </p>
+                        )}
+                      </div>
                     </div>
                   )}
 
