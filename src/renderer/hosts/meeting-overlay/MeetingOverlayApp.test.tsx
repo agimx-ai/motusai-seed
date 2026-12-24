@@ -5,7 +5,7 @@ import {
   resolveMeetingOverlayVisualState,
   type MeetingOverlayState,
 } from '../../../shared/meeting';
-import { MeetingOverlayApp } from './MeetingOverlayApp';
+import { formatOverlayDuration, MeetingOverlayApp } from './MeetingOverlayApp';
 
 function baseOverlayState(patch?: Partial<MeetingOverlayState>): MeetingOverlayState {
   return {
@@ -40,6 +40,15 @@ describe('resolveMeetingOverlayVisualState', () => {
     expect(resolveMeetingOverlayVisualState('paused', 'idle')).toBe('paused');
     expect(resolveMeetingOverlayVisualState('paused', 'unavailable')).toBe('paused');
   });
+
+  it('formats overlay recording durations cleanly for sub-hour and multi-hour sessions', () => {
+    expect(formatOverlayDuration(0)).toBe('00:00');
+    expect(formatOverlayDuration(-1000)).toBe('00:00');
+    expect(formatOverlayDuration(12_900)).toBe('00:12');
+    expect(formatOverlayDuration(332_000)).toBe('05:32');
+    expect(formatOverlayDuration(3_600_000)).toBe('1:00:00');
+    expect(formatOverlayDuration(3_932_000)).toBe('1:05:32');
+  });
 });
 
 describe('MeetingOverlayApp 4-state indicator', () => {
@@ -68,12 +77,14 @@ describe('MeetingOverlayApp 4-state indicator', () => {
     const { container } = render(<MeetingOverlayApp />);
 
     await screen.findByText('面聊中');
+    expect(screen.getByText('00:12')).toBeTruthy();
     expect(container.querySelector('[data-visual-state]')?.getAttribute('data-visual-state')).toBe('recording');
 
     act(() => {
-      listener?.(baseOverlayState({ transcriptionState: 'reconnecting' }));
+      listener?.(baseOverlayState({ durationMs: 3_932_000, transcriptionState: 'reconnecting' }));
     });
     expect(screen.getByText('重连中')).toBeTruthy();
+    expect(screen.getByText('1:05:32')).toBeTruthy();
     expect(container.querySelector('[data-visual-state]')?.getAttribute('data-visual-state')).toBe('reconnecting');
 
     act(() => {

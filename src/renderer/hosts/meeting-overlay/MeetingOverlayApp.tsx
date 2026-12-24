@@ -24,6 +24,16 @@ type OverlayBridge = {
 
 const DRAG_THRESHOLD_PX = 4;
 
+export function formatOverlayDuration(durationMs: number): string {
+  const totalSec = Math.max(0, Math.floor((Number.isFinite(durationMs) ? durationMs : 0) / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 const bridge = (): OverlayBridge | undefined =>
   (window as unknown as { meetingOverlay?: OverlayBridge }).meetingOverlay;
 
@@ -397,14 +407,21 @@ export function MeetingOverlayApp() {
             ? 'Meeting'
             : '面聊中';
 
+  const formattedDuration = formatOverlayDuration(state.durationMs);
+
   const statusLabelColorClass =
     visualState === 'disconnected'
       ? 'text-[#DC2626] dark:text-[#FF6B60]'
       : visualState === 'reconnecting'
         ? 'text-[#C27803] dark:text-[#FBBF24]'
         : visualState === 'paused'
-          ? 'text-[#646975] dark:text-[#A4AAB6]'
-          : 'text-[#111111] dark:text-[#F4F4F6]';
+          ? 'text-[#7A808D] dark:text-[#8E95A3]'
+          : 'text-[#646975] dark:text-[#9CA3AF]';
+
+  const durationColorClass =
+    visualState === 'paused'
+      ? 'text-[#646975] dark:text-[#A4AAB6]'
+      : 'text-[#111111] dark:text-[#F4F4F6]';
 
   const waveBarColorClass =
     visualState === 'disconnected'
@@ -515,7 +532,7 @@ export function MeetingOverlayApp() {
         </div>
 
         <div
-          className={`absolute inset-y-0 ${anchorClass} flex w-[202px] items-center pl-[15px] pr-[5px] ${
+          className={`absolute inset-y-0 ${anchorClass} flex w-[202px] items-center pl-[14px] pr-[5px] ${
             transitionsEnabled ? 'transition-opacity duration-150' : 'transition-none'
           } ${
             isExpanded ? 'opacity-100 delay-75' : 'pointer-events-none opacity-0'
@@ -525,17 +542,23 @@ export function MeetingOverlayApp() {
             type="button"
             onClick={() => void bridge()?.openMain()}
             title={isEn ? 'Open main window' : '打开面聊主窗口'}
-            className={`min-w-0 shrink-0 leading-none font-medium whitespace-nowrap transition-opacity hover:opacity-75 ${statusLabelColorClass} ${
+            className={`flex min-w-[46px] shrink-0 flex-col items-start gap-[2.5px] text-left whitespace-nowrap transition-opacity hover:opacity-75 ${
               isDragging ? 'cursor-grabbing' : 'cursor-pointer'
-            } ${
-              isEn ? 'text-[11.5px]' : 'text-[13px]'
             }`}
           >
-            {statusLabel}
+            <span className={`text-[10px] leading-tight font-medium ${statusLabelColorClass}`}>{statusLabel}</span>
+            <span
+              data-slot="overlay-duration"
+              className={`leading-none font-semibold tracking-[-0.01em] tabular-nums ${durationColorClass} ${
+                formattedDuration.length > 5 ? 'text-[12px]' : 'text-[13px]'
+              }`}
+            >
+              {formattedDuration}
+            </span>
           </button>
 
           {/* 60fps rAF-driven 9-bar status-colored waveform */}
-          <div className="ml-[10px] flex h-[20px] items-center gap-[1px]" aria-hidden="true">
+          <div className="ml-[6px] flex h-[20px] items-center gap-[1px]" aria-hidden="true">
             {BASE_WAVE_BARS.map((baseH, idx) => (
               <span
                 key={idx}
