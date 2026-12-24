@@ -59,7 +59,7 @@ describe('builtin agent profiles', () => {
     expect(copilot.systemPromptPrefix).toContain('pass `joins`');
     expect(copilot.systemPromptPrefix).toContain('Composite Text Columns vs Normalized Tables');
     expect(copilot.systemPromptPrefix).toContain('type: "left"');
-    expect(copilot.systemPromptPrefix).toContain('NEVER pass `workbench_*` tool names to `load_plugin_tools`');
+    expect(copilot.systemPromptPrefix).toContain('NEVER search for `workbench_*` tool names via `tool_search`');
     expect(copilot.systemPromptPrefix).toContain('NEVER call `workbench_export_file` during normal data Q&A');
     expect(copilot.systemPromptPrefix).toContain('Do NOT load or invoke local Bash/terminal tools to export or post-process enterprise dataset rows');
   });

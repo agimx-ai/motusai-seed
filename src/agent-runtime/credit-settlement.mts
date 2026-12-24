@@ -15,6 +15,7 @@ export const BUILTIN_UNBILLED_TOOL_NAMES: ReadonlySet<string> = new Set([
   'skills_install',
   'skills_remove',
   'attachment_read',
+  'tool_search',
   'load_plugin_tools',
   'start_new_conversation',
   'present_plan',

@@ -272,6 +272,7 @@ const BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES: Record<string, SeedLocalizedText
   search_memories: { en_US: 'Search Global Memories', zh_Hans: '查找全局记忆' },
   save_memory: { en_US: 'Save Global Memory', zh_Hans: '保存全局记忆' },
   delete_memory: { en_US: 'Delete Global Memory', zh_Hans: '删除全局记忆' },
+  tool_search: { en_US: 'Search Plugin Tools', zh_Hans: '检索插件工具' },
   load_plugin_tools: { en_US: 'Load Plugin Tools', zh_Hans: '加载插件工具' },
   start_new_conversation: { en_US: 'Start New Conversation', zh_Hans: '开启新对话' },
 };
@@ -286,6 +287,7 @@ const BUILTIN_RUNTIME_AGENT_TOOL_ICONS: Record<string, string> = {
   search_memories: 'search',
   save_memory: 'book-open',
   delete_memory: 'book-open',
+  tool_search: 'search',
   load_plugin_tools: 'layers',
 };
 
@@ -10689,7 +10691,7 @@ export class SeedRuntime {
     );
     const externalPlugins = this.summarizeAuthorizedExternalPlugins();
     if (externalPlugins.length > 0) {
-      lines.push(`## 已授权的外部生态插件能力（可直接调用或经 load_plugin_tools 按需加载）\n${externalPlugins.join('\n')}`);
+      lines.push(`## 已授权的外部生态插件能力（经 tool_search 按需检索加载）\n${externalPlugins.join('\n')}`);
     }
     if (extraGuidance?.trim()) {
       lines.push(extraGuidance.trim());

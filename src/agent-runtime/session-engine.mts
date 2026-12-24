@@ -87,6 +87,7 @@ import { getProfilePolicy, resolveEffectiveToolPolicy } from './profiles.mjs';
 import {
   buildSeedAgentTools,
   extractDeferredToolMetadata,
+  extractPersonalDeferredToolMetadata,
   extractTaskChannelDeferredToolMetadata,
   extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
@@ -515,7 +516,7 @@ export function buildPromptAttachmentsPayload(
       effectiveRefMode === 'build'
         ? '[Referenced workbenches — inspect full_source references read-only via workbench_read_file / workbench_inspect / workbench_get_function; NEVER modify referenced apps; strictly respect data_and_api_only boundaries]'
         : effectiveRefMode === 'copilot'
-          ? '[Referenced workbenches (Skills / Data & API Capability Bundles) — answer user requests by querying their bound datasets AND Edge managed collections (`wb_xxxx.<table>` / `plg_xxxx.<table>`): use `workbench_query_dataset` (pass full `wb_xxxx.<table>` / `dataset_id`, `group_by`, `metrics`) for exact counts/aggregations/rankings, `workbench_preview_dataset` / `workbench_query_local_table` for quick detail rows, or invoke their Cloud Functions directly via `seed_edge_invoke_function` (when active in your toolset, NEVER via `load_plugin_tools`); omit `appId` when calling `workbench_*` data tools (or pass `providerPluginId` when shown) and NEVER read or modify source code]'
+          ? '[Referenced workbenches (Skills / Data & API Capability Bundles) — answer user requests by querying their bound datasets AND Edge managed collections (`wb_xxxx.<table>` / `plg_xxxx.<table>`): use `workbench_query_dataset` (pass full `wb_xxxx.<table>` / `dataset_id`, `group_by`, `metrics`) for exact counts/aggregations/rankings, `workbench_preview_dataset` / `workbench_query_local_table` for quick detail rows, or invoke their Cloud Functions directly via `seed_edge_invoke_function` (when active in your toolset, NEVER via `tool_search`); omit `appId` when calling `workbench_*` data tools (or pass `providerPluginId` when shown) and NEVER read or modify source code]'
           : '[Referenced workbenches]';
     attachmentSections.push(`${header}\n${workbenchReferenceBlocks.join('\n')}`);
   }
@@ -2597,6 +2598,7 @@ export class BuiltinAgentSessionEngine {
     };
 
     let dynamicDescriptors: DynamicAgentToolDescriptor[] = [];
+    let addedDynamicToolNames: Set<string> | undefined;
     const referencedWorkbenches = input.referencedWorkbenches ? [...input.referencedWorkbenches] : [];
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       const targetAppId = extractWorkbenchAppId(record.context_id);
@@ -2715,10 +2717,12 @@ export class BuiltinAgentSessionEngine {
           personalDynamicBuildOptions,
         );
         const existingNames = new Set(customTools.map((tool) => tool.name));
+        addedDynamicToolNames = new Set<string>();
         for (const tool of dynamicTools) {
           if (!existingNames.has(tool.name)) {
             customTools.push(tool);
             existingNames.add(tool.name);
+            addedDynamicToolNames.add(tool.name);
           }
         }
       }
@@ -2731,7 +2735,6 @@ export class BuiltinAgentSessionEngine {
       customTools = buildSeedAgentTools(dynamicDescriptors, effectiveToolPolicy, this.invokeDynamicTool, toolBuildOptions);
     }
 
-    let addedDynamicToolNames: Set<string> | undefined;
     if (
       input.profile === 'workbench-build' &&
       effectiveToolPolicy !== 'none' &&
@@ -2783,12 +2786,26 @@ export class BuiltinAgentSessionEngine {
         ? extractWorkbenchCopilotDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy).filter((item) =>
             addedDynamicToolNames?.has(item.name),
           )
-        : input.profile === 'plugin-channel' && input.mode === 'task'
-          ? extractTaskChannelDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy)
-          : !input.profile.startsWith('workbench-')
-            ? extractDeferredToolMetadata(dynamicDescriptors)
-            : [];
+        : input.profile === 'personal'
+          ? extractPersonalDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy).filter((item) =>
+              addedDynamicToolNames?.has(item.name),
+            )
+          : input.profile === 'plugin-channel' && input.mode === 'task'
+            ? extractTaskChannelDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy)
+            : !input.profile.startsWith('workbench-')
+              ? extractDeferredToolMetadata(dynamicDescriptors)
+              : [];
     const deferredTools = deferredMetadata.length > 0 ? new DeferredCapabilityTools() : undefined;
+    if (deferredMetadata.length > 0) {
+      const deferredNameSet = new Set(
+        deferredMetadata.filter((item) => item.deferLoading).map((item) => item.name),
+      );
+      if (deferredNameSet.size > 0) {
+        customTools = customTools.map((tool) =>
+          deferredNameSet.has(tool.name) ? { ...tool, exposure: 'deferred' as const } : tool,
+        );
+      }
+    }
     const sessionControlMode = normalizeSessionControl(input.session_control);
     const sessionControl =
       !input.profile.startsWith('workbench-') &&

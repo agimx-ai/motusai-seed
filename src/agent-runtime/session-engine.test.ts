@@ -3000,7 +3000,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
           let content: Array<Record<string, unknown>>;
           let stopReason: 'toolUse' | 'stop' = 'toolUse';
           if (turn === 1) {
-            content = [{ type: 'toolCall', id: 'tc-load', name: 'load_plugin_tools', arguments: { tool_names: ['mail_search', 'mail_send'] } }];
+            content = [{ type: 'toolCall', id: 'tc-load', name: 'tool_search', arguments: { query: 'mail search send' } }];
           } else if (turn === 2) {
             content = [{ type: 'toolCall', id: 'tc-search', name: 'mail_search', arguments: { q: '排产异常' } }];
           } else if (turn === 3) {
@@ -3042,7 +3042,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
 
       expect(observedToolSets[0]).toContain('query_dataset');
-      expect(observedToolSets[0]).toContain('load_plugin_tools');
+      expect(observedToolSets[0]).toContain('tool_search');
       expect(observedToolSets[0]).not.toContain('mail_search');
       expect(observedToolSets[0]).not.toContain('mail_send');
 
@@ -3081,7 +3081,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
           let content: Array<Record<string, unknown>>;
           let stopReason: 'toolUse' | 'stop' = 'toolUse';
           if (turn === 1) {
-            content = [{ type: 'toolCall', id: 'tc-load-deny', name: 'load_plugin_tools', arguments: { tool_names: ['mail_send'] } }];
+            content = [{ type: 'toolCall', id: 'tc-load-deny', name: 'tool_search', arguments: { query: 'mail send' } }];
           } else if (turn === 2) {
             content = [{ type: 'toolCall', id: 'tc-send-deny', name: 'mail_send', arguments: { to: 'lead@example.com' } }];
           } else {
@@ -3133,7 +3133,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       expect(invocations).toHaveLength(0);
       expect(JSON.stringify(denyToolMessages)).toContain('denied this capability call');
 
-      // Verify workbench-build still keeps strict whitelist without load_plugin_tools or external mail plugin
+      // Verify workbench-build still keeps strict whitelist without tool_search or external mail plugin
       turn = 0;
       observedToolSets.length = 0;
       streamSpy.mockImplementation((model, context) => {
@@ -3167,7 +3167,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
       await engine.waitForRun('builtin.workbench', buildRun.run_id, 5_000);
       expect(observedToolSets[0]).toContain('query_dataset');
-      expect(observedToolSets[0]).not.toContain('load_plugin_tools');
+      expect(observedToolSets[0]).not.toContain('tool_search');
       expect(observedToolSets[0]).not.toContain('mail_search');
       expect(observedToolSets[0]).not.toContain('mail_send');
 
@@ -3306,7 +3306,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
           let content: Array<Record<string, unknown>>;
           let stopReason: 'toolUse' | 'stop' = 'toolUse';
           if (turn === 1) {
-            content = [{ type: 'toolCall', id: 'tc-load-bash', name: 'load_plugin_tools', arguments: { tool_names: ['run_bash_command'] } }];
+            content = [{ type: 'toolCall', id: 'tc-load-bash', name: 'tool_search', arguments: { query: 'bash command' } }];
           } else if (turn === 2) {
             content = [{ type: 'toolCall', id: 'tc-bash', name: 'run_bash_command', arguments: { command: 'sw_vers' } }];
           } else {
@@ -3467,7 +3467,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
           let content: Array<Record<string, unknown>>;
           let stopReason: 'toolUse' | 'stop' = 'toolUse';
           if (turn === 1) {
-            content = [{ type: 'toolCall', id: 'tc-load', name: 'load_plugin_tools', arguments: { tool_names: ['crm_upsert_lead', 'run_bash_command'] } }];
+            content = [{ type: 'toolCall', id: 'tc-load', name: 'tool_search', arguments: { query: 'crm lead bash command' } }];
           } else if (turn === 2) {
             content = [{ type: 'toolCall', id: 'tc-write', name: 'crm_upsert_lead', arguments: { id: 'lead-1' } }];
           } else if (turn === 3) {
@@ -3616,7 +3616,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
         queueMicrotask(() => {
           const content =
             resumeTurn === 1
-              ? [{ type: 'toolCall', id: 'tc-load-2', name: 'load_plugin_tools', arguments: { tool_names: ['run_bash_command'] } }]
+              ? [{ type: 'toolCall', id: 'tc-load-2', name: 'tool_search', arguments: { query: 'bash command' } }]
               : resumeTurn === 2
                 ? [{ type: 'toolCall', id: 'tc-ctrl-2', name: 'run_bash_command', arguments: { command: 'pwd' } }]
                 : [{ type: 'text', text: '恢复并执行完成' }];

@@ -11,6 +11,7 @@ import {
   adaptToolInputSchema,
   assertUniqueToolNames,
   buildSeedAgentTools,
+  extractPersonalDeferredToolMetadata,
   extractTaskChannelDeferredToolMetadata,
   extractWorkbenchCopilotDeferredToolMetadata,
   filterToolsByPolicy,
@@ -1251,6 +1252,12 @@ describe('builtin agent dynamic seed tools', () => {
         displayName: { en_US: '查询企微会话', zh_Hans: '查询企微会话' },
         deferLoading: true,
       },
+    ]);
+
+    expect(extractPersonalDeferredToolMetadata(descriptors, 'all').map((item) => item.name)).toEqual([
+      'read_file',
+      'query_wecom_chats',
+      'custom_ping',
     ]);
   });
 });

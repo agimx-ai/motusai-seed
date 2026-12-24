@@ -638,6 +638,30 @@ export function extractDeferredToolMetadata(descriptors: readonly DynamicAgentTo
 }
 
 /**
+ * In Personal Agent runs, keeps native `personal_*`, local file inspection, memory, and `ask_user`
+ * tools active from turn 1 while deferring all dynamic plugin/capability tools behind
+ * `load_plugin_tools` so installed plugins never bloat prompts or hit provider 128-tool limits.
+ */
+export function extractPersonalDeferredToolMetadata(
+  descriptors: readonly DynamicAgentToolDescriptor[],
+  policy: BuiltinAgentToolPolicy,
+): DeferredToolMetadata[] {
+  return filterToolsByPolicy(descriptors, policy).map((item) => {
+    const displayName = item.display_name_localized
+      ? item.display_name_localized
+      : item.display_name?.trim()
+        ? { en_US: item.display_name.trim(), zh_Hans: item.display_name.trim() }
+        : undefined;
+    return {
+      name: resolveToolName(item),
+      risk: item.risk,
+      ...(displayName ? { displayName } : {}),
+      deferLoading: true,
+    };
+  });
+}
+
+/**
  * In constrained plugin task runs, keeps built-in core tools active from turn 1 while deferring
  * unrelated third-party plugin tools behind `load_plugin_tools` to avoid schema bloat.
  */
@@ -776,11 +800,26 @@ export function buildSeedAgentTools(
       typeof descriptor.annotations?.['agent.cancel_method'] === 'string'
         ? descriptor.annotations['agent.cancel_method'].trim()
         : '';
+    const localizedParts = [
+      descriptor.display_name_localized?.zh_Hans?.trim(),
+      descriptor.display_name_localized?.en_US?.trim(),
+      descriptor.display_name?.trim(),
+    ].filter((part): part is string => Boolean(part));
+    const uniqueLabels = [...new Set(localizedParts)];
+    const baseDescription = descriptor.description?.trim() || `${descriptor.capability_id}.${descriptor.method}`;
+    const labelSuffix = uniqueLabels.filter((lbl) => !baseDescription.includes(lbl)).join(' / ');
+    const fullDescription = labelSuffix ? `${baseDescription} (${labelSuffix})` : baseDescription;
 
     return defineTool({
       name,
       label: descriptor.display_name?.trim() || name,
-      description: descriptor.description || `${descriptor.capability_id}.${descriptor.method}`,
+      description: fullDescription,
+      namespace: {
+        name: descriptor.capability_id || descriptor.provider_plugin_id,
+        ...(descriptor.provider_plugin_id && descriptor.provider_plugin_id !== descriptor.capability_id
+          ? { aliases: [descriptor.provider_plugin_id] }
+          : {}),
+      },
       parameters,
       executionMode: 'sequential',
       async execute(toolCallId, params, signal) {
