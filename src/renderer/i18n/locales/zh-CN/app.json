@@ -358,27 +358,6 @@
     "expandSidebar": "展开左侧边栏"
   },
   "overview": {
-    "interact": "和伙伴互动",
-    "mascot": {
-      "idle": "随时待命",
-      "running": "收到任务，马上出发…",
-      "runningMultiple": "正在同时处理 {{count}} 项任务…",
-      "working": "正在专心处理…",
-      "workingMultiple": "正在同时处理 {{count}} 项任务…",
-      "waiting": "需要你的确认",
-      "waitingWithTasks": "需要你的确认 · 另有 {{count}} 项任务进行中",
-      "review": "刚刚完成",
-      "failed": "刚刚遇到了一点问题",
-      "preparingRecording": "正在准备录音…",
-      "listening": "正在聆听…",
-      "listeningWithTasks": "正在聆听 · 另有 {{count}} 项任务进行中",
-      "recordingPaused": "录音已暂停",
-      "recordingPausedWithTasks": "录音已暂停 · 另有 {{count}} 项任务进行中",
-      "processingRecording": "正在整理录音…",
-      "processingRecordingWithTasks": "正在整理录音 · 另有 {{count}} 项任务进行中",
-      "recordingFailed": "录音遇到问题",
-      "recordingFailedWithTasks": "录音遇到问题 · 另有 {{count}} 项任务进行中"
-    },
     "mcp": {
       "instruction": "让小黑的能力，被你常用的 AI 使用",
       "copy": "复制",

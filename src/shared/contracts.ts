@@ -187,7 +187,6 @@ export type SeedAppNavigationTarget =
       create?: boolean;
       importArchivePath?: string;
     };
-export type MascotState = 'idle' | 'running' | 'working' | 'waiting' | 'review' | 'failed';
 
 export type SeedDistribution = {
   ver: 3;
@@ -545,11 +544,6 @@ export type SeedSnapshot = {
     relatedTaskCount?: number;
     lowDiskSpace?: true;
     error?: string;
-  };
-  mascot: {
-    state: MascotState;
-    changedAt: string;
-    activeTaskCount: number;
   };
 };
 

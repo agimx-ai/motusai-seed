@@ -360,11 +360,9 @@ describe('generic plugin SDK brokers', () => {
       updater: { snapshot: () => ({}) },
     });
     expect(runtime.snapshot().audio.relatedTaskCount).toBe(1);
-    expect(runtime.snapshot().mascot.activeTaskCount).toBe(2);
     runtime.activeTaskIds.delete('first');
     runtime.activeTaskIds.delete('second');
     expect(runtime.snapshot().audio.relatedTaskCount).toBe(0);
-    expect(runtime.snapshot().mascot.activeTaskCount).toBe(1);
   });
 
   it.each(['native-host', 'sandboxed-web'])('accepts only host-attributed audio activity for %s', async (kind) => {

@@ -806,6 +806,7 @@ describe('Runtime Cloud relay', () => {
     });
     const publishSnapshot = vi.fn().mockResolvedValue(undefined);
     const enterpriseRuntime = Object.assign(Object.create(SeedRuntime.prototype), {
+      runtimePlugins: [],
       pluginCapabilityCatalog: catalog,
       isEnterpriseCloudMode: () => true,
       findEnterpriseConnectorPlugins: () => [edgePlugin],
@@ -825,6 +826,10 @@ describe('Runtime Cloud relay', () => {
         method: 'get_branding',
       }),
       ['builtin.workbench'],
+      undefined,
+      expect.objectContaining({
+        activity_visibility: 'technical',
+      }),
     );
     expect(enterpriseRuntime.enterpriseBranding).toEqual({
       mode: 'icon_text',
@@ -835,6 +840,14 @@ describe('Runtime Cloud relay', () => {
       logoDarkUrl: null,
     });
     expect(publishSnapshot).toHaveBeenCalledTimes(1);
+
+    // Unrelated plugin.runtime.ready events must not force-refresh branding
+    invokePluginCapability.mockClear();
+    await Reflect.get(enterpriseRuntime, 'handleWorkerEvent').call(enterpriseRuntime, {
+      type: 'plugin.runtime.ready',
+      packageId: 'com.motusai.seed.sharing',
+    });
+    expect(invokePluginCapability).not.toHaveBeenCalled();
 
     // Personal mode clears cached branding
     enterpriseRuntime.isEnterpriseCloudMode = () => false;

@@ -374,6 +374,41 @@ describe('class-only service lifecycle', () => {
     expect(host.connectionSnapshots()).toEqual([]);
     expect(invoke.mock.calls.filter(([service]) => service === 'fixture.closed')).toHaveLength(1);
   });
+  it('skips redundant runtime snapshot broadcasts when connection.update repeats the same state', async () => {
+    const setup =
+      "const connection = this.registerConnection({ id: 'primary', transport: 'websocket', permission: 'network.connect.internet', close: () => undefined }); this.registerMethod('ping', ({ state }) => { connection.update({ state }); return true; });";
+    const plugin = await fixture('dedup-conn', setup, [], { permissions: ['network.connect.internet'] });
+    const snapshots: Array<unknown> = [];
+    const host = new SeedPluginHost(
+      {
+        configuration: () => ({
+          type: 'configure',
+          appVersion: '0.2.15',
+          locale: 'en-US',
+          backupRoot: '/tmp/seed-fixture-backups',
+          pluginDataRoot: roots[0] ?? '/tmp',
+          plugins: [],
+        }),
+        invoke_host: async () => null,
+      },
+      undefined,
+      'local',
+      (_packageId, snapshot) => {
+        snapshots.push(snapshot);
+      },
+    );
+    hosts.push(host);
+    expect(await host.start([plugin])).toEqual([]);
+    const afterStart = snapshots.length;
+    await host.callService(plugin.package_id, 'ping', { state: 'connected' });
+    expect(snapshots.length).toBe(afterStart + 1);
+    await host.callService(plugin.package_id, 'ping', { state: 'connected' });
+    await host.callService(plugin.package_id, 'ping', { state: 'connected' });
+    expect(snapshots.length).toBe(afterStart + 1);
+    await host.callService(plugin.package_id, 'ping', { state: 'reconnecting' });
+    expect(snapshots.length).toBe(afterStart + 2);
+    await host.start([]);
+  });
   it('requires a declared browser authorization standard', async () => {
     const plugin = await fixture(
       'probe',

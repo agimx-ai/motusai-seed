@@ -48,7 +48,7 @@ import {
   useKeyboardShortcuts,
 } from '../hooks/use-keyboard-shortcuts';
 import { useReducedMotion } from '../hooks/use-reduced-motion';
-import { companionPresentation, type CompanionVisualState } from '../lib/companion';
+import type { CompanionVisualState } from '../lib/companion';
 
 type HomeInteractionMode = 'idle' | 'voice' | 'typing' | 'thinking' | 'reply';
 
@@ -738,8 +738,8 @@ export function HomePage({
     dispatchPersonalPrompt(commandInput, continueFollowUp);
   };
 
-  // Drive native Bloub BotEngine directly from interaction phase (zero artificial aura/shadow)
-  const companion = companionPresentation(snapshot);
+  // Drive native Bloub BotEngine strictly from Personal Agent's own interaction state
+  // (decoupled from unrelated background plugin tasks from the legacy status overview page)
   const awaitingDecision = Boolean(
     personal.pendingApproval || (personal.pendingQuestion && personal.pendingQuestion.questions.length > 0),
   );
@@ -756,11 +756,11 @@ export function HomePage({
     if (mode === 'thinking' || (mode === 'reply' && personal.running)) {
       return 'working';
     }
-    if (briefing && briefing.counts.urgent > 0 && companion.state === 'idle') {
+    if (briefing && briefing.counts.urgent > 0) {
       return 'waiting';
     }
-    return companion.state;
-  }, [awaitingDecision, briefing, companion.state, mode, personal.running, voice.state]);
+    return 'idle';
+  }, [awaitingDecision, briefing, mode, personal.running, voice.state]);
 
   // Glance up-left toward the floating file snapshot held at Bloub's upper-left shoulder
   const mascotLook: Look | null = useMemo(() => {

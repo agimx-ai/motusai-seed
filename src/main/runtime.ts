@@ -39,7 +39,6 @@ import {
   type AppUpdateState,
   AuditQueryInput,
   LocalClientAuthorization,
-  MascotState,
   PluginInstallProgress,
   SeedAgentToolMeta,
   SeedAppNavigationTarget,
@@ -225,7 +224,6 @@ import { SystemNotifications } from './system/system-notifications';
 import { AppAttentionController } from './system/app-attention';
 import { AppNotifications } from './system/app-notifications';
 import { WorkbenchNotifications } from './system/workbench-notifications';
-import { mascotTiming, remainingMascotRunningMs } from './app/mascot-timing';
 import { SeedUpdater } from './app/updater';
 import { CloudDiagnosticUploader, createCloudDiagnosticArchive } from './cloud/cloud-diagnostic-uploader';
 import { CreditBillingClient } from './cloud/credit-billing';
@@ -381,15 +379,9 @@ export class SeedRuntime {
     reject: (error: Error) => void;
     timeout: ReturnType<typeof setTimeout>;
   } | null = null;
-  private mascotState: MascotState = 'idle';
-  private mascotChangedAt = new Date().toISOString();
   private readonly activeTasks = new Set<string>();
   private readonly activeTaskIds = new Map<string, string>();
   private readonly activeAgentRuns = new Set<string>();
-  private readonly taskStartedAt = new Map<string, number>();
-  private taskBatchHadFailure = false;
-  private mascotResetTimer: ReturnType<typeof setTimeout> | null = null;
-  private mascotWorkTimer: ReturnType<typeof setTimeout> | null = null;
   private powerSaveBlockerId: number | null = null;
   private remotePluginCatalog: SeedCatalogPlugin[] = [];
   private debugCatalogOrganizations: SeedDebugCatalogOrganization[] = [];
@@ -2189,7 +2181,19 @@ export class SeedRuntime {
         await this.publishDevelopmentStatus();
       }
       if (event.type === 'plugin.runtime.ready') {
-        void this.refreshEnterpriseBranding({ force: true });
+        const providesBranding =
+          typeof this.findEnterpriseConnectorPlugins === 'function' &&
+          this.findEnterpriseConnectorPlugins('workbench_cloud').some(
+            (plugin) =>
+              plugin.package_id === event.packageId &&
+              this.pluginCapabilityCatalog
+                ?.capabilities(plugin)
+                .find((item) => item.id === 'workbench_cloud')
+                ?.methods.some((method) => method.name === 'get_branding'),
+          );
+        if (providesBranding) {
+          void this.refreshEnterpriseBranding({ force: this.enterpriseBrandingFetchedAt === 0 });
+        }
         return;
       }
     }
@@ -2281,36 +2285,13 @@ export class SeedRuntime {
     }
     if (event.type === 'task.changed') {
       if (event.phase === 'started') {
-        const startsBatch = this.activeTasks.size === 0;
-        if (startsBatch) this.taskBatchHadFailure = false;
         this.activeTasks.add(event.requestId);
         this.activeTaskIds.set(event.requestId, event.taskId);
-        this.taskStartedAt.set(event.requestId, Date.now());
-        this.syncPreventSystemSleep();
-        if (startsBatch) {
-          await this.setMascotState('running');
-          this.scheduleMascotWorking();
-        } else {
-          await this.publishSnapshot();
-        }
       } else {
-        const startedAt = this.taskStartedAt.get(event.requestId);
-        if (event.phase === 'failed') this.taskBatchHadFailure = true;
         this.activeTasks.delete(event.requestId);
         this.activeTaskIds.delete(event.requestId);
-        this.taskStartedAt.delete(event.requestId);
-        this.syncPreventSystemSleep();
-        if (this.activeTasks.size > 0) {
-          await this.publishSnapshot();
-        } else {
-          const remainingRunningMs = remainingMascotRunningMs(startedAt);
-          this.scheduleMascotState(
-            this.taskBatchHadFailure ? 'failed' : 'review',
-            remainingRunningMs,
-            this.taskBatchHadFailure ? mascotTiming.failedMs : mascotTiming.reviewMs,
-          );
-        }
       }
+      this.syncPreventSystemSleep();
       return;
     }
     if (event.type === 'audit') {
@@ -2321,38 +2302,6 @@ export class SeedRuntime {
       return;
     }
     await this.publishSnapshot();
-  }
-
-  private async setMascotState(state: MascotState, resetAfterMs?: number) {
-    if (state !== 'running' && this.mascotWorkTimer) clearTimeout(this.mascotWorkTimer);
-    if (state !== 'running') this.mascotWorkTimer = null;
-    if (this.mascotResetTimer) clearTimeout(this.mascotResetTimer);
-    this.mascotResetTimer = null;
-    this.mascotState = state;
-    this.mascotChangedAt = new Date().toISOString();
-    await this.publishSnapshot();
-    if (resetAfterMs) {
-      this.mascotResetTimer = setTimeout(() => {
-        this.mascotResetTimer = null;
-        if (this.activeTasks.size === 0) void this.setMascotState('idle');
-      }, resetAfterMs);
-    }
-  }
-
-  private scheduleMascotWorking() {
-    if (this.mascotWorkTimer) clearTimeout(this.mascotWorkTimer);
-    this.mascotWorkTimer = setTimeout(() => {
-      this.mascotWorkTimer = null;
-      if (this.activeTasks.size > 0 && this.mascotState === 'running') void this.setMascotState('working');
-    }, mascotTiming.workingTransitionMs);
-  }
-
-  private scheduleMascotState(state: MascotState, delayMs: number, resetAfterMs: number) {
-    if (this.mascotResetTimer) clearTimeout(this.mascotResetTimer);
-    this.mascotResetTimer = setTimeout(() => {
-      this.mascotResetTimer = null;
-      if (this.activeTasks.size === 0) void this.setMascotState(state, resetAfterMs);
-    }, delayMs);
   }
 
   private configureWorker() {
@@ -2459,11 +2408,6 @@ export class SeedRuntime {
         ...(audio.audio_save_failed_reason === 'low_disk_space' ? { lowDiskSpace: true as const } : {}),
         relatedTaskCount: audio.task_id && activeTaskIds.has(audio.task_id) ? 1 : 0,
         ...(audio.error ? { error: audio.error } : {}),
-      },
-      mascot: {
-        state: this.mascotState,
-        changedAt: this.mascotChangedAt,
-        activeTaskCount: activeTaskIds.size,
       },
     };
   }
@@ -2678,15 +2622,7 @@ export class SeedRuntime {
     this.activeTasks.clear();
     this.activeTaskIds.clear();
     this.activeAgentRuns.clear();
-    this.taskStartedAt.clear();
     this.syncPreventSystemSleep();
-    this.taskBatchHadFailure = false;
-    if (this.mascotResetTimer) clearTimeout(this.mascotResetTimer);
-    this.mascotResetTimer = null;
-    if (this.mascotWorkTimer) clearTimeout(this.mascotWorkTimer);
-    this.mascotWorkTimer = null;
-    this.mascotState = 'idle';
-    this.mascotChangedAt = new Date().toISOString();
     if (cloudSession && this.distribution) {
       void revokeCloudCredential(this.distribution, cloudSession.refreshToken).catch(() => undefined);
     }
@@ -8094,6 +8030,8 @@ export class SeedRuntime {
             request_id: randomUUID(),
           },
           ['builtin.workbench'],
+          undefined,
+          { trace_id: randomUUID(), span_id: randomUUID(), activity_visibility: 'technical' },
         )) as {
           client_branding?: {
             mode?: unknown;
@@ -12685,14 +12623,8 @@ export class SeedRuntime {
     this.pendingCloudAuthorization?.reject(new Error('登录已取消。'));
     if (this.pendingCloudAuthorization) clearTimeout(this.pendingCloudAuthorization.timeout);
     this.pendingCloudAuthorization = null;
-    if (this.mascotResetTimer) clearTimeout(this.mascotResetTimer);
-    this.mascotResetTimer = null;
-    if (this.mascotWorkTimer) clearTimeout(this.mascotWorkTimer);
-    this.mascotWorkTimer = null;
     this.activeTasks.clear();
     this.activeTaskIds.clear();
-    this.taskStartedAt.clear();
-    this.taskBatchHadFailure = false;
     if (this.powerSaveBlockerId !== null && powerSaveBlocker.isStarted(this.powerSaveBlockerId))
       powerSaveBlocker.stop(this.powerSaveBlockerId);
     this.powerSaveBlockerId = null;

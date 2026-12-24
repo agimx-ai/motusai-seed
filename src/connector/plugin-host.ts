@@ -958,22 +958,26 @@ export class SeedPluginHost {
         update: (status: SeedConnectionStatus) => {
           if (registration.disposed) throw new Error(`插件连接 ${id} 已注销。`);
           if (!connectionStates.has(status.state)) throw new Error(`插件连接 ${id} 上报了无效状态。`);
+          const nextError = status.error ? status.error.slice(0, 1000) : undefined;
+          if (registration.snapshot.state === status.state && registration.snapshot.error === nextError) {
+            return;
+          }
           registration.snapshot = {
             ...registration.snapshot,
             state: status.state,
             changed_at: new Date().toISOString(),
-            ...(status.error ? { error: status.error.slice(0, 1000) } : {}),
+            ...(nextError ? { error: nextError } : {}),
           };
-          if (status.state === 'failed' && status.error)
+          if (status.state === 'failed' && nextError)
             void invokeRuntimeHost('seed.plugin.diagnostic', {
               entry: {
                 level: 'error',
                 event: 'connection.failed',
-                message: status.error,
+                message: nextError,
                 operation: id,
               },
             }).catch(() => undefined);
-          if (!status.error) delete registration.snapshot.error;
+          if (!nextError) delete registration.snapshot.error;
           this.publishRuntime(plugin.package_id);
         },
         dispose: () => registration.dispose(),

@@ -358,27 +358,6 @@
     "expandSidebar": "Expand sidebar"
   },
   "overview": {
-    "interact": "Interact with companion",
-    "mascot": {
-      "idle": "Ready whenever you are",
-      "running": "Got it — on the way…",
-      "runningMultiple": "Working on {{count}} tasks…",
-      "working": "Focused on the task…",
-      "workingMultiple": "Working on {{count}} tasks…",
-      "waiting": "Waiting for your confirmation",
-      "waitingWithTasks": "Waiting for your confirmation · Other tasks in progress: {{count}}",
-      "review": "Just finished",
-      "failed": "Something just went a little wrong",
-      "preparingRecording": "Preparing to record…",
-      "listening": "Listening…",
-      "listeningWithTasks": "Listening · Other tasks in progress: {{count}}",
-      "recordingPaused": "Recording paused",
-      "recordingPausedWithTasks": "Recording paused · Other tasks in progress: {{count}}",
-      "processingRecording": "Finishing the recording…",
-      "processingRecordingWithTasks": "Finishing the recording · Other tasks in progress: {{count}}",
-      "recordingFailed": "Recording encountered a problem",
-      "recordingFailedWithTasks": "Recording encountered a problem · Other tasks in progress: {{count}}"
-    },
     "mcp": {
       "instruction": "Let your favorite AI use Seed’s capabilities",
       "copy": "Copy",

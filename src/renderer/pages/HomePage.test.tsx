@@ -39,7 +39,6 @@ function buildSnapshot(): SeedSnapshot {
     platform: 'darwin',
     architecture: 'arm64',
     user: { displayName: 'Yeuolir', username: 'yeuolir' },
-    mascot: { state: 'idle', activeTaskCount: 0 },
     audio: { state: 'idle' },
   } as unknown as SeedSnapshot;
 }
