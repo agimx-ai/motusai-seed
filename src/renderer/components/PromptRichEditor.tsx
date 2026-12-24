@@ -362,7 +362,7 @@ function serializeParagraph(paragraph: ProseMirrorNode): string {
     } else if (child.type.name === 'hardBreak') {
       out += '\n';
     } else if (child.type.name === 'inlineEntity') {
-      const kind = child.attrs.kind === 'workbench' ? 'workbench' : 'dataset';
+      const kind = parseInlineEntityKind(typeof child.attrs.kind === 'string' ? child.attrs.kind : undefined);
       out += formatInlineEntityToken(kind, String(child.attrs.id ?? ''), String(child.attrs.label ?? ''));
     }
   });

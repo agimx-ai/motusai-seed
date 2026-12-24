@@ -35,8 +35,11 @@ export function useWorkbenchMentionSources(options: {
   const [expandedFolderIdsBySource, setExpandedFolderIdsBySource] = useState<
     Record<string, Set<string>>
   >({});
+  const [treeEpoch, setTreeEpoch] = useState(0);
 
   const loadedOnceRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const lastFetchedAtRef = useRef<string | null>(null);
   const reqSeqRef = useRef(0);
   const nodeReqSeqRef = useRef<Record<string, number>>({});
   const lastFetchedQueryRef = useRef<string | null>(null);
@@ -157,12 +160,25 @@ export function useWorkbenchMentionSources(options: {
         }
         rememberItems(incoming);
 
-        if (opts?.refresh && !trimmedQuery) {
+        const isFullFlatSnapshot = !trimmedQuery && !targetSourceKey;
+        const snapshotChanged = Boolean(
+          isFullFlatSnapshot &&
+            result?.fetchedAt &&
+            lastFetchedAtRef.current !== null &&
+            lastFetchedAtRef.current !== result.fetchedAt,
+        );
+        if (isFullFlatSnapshot && result?.fetchedAt) {
+          lastFetchedAtRef.current = result.fetchedAt;
+        }
+
+        if ((opts?.refresh || snapshotChanged) && !trimmedQuery) {
           const hierarchicalSources = incoming.filter(
             (entry) => entry.source.supportsHierarchy && entry.status === 'ready',
           );
-          if (hierarchicalSources.length > 0) {
-            const refreshedKeys = new Set(hierarchicalSources.map((entry) => entry.source.sourceKey));
+          if (hierarchicalSources.length > 0 || snapshotChanged) {
+            const refreshedKeys = new Set(
+              (snapshotChanged ? incoming : hierarchicalSources).map((entry) => entry.source.sourceKey),
+            );
             setChildrenByNodeKey((prev) => {
               const next: Record<string, WorkbenchMentionSourceItem[]> = {};
               for (const [key, value] of Object.entries(prev)) {
@@ -173,14 +189,15 @@ export function useWorkbenchMentionSources(options: {
               }
               return next;
             });
+            setTreeEpoch((prev) => prev + 1);
             for (const entry of hierarchicalSources) {
               const sourceKey = entry.source.sourceKey;
               if (activeSourceKey === sourceKey) {
-                void loadHierarchyNode(sourceKey, '', { refresh: true });
+                void loadHierarchyNode(sourceKey, '', { refresh: Boolean(opts?.refresh) });
                 const expandedSet = expandedRef.current[sourceKey];
                 if (expandedSet) {
                   for (const folderId of expandedSet) {
-                    void loadHierarchyNode(sourceKey, folderId, { refresh: true });
+                    void loadHierarchyNode(sourceKey, folderId, { refresh: Boolean(opts?.refresh) });
                   }
                 }
               }
@@ -198,11 +215,17 @@ export function useWorkbenchMentionSources(options: {
     [activeSourceKey, loadHierarchyNode, rememberItems],
   );
 
-  // Trigger debounced server-side search when typing `@query` while popover is open
+  // Sync on every popover open (main process caches 15s and invalidates on plugin settings save)
+  // and trigger debounced server-side search when typing `@query`.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
     const trimmed = query.trim();
-    if (!loadedOnceRef.current) {
+    if (!loadedOnceRef.current || justOpened) {
       void loadMentionSources({ query: trimmed || undefined });
       return;
     }
@@ -232,7 +255,7 @@ export function useWorkbenchMentionSources(options: {
     const rootKey = hierarchyNodeCacheKey(activeSourceKey, '');
     if (Object.prototype.hasOwnProperty.call(childrenByNodeKeyRef.current, rootKey)) return;
     void loadHierarchyNode(activeSourceKey, '');
-  }, [activeSourceKey, loadHierarchyNode, mentionSources, open, query]);
+  }, [activeSourceKey, loadHierarchyNode, mentionSources, open, query, treeEpoch]);
 
   const setFolderExpanded = useCallback(
     (sourceKey: string, folderId: string, expanded: boolean) => {

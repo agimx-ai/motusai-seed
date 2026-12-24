@@ -260,4 +260,32 @@ describe('PromptRichEditor inline atomic entities', () => {
     expect(htmlPasteTarget.querySelectorAll('[data-inline-entity="dataset"]')).toHaveLength(1);
     expect(onChange).toHaveBeenCalledWith(mixedValue);
   });
+
+  it('inserts, serializes, and round-trips @resource inline entities without downgrading them to dataset', () => {
+    const editorRef = createRef<PromptRichEditorHandle>();
+    const onChange = vi.fn();
+
+    render(<PromptRichEditor ref={editorRef} value="@图片" onChange={onChange} />);
+
+    const refId =
+      'com.motusai.seed.obsidian-notes%2Fobsidian_notes%2Fmention_list_notes::notes%2F%E5%9B%BE%E7%89%87%E5%BC%95%E7%94%A8%E9%AA%8C%E6%94%B6.md';
+    act(() => {
+      editorRef.current?.insertInlineEntity(
+        { kind: 'resource', id: refId, label: '图片引用验收' },
+        { from: 1, to: 4 },
+      );
+    });
+
+    const serialized = onChange.mock.calls.at(-1)?.[0] as string;
+    expect(serialized).toBe(`@[图片引用验收](resource:${refId}) `);
+    expect(serialized).not.toContain('(dataset:');
+
+    const textbox = screen.getByRole('textbox');
+    const resChip = textbox.querySelector(
+      `[data-inline-entity="resource"][data-entity-id="${refId}"]`,
+    ) as HTMLElement | null;
+    expect(resChip).not.toBeNull();
+    expect(resChip?.textContent).toBe('图片引用验收');
+    expect(resChip?.className).toContain('text-[#6d28d9]');
+  });
 });
