@@ -577,6 +577,7 @@ export class SeedRuntime {
     string,
     {
       sessionId: string;
+      organizationId: string | null;
       prompt: string;
       toolNames: Set<string>;
       reply: string;
@@ -4854,6 +4855,7 @@ export class SeedRuntime {
     this.entitlementsLoadedScopeKey = null;
     this.workbenchDatasetCatalogCache = null;
     this.workbenchBadgesByProvider?.clear();
+    this.homeProviderCache?.clear();
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
     this.workbenchNotifications?.clear?.();
@@ -4892,7 +4894,9 @@ export class SeedRuntime {
       await this.syncWorkbenchDataCatalogBestEffort(2000);
     }
     if (typeof this.syncWorkbenchBadgesBestEffort === 'function') {
-      void this.syncWorkbenchBadgesBestEffort();
+      void Promise.resolve(this.syncWorkbenchBadgesBestEffort()).then(() => {
+        this.emit?.({ type: 'home.changed' });
+      });
     }
     void this.refreshEnterpriseBranding({ force: true });
   }
@@ -5805,7 +5809,11 @@ export class SeedRuntime {
         this.emit({ type: 'experience.review.changed' });
         this.emit({ type: 'experience.comments.changed' });
         if (this.findEnterpriseConnectorPlugins('workbench_cloud').some((plugin) => plugin.package_id === packageId)) {
-          void this.syncWorkbenchBadgesBestEffort(packageId);
+          void Promise.resolve(this.syncWorkbenchBadgesBestEffort(packageId)).then((res) => {
+            if (res?.entries?.some((entry) => entry.badges.some((b) => b.count > 0 || b.dot))) {
+              this.emit?.({ type: 'home.changed' });
+            }
+          });
           void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
           this.emit({ type: 'org.models.changed' });
         }
@@ -5835,6 +5843,7 @@ export class SeedRuntime {
           providerPluginId: packageId,
           badges: parsed.badges,
         });
+        this.emit({ type: 'home.changed' });
       }
       return null;
     }
@@ -6254,7 +6263,34 @@ export class SeedRuntime {
   }
 
   async callBuiltinAgent<T = unknown>(operation: BuiltinAgentOperation, signal?: AbortSignal): Promise<T> {
-    return await this.agentRuntime.call<T>(operation, signal);
+    const activeOrgId = this.activeOrganizationId ?? null;
+    let scopedOperation = operation;
+    if (
+      operation.type === 'settings.snapshot' ||
+      operation.type === 'memory.view' ||
+      operation.type === 'memory.set_mode' ||
+      operation.type === 'memory.confirm' ||
+      operation.type === 'memory.reject' ||
+      operation.type === 'memory.remove' ||
+      operation.type === 'memory.clear'
+    ) {
+      if (operation.organization_id === undefined) {
+        scopedOperation = { ...operation, organization_id: activeOrgId };
+      }
+    } else if (operation.type === 'memory.upsert') {
+      const nextOrgId =
+        operation.organization_id !== undefined
+          ? operation.organization_id
+          : operation.layer === 'recent'
+            ? activeOrgId
+            : undefined;
+      scopedOperation = {
+        ...operation,
+        ...(nextOrgId !== undefined ? { organization_id: nextOrgId } : {}),
+        ...(operation.view_organization_id === undefined ? { view_organization_id: activeOrgId } : {}),
+      };
+    }
+    return await this.agentRuntime.call<T>(scopedOperation, signal);
   }
 
   private async invokePluginAgentService(packageId: string, args: Record<string, unknown>): Promise<unknown> {
@@ -9111,6 +9147,7 @@ export class SeedRuntime {
           ['builtin.workbench'],
         );
         this.workbenchBadgesByProvider?.get(plugin.package_id)?.delete(operation.workbenchId);
+        this.emit({ type: 'home.changed' });
         return { ok: true, result } as T;
       } catch {
         return { ok: false } as T;
@@ -9575,6 +9612,7 @@ export class SeedRuntime {
                 : ('request_approval' as const)),
           }
         : {}),
+      organization_id: this.activeOrganizationId ?? null,
       cwd,
     })) as {
       run_id: string;
@@ -9659,6 +9697,7 @@ export class SeedRuntime {
       ...(input.skipped ? { skipped: true } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
+      organization_id: this.activeOrganizationId ?? null,
     })) as { ok: true; resumed_run_id?: string };
   }
 
@@ -10107,13 +10146,108 @@ export class SeedRuntime {
     return matches;
   }
 
-  async homeBriefing(): Promise<HomeBriefingSnapshot> {
+  private async buildWorkbenchBadgeHomeSignals(): Promise<HomeSignalCard[]> {
+    const store = this.workbenchBadgesByProvider;
+    if (!store || store.size === 0) return [];
+    let hasActiveBadge = false;
+    for (const providerMap of store.values()) {
+      for (const badge of providerMap.values()) {
+        if (badge.count > 0 || badge.dot) {
+          hasActiveBadge = true;
+          break;
+        }
+      }
+      if (hasActiveBadge) break;
+    }
+    if (!hasActiveBadge) return [];
+
+    const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+      manifest?: {
+        apps?: Array<{
+          id: string;
+          name: string;
+          description?: string;
+          cloud?: { workbenchId?: string; providerPluginId?: string; role?: string } | null;
+        }>;
+      };
+      apps?: Array<{
+        id: string;
+        name: string;
+        description?: string;
+        cloud?: { workbenchId?: string; providerPluginId?: string; role?: string } | null;
+      }>;
+    } | null;
+    const apps = snap?.manifest?.apps ?? snap?.apps ?? [];
+    const signals: HomeSignalCard[] = [];
+    for (const app of apps) {
+      const badge = this.lookupWorkbenchBadge(app.cloud?.workbenchId, app.cloud?.providerPluginId);
+      if (!badge || (badge.count <= 0 && !badge.dot)) continue;
+      const severity: HomeSignalCard['severity'] =
+        badge.tone === 'danger' ? 'urgent' : badge.tone === 'warning' ? 'high' : 'normal';
+      const title =
+        badge.count > 0
+          ? `${app.name} 有 ${badge.count} 条待处理异常`
+          : `${app.name} 有新动态提醒`;
+      const desc = app.description?.trim();
+      const summary = desc
+        ? `${desc} · 检测到新的企业工作台异常角标，可交给小黑直接巡检汇总。`
+        : '检测到企业工作台有新的异常角标提醒，可交给小黑直接巡检或打开工作台查看。';
+      signals.push({
+        id: `workbench-badge:${app.id}:${badge.count}:${badge.updated_at}`,
+        source_kind: 'local',
+        workbench_id: app.id,
+        workbench_name: app.name,
+        signal_key: `workbench_badge:${app.id}`,
+        mode: 'execution',
+        severity,
+        title,
+        summary,
+        source_label: app.name,
+        certainty: 'verified',
+        actions: [
+          {
+            id: 'delegate_xiaohei',
+            label: '交给小黑跟进',
+            kind: 'open_assistant',
+            primary: true,
+            payload: {
+              workbench_app_id: app.id,
+              workbench_name: app.name,
+              badge_count: badge.count,
+              cloud_workbench_id: app.cloud?.workbenchId ?? '',
+            },
+          },
+          { id: 'open_workbench', label: '打开工作台', kind: 'open_workbench' },
+          { id: 'dismiss', label: '忽略', kind: 'dismiss' },
+        ],
+        deep_link: {
+          target: 'workbench',
+          appId: app.id,
+        },
+        updated_at: badge.updated_at,
+      });
+    }
+    return signals;
+  }
+
+  async homeBriefing(options?: { forceRefresh?: boolean }): Promise<HomeBriefingSnapshot> {
+    const forceRefresh = options?.forceRefresh === true;
     const user = this.user;
     const fallbackIdentity: HomeIdentity = {
       display_name: user?.displayName?.trim() || user?.username?.trim() || '你',
       role_tier: 'specialist',
       source: 'local',
     };
+
+    if (forceRefresh) {
+      this.homeProviderCache?.clear();
+    }
+
+    const shouldSyncBadges =
+      typeof this.isEnterpriseCloudMode === 'function' &&
+      this.isEnterpriseCloudMode() &&
+      typeof this.syncWorkbenchBadgesBestEffort === 'function' &&
+      (forceRefresh || (this.workbenchBadgesByProvider?.size ?? 0) === 0);
 
     const providers = this.listAnnotatedHomeMethods('home.signal_provider');
     const nowMs = Date.now();
@@ -10124,7 +10258,7 @@ export class SeedRuntime {
       Promise.all(
         providers.map(async (provider): Promise<HomeProviderResult> => {
           const cached = this.homeProviderCache.get(provider.target_key);
-          if (cached && nowMs - cached.at < PROVIDER_CACHE_TTL_MS && !cached.result.error) {
+          if (!forceRefresh && cached && nowMs - cached.at < PROVIDER_CACHE_TTL_MS && !cached.result.error) {
             return cached.result;
           }
           try {
@@ -10172,9 +10306,18 @@ export class SeedRuntime {
       this.user && this.isFeatureEnabled('workmate')
         ? this.workmateManager.listPendingReceipts().catch(() => [])
         : Promise.resolve([]),
+      shouldSyncBadges
+        ? Promise.race([
+            this.syncWorkbenchBadgesBestEffort().catch(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, forceRefresh ? 3_000 : 2_000)),
+          ])
+        : Promise.resolve(),
     ]);
 
-    const meetingSignals = this.isFeatureEnabled('meeting') ? this.meetingManager.listHomeSignals(10) : [];
+    const [meetingSignals, workbenchBadgeSignals] = await Promise.all([
+      Promise.resolve(this.isFeatureEnabled('meeting') ? this.meetingManager.listHomeSignals(10) : []),
+      this.buildWorkbenchBadgeHomeSignals(),
+    ]);
     const automationSignals = this.personalScheduler.listActiveBriefingCards(10);
     const memoryView = (await this.callBuiltinAgent({ type: 'memory.view' }).catch(() => null)) as
       | import('../shared/agent-runtime').BuiltinAgentMemoryView
@@ -10189,6 +10332,7 @@ export class SeedRuntime {
       providerResults,
       meetingSignals,
       automationSignals,
+      workbenchBadgeSignals,
       workmateReceipts,
       dismissedLocalIds: this.personalScheduler.listDismissedLocalSignalIds(),
       preferenceRules,
@@ -10955,6 +11099,7 @@ export class SeedRuntime {
         mode: 'task',
         text: question,
         append_system_prompt: guidance,
+        organization_id: this.activeOrganizationId ?? null,
         cwd,
       })) as { run_id: string; status: string };
 
@@ -11204,6 +11349,7 @@ export class SeedRuntime {
     if (run.status !== 'completed') return;
     void this.recordPersonalRecentEpisode({
       sessionId: entry.sessionId,
+      organizationId: entry.organizationId,
       runId: run.run_id,
       prompt: entry.prompt,
       reply: entry.reply,
@@ -11215,6 +11361,7 @@ export class SeedRuntime {
 
   private async recordPersonalRecentEpisode(input: {
     sessionId?: string;
+    organizationId?: string | null;
     runId?: string;
     prompt: string;
     reply: string;
@@ -11223,6 +11370,8 @@ export class SeedRuntime {
     patternKey: string;
   }): Promise<void> {
     try {
+      const episodeOrgId =
+        input.organizationId !== undefined ? input.organizationId : (this.activeOrganizationId ?? null);
       let replyText = input.reply.trim();
       if (!replyText && input.sessionId) {
         const contextId = `${this.workbenchAssistantScopePrefix()}personal:home`;
@@ -11252,6 +11401,7 @@ export class SeedRuntime {
         category: 'fact',
         layer: 'recent',
         status: 'confirmed',
+        organization_id: episodeOrgId,
         ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
         source: {
           kind: 'conversation',
@@ -11419,6 +11569,7 @@ export class SeedRuntime {
       ].join('\n'),
     );
 
+    const taskOrgId = this.activeOrganizationId ?? null;
     const submitted = (await this.agentRuntime.call({
       type: 'messages.submit',
       owner_id: 'builtin.personal',
@@ -11428,6 +11579,7 @@ export class SeedRuntime {
       mode: 'task',
       text: task.prompt,
       append_system_prompt: extraPrompt,
+      organization_id: taskOrgId,
       cwd,
     })) as { run_id: string; status: string };
 
@@ -11490,6 +11642,7 @@ export class SeedRuntime {
     if (finalText !== 'HEARTBEAT_OK') {
       void this.recordPersonalRecentEpisode({
         sessionId: opened.session_id,
+        organizationId: taskOrgId,
         runId: submitted.run_id,
         prompt: `定时巡检「${task.title}」`,
         reply: finalText,
@@ -11528,6 +11681,7 @@ export class SeedRuntime {
       this.buildPersonalContextPrompt(),
     ]);
 
+    const runOrgId = this.activeOrganizationId ?? null;
     const result = (await this.agentRuntime.call({
       type: 'messages.submit',
       owner_id: 'builtin.personal',
@@ -11544,6 +11698,7 @@ export class SeedRuntime {
         typeof this.store.agentApprovalMode === 'function'
           ? this.store.agentApprovalMode()
           : ('request_approval' as const),
+      organization_id: runOrgId,
       cwd,
     })) as {
       run_id: string;
@@ -11562,6 +11717,7 @@ export class SeedRuntime {
     );
     this.pendingPersonalEpisodes.set(result.run_id, {
       sessionId: opened.session_id,
+      organizationId: runOrgId,
       prompt: effectivePrompt,
       toolNames: new Set(),
       reply: '',
@@ -11600,6 +11756,60 @@ export class SeedRuntime {
     return cancelled;
   }
 
+  async homePersonalSession(sessionId: string): Promise<{
+    session_id: string;
+    prompt: string;
+    reply: string;
+  } | null> {
+    const cleanId = sessionId.trim();
+    if (!cleanId) return null;
+    const scopePrefix = this.workbenchAssistantScopePrefix();
+    const homeContextId = `${scopePrefix}personal:home`;
+    const candidateContexts = [homeContextId];
+
+    const tryRead = async (contextId: string) => {
+      const detail = (await this.agentRuntime
+        .call({
+          type: 'sessions.get',
+          owner_id: 'builtin.personal',
+          context_id: contextId,
+          session_id: cleanId,
+        })
+        .catch(() => null)) as {
+        messages?: Array<{ role?: string; text?: string }>;
+      } | null;
+      const msgs = detail?.messages ?? [];
+      if (!msgs.length) return null;
+      const lastAssistant = [...msgs]
+        .reverse()
+        .find((m) => m.role === 'assistant' && typeof m.text === 'string' && m.text.trim());
+      if (!lastAssistant?.text) return null;
+      const lastUser = [...msgs]
+        .reverse()
+        .find((m) => m.role === 'user' && typeof m.text === 'string' && m.text.trim());
+      return {
+        session_id: cleanId,
+        prompt: (lastUser?.text ?? '').trim(),
+        reply: lastAssistant.text.trim(),
+      };
+    };
+
+    const primary = await tryRead(candidateContexts[0]!);
+    if (primary) return primary;
+
+    const autoPrefix = `${scopePrefix}personal-auto:`;
+    const allContexts = (await this.agentRuntime
+      .call({ type: 'contexts.list', owner_id: 'builtin.personal' })
+      .catch(() => [])) as Array<{ context_id?: string }>;
+    for (const ctx of Array.isArray(allContexts) ? allContexts : []) {
+      const cid = typeof ctx?.context_id === 'string' ? ctx.context_id : '';
+      if (!cid.startsWith(autoPrefix)) continue;
+      const found = await tryRead(cid);
+      if (found) return found;
+    }
+    return null;
+  }
+
   async homePersonalAnswerQuestion(input: {
     runId: string;
     questionId: string;
@@ -11623,11 +11833,13 @@ export class SeedRuntime {
       ...(input.skipped ? { skipped: true } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
+      organization_id: previousEpisode?.organizationId ?? this.activeOrganizationId ?? null,
     })) as { ok: true; resumed_run_id?: string };
     if (previousEpisode && res.resumed_run_id) {
       this.pendingPersonalEpisodes.delete(input.runId);
       this.pendingPersonalEpisodes.set(res.resumed_run_id, {
         sessionId: previousEpisode.sessionId,
+        organizationId: previousEpisode.organizationId,
         prompt: previousEpisode.prompt,
         toolNames: new Set(previousEpisode.toolNames),
         reply: '',

@@ -307,4 +307,86 @@ describe('mergeHomeBriefingSources', () => {
       'meeting:m1:action:0',      // confirmed demote pushes meeting card to bottom despite newer timestamp
     ]);
   });
+
+  it('merges workbenchBadgeSignals, deduplicates against provider cards for the same workbench, and respects dismissals', () => {
+    const result = mergeHomeBriefingSources({
+      fallbackIdentity: { display_name: 'Yeuolir', role_tier: 'manager', source: 'local' },
+      providerResults: [
+        {
+          provider_plugin_id: 'com.example.edge',
+          provider_name: 'Edge',
+          cards: [
+            {
+              id: 'provider-card-wb1',
+              source_kind: 'provider',
+              workbench_id: 'wb-1',
+              signal_key: 'delay',
+              mode: 'execution',
+              severity: 'high',
+              title: '排产台精细异常卡',
+              summary: '已有详细业务卡',
+              source_label: '排产台',
+              certainty: 'verified',
+              updated_at: '2026-12-19T09:00:00.000Z',
+            },
+          ],
+        },
+      ],
+      meetingSignals: [],
+      workbenchBadgeSignals: [
+        {
+          id: 'workbench-badge:wb-1:3:2026-12-19T09:00:00Z',
+          source_kind: 'local',
+          workbench_id: 'wb-1',
+          workbench_name: '排产台',
+          signal_key: 'workbench_badge:wb-1',
+          mode: 'execution',
+          severity: 'high',
+          title: '排产台 有 3 条待处理异常',
+          summary: '应被 provider 同工作台卡片去重',
+          source_label: '排产台',
+          certainty: 'verified',
+          updated_at: '2026-12-19T09:00:00Z',
+        },
+        {
+          id: 'workbench-badge:wb-2:5:2026-12-19T09:30:00Z',
+          source_kind: 'local',
+          workbench_id: 'wb-2',
+          workbench_name: '客户回款与账期管理',
+          signal_key: 'workbench_badge:wb-2',
+          mode: 'execution',
+          severity: 'urgent',
+          title: '客户回款与账期管理 有 5 条待处理异常',
+          summary: '待小黑巡检',
+          source_label: '客户回款与账期管理',
+          certainty: 'verified',
+          updated_at: '2026-12-19T09:30:00Z',
+        },
+        {
+          id: 'workbench-badge:wb-3:2:2026-12-19T08:00:00Z',
+          source_kind: 'local',
+          workbench_id: 'wb-3',
+          workbench_name: '已忽略工作台',
+          signal_key: 'workbench_badge:wb-3',
+          mode: 'execution',
+          severity: 'normal',
+          title: '已忽略工作台 有 2 条待处理异常',
+          summary: '已被用户忽略',
+          source_label: '已忽略工作台',
+          certainty: 'verified',
+          updated_at: '2026-12-19T08:00:00Z',
+        },
+      ],
+      dismissedLocalIds: new Set(['workbench-badge:wb-3:2:2026-12-19T08:00:00Z']),
+      dispatchers: [],
+      now,
+    });
+
+    expect(result.all_clear).toBe(false);
+    expect(result.cards.map((c) => c.id)).toEqual([
+      'workbench-badge:wb-2:5:2026-12-19T09:30:00Z',
+      'provider-card-wb1',
+    ]);
+    expect(result.summary).toContain('1 个工作台有异常提醒');
+  });
 });

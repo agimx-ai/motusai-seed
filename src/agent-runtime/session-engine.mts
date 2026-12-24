@@ -3079,6 +3079,7 @@ export class BuiltinAgentSessionEngine {
     annotations?: unknown[];
     prompt_attachments?: unknown[];
     append_system_prompt?: string;
+    organization_id?: string | null;
     cwd?: string;
   }): Promise<{ run_id: string; session_id: string; status: BuiltinAgentRunState['status'] }> {
     const record = this.requireContext(input.owner_id, input.context_id);
@@ -3221,6 +3222,7 @@ export class BuiltinAgentSessionEngine {
       goal: input.goal,
       goalObjective: input.text,
       buildMode: prepared.buildMode,
+      ...(input.organization_id !== undefined ? { organizationId: input.organization_id } : {}),
     });
 
     return {
@@ -3253,6 +3255,7 @@ export class BuiltinAgentSessionEngine {
       goal?: BuiltinAgentGoalRequest;
       goalObjective?: string;
       buildMode?: WorkbenchBuildMode;
+      organizationId?: string | null;
     },
   ): Promise<void> {
     try {
@@ -3341,6 +3344,7 @@ export class BuiltinAgentSessionEngine {
       goal?: BuiltinAgentGoalRequest;
       goalObjective?: string;
       buildMode?: WorkbenchBuildMode;
+      organizationId?: string | null;
     },
   ): Promise<SessionTransition | undefined> {
     let unsubscribe: (() => void) | undefined;
@@ -3484,6 +3488,7 @@ export class BuiltinAgentSessionEngine {
           params.rawUserText ?? params.text,
           { kind: 'conversation', session_id: slot.state.session_id, run_id: slot.state.run_id },
           memoryEnabled,
+          params.organizationId,
         );
       }
 
@@ -4017,6 +4022,7 @@ export class BuiltinAgentSessionEngine {
     thinking?: string;
     auth_id?: string;
     approval_mode?: BuiltinAgentApprovalMode;
+    organization_id?: string | null;
   }): Promise<{ ok: true; resumed_run_id?: string }> {
     const slot = this.runs.get(input.run_id);
     if (slot) {
@@ -4141,6 +4147,7 @@ export class BuiltinAgentSessionEngine {
       appendSystemPrompt: prepared.appendPrompts,
       customTools: prepared.customTools,
       buildMode: prepared.buildMode,
+      ...(input.organization_id !== undefined ? { organizationId: input.organization_id } : {}),
     });
 
     return { ok: true, resumed_run_id: prepared.slot.state.run_id };

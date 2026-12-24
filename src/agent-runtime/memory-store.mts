@@ -127,11 +127,38 @@ function inferLayerFromCategory(category: MemoryCategory): BuiltinAgentMemoryLay
   return category === 'fact' ? 'identity' : 'principle';
 }
 
+function normalizeOrganizationId(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128 || CONTROL_CHARS_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function matchesOrganizationScope(
+  entry: BuiltinAgentMemoryEntry,
+  organizationId: string | null | undefined,
+): boolean {
+  if (organizationId === undefined) return true;
+  const entryOrg = normalizeOrganizationId(entry.organization_id) ?? null;
+  const layer =
+    entry.layer && LAYERS.has(entry.layer) ? entry.layer : inferLayerFromCategory(entry.category);
+  // Short-term episodic (`recent`) memories are strictly bound to their organization (or personal mode `null`)
+  // so legacy unscoped or cross-org episodes never bleed into another enterprise organization.
+  if (layer === 'recent') {
+    return entryOrg === (organizationId ?? null);
+  }
+  if (entryOrg === null) return true;
+  return organizationId !== null && entryOrg === organizationId;
+}
+
 function normalizeEntry(entry: BuiltinAgentMemoryEntry): BuiltinAgentMemoryEntry {
   const layer: BuiltinAgentMemoryLayer =
     entry.layer && LAYERS.has(entry.layer) ? entry.layer : inferLayerFromCategory(entry.category);
   const status: BuiltinAgentMemoryStatus =
     entry.status && STATUSES.has(entry.status) ? entry.status : 'confirmed';
+  const organizationId = normalizeOrganizationId(entry.organization_id);
   const attachments = sanitizeAttachments(entry.attachments);
   return {
     id: entry.id,
@@ -140,6 +167,7 @@ function normalizeEntry(entry: BuiltinAgentMemoryEntry): BuiltinAgentMemoryEntry
     category: entry.category,
     layer,
     status,
+    ...(organizationId !== undefined ? { organization_id: organizationId } : {}),
     ...(entry.expires_at !== undefined ? { expires_at: entry.expires_at } : {}),
     ...(attachments ? { attachments } : {}),
     locked: entry.locked,
@@ -224,6 +252,11 @@ function validateState(value: unknown): MemoryFileState {
       !CATEGORIES.has(entry.category) ||
       (entry.layer !== undefined && !LAYERS.has(entry.layer)) ||
       (entry.status !== undefined && !STATUSES.has(entry.status)) ||
+      (entry.organization_id !== undefined &&
+        entry.organization_id !== null &&
+        (typeof entry.organization_id !== 'string' ||
+          entry.organization_id.length > 128 ||
+          CONTROL_CHARS_RE.test(entry.organization_id))) ||
       (entry.expires_at !== undefined && entry.expires_at !== null && !isIsoDate(entry.expires_at)) ||
       typeof entry.locked !== 'boolean' ||
       !isIsoDate(entry.created_at) ||
@@ -323,7 +356,7 @@ export class BuiltinMemoryStore {
     await this.queue;
   }
 
-  view(): BuiltinAgentMemoryView {
+  view(organizationId?: string | null): BuiltinAgentMemoryView {
     const nowMs = Date.now();
     return {
       mode: this.mode,
@@ -331,44 +364,54 @@ export class BuiltinMemoryStore {
       entries: structuredClone(
         this.state.entries
           .map((entry) => normalizeEntry(entry))
-          .filter((entry) => !isExpiredRecent(entry, nowMs)),
+          .filter((entry) => !isExpiredRecent(entry, nowMs) && matchesOrganizationScope(entry, organizationId)),
       ),
     };
   }
 
-  list(): BuiltinAgentMemoryEntry[] {
+  list(organizationId?: string | null): BuiltinAgentMemoryEntry[] {
     this.assertAvailable();
     const nowMs = Date.now();
     return structuredClone(
       this.state.entries
         .map((entry) => normalizeEntry(entry))
-        .filter((entry) => !isExpiredRecent(entry, nowMs)),
+        .filter((entry) => !isExpiredRecent(entry, nowMs) && matchesOrganizationScope(entry, organizationId)),
     );
   }
 
-  get(id: string): BuiltinAgentMemoryEntry | undefined {
+  get(id: string, organizationId?: string | null): BuiltinAgentMemoryEntry | undefined {
     this.assertAvailable();
     const entry = this.state.entries.find((item) => item.id === id);
     if (!entry) return undefined;
     const normalizedEntry = normalizeEntry(entry);
-    return isExpiredRecent(normalizedEntry, Date.now()) ? undefined : structuredClone(normalizedEntry);
+    if (isExpiredRecent(normalizedEntry, Date.now())) return undefined;
+    if (!matchesOrganizationScope(normalizedEntry, organizationId)) return undefined;
+    return structuredClone(normalizedEntry);
   }
 
-  private liveConfirmedEntries(nowMs = Date.now()): BuiltinAgentMemoryEntry[] {
+  private liveConfirmedEntries(
+    nowMs = Date.now(),
+    organizationId?: string | null,
+  ): BuiltinAgentMemoryEntry[] {
     return this.state.entries
       .map((entry) => normalizeEntry(entry))
-      .filter((entry) => entry.status !== 'proposed' && !isExpiredRecent(entry, nowMs));
+      .filter(
+        (entry) =>
+          entry.status !== 'proposed' &&
+          !isExpiredRecent(entry, nowMs) &&
+          matchesOrganizationScope(entry, organizationId),
+      );
   }
 
-  formatForSystemPrompt(): string {
+  formatForSystemPrompt(organizationId?: string | null): string {
     if (this.unavailable || this.mode === 'off' || !this.state.entries.length) return '';
-    const active = this.liveConfirmedEntries();
+    const active = this.liveConfirmedEntries(Date.now(), organizationId);
     if (!active.length) return '';
     const lines = active.map((entry) => `- [${entry.layer}/${entry.category}] ${entry.content}`);
     return `\n\n## Shared Memory\n${lines.join('\n')}`;
   }
 
-  search(query = '', limit = 20, offset = 0) {
+  search(query = '', limit = 20, offset = 0, organizationId?: string | null) {
     this.assertAvailable();
     if (
       typeof query !== 'string' ||
@@ -391,7 +434,7 @@ export class BuiltinMemoryStore {
     ]
       .filter(Boolean)
       .slice(0, 24);
-    const scored = this.liveConfirmedEntries()
+    const scored = this.liveConfirmedEntries(Date.now(), organizationId)
       .map((entry) => {
         const text = normalized(entry.content);
         return {
@@ -414,9 +457,9 @@ export class BuiltinMemoryStore {
     };
   }
 
-  recall(query: string, maximumCharacters = 4000) {
+  recall(query: string, maximumCharacters = 4000, organizationId?: string | null) {
     this.assertAvailable();
-    const active = this.liveConfirmedEntries();
+    const active = this.liveConfirmedEntries(Date.now(), organizationId);
     // Bucket 1: durable identity, locked rules, and core principles/preferences
     const core = active
       .filter(
@@ -438,7 +481,7 @@ export class BuiltinMemoryStore {
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .slice(0, 4);
     // Bucket 3: query-relevant matches across remaining active memories
-    const relevant = query.trim() ? this.search(query.slice(0, 200), 10).entries : [];
+    const relevant = query.trim() ? this.search(query.slice(0, 200), 10, 0, organizationId).entries : [];
 
     const selected: BuiltinAgentMemoryEntry[] = [];
     const seen = new Set<string>();
@@ -642,6 +685,8 @@ export class BuiltinMemoryStore {
     category?: BuiltinAgentMemoryEntry['category'];
     layer?: BuiltinAgentMemoryLayer;
     status?: BuiltinAgentMemoryStatus;
+    organization_id?: string | null;
+    view_organization_id?: string | null;
     locked?: boolean;
     expires_at?: string | null;
     attachments?: BuiltinAgentMemoryAttachment[];
@@ -658,6 +703,11 @@ export class BuiltinMemoryStore {
         : source.kind === 'observer' && layer === 'principle'
           ? 'proposed'
           : 'confirmed';
+    const explicitOrgId = normalizeOrganizationId(input.organization_id);
+    const viewOrgId =
+      input.view_organization_id !== undefined
+        ? normalizeOrganizationId(input.view_organization_id)
+        : explicitOrgId;
     const attachments = sanitizeAttachments(input.attachments);
 
     return await this.enqueue(async () => {
@@ -681,8 +731,13 @@ export class BuiltinMemoryStore {
             code: 'memory_not_found',
           });
         }
+        const nextOrgId =
+          explicitOrgId !== undefined ? explicitOrgId : (existing.organization_id ?? null);
         const conflict = liveEntries.find(
-          (entry) => entry.id !== existing.id && normalized(entry.content) === normalized(content),
+          (entry) =>
+            entry.id !== existing.id &&
+            (entry.organization_id ?? null) === nextOrgId &&
+            normalized(entry.content) === normalized(content),
         );
         if (conflict) {
           throw new Error('An identical memory entry already exists.');
@@ -715,6 +770,7 @@ export class BuiltinMemoryStore {
           category: nextCategory,
           layer: nextLayer,
           status: nextStatus,
+          ...(nextOrgId !== null ? { organization_id: nextOrgId } : { organization_id: null }),
           locked: input.locked ?? existing.locked,
           expires_at: nextExpiresAt,
           ...(nextAttachments ? { attachments: nextAttachments } : {}),
@@ -726,9 +782,10 @@ export class BuiltinMemoryStore {
           generation: this.state.generation + 1,
           entries: liveEntries.map((entry) => (entry.id === existing.id ? updated : entry)),
         });
-        return this.view();
+        return this.view(viewOrgId);
       }
 
+      const targetOrgId = explicitOrgId ?? null;
       const expiresAt =
         input.expires_at !== undefined
           ? input.expires_at
@@ -737,10 +794,15 @@ export class BuiltinMemoryStore {
             : null;
 
       // For `recent` episodic digests with a stable pattern_key (e.g. `personal.episode:<sessionId>`),
-      // update the existing entry in place so multi-turn follow-ups refresh instead of duplicating.
+      // update the existing entry in place within the same org scope so follow-ups refresh instead of duplicating.
       const existingByPattern =
         layer === 'recent' && source.pattern_key
-          ? liveEntries.find((entry) => entry.layer === 'recent' && entry.source?.pattern_key === source.pattern_key)
+          ? liveEntries.find(
+              (entry) =>
+                entry.layer === 'recent' &&
+                (entry.organization_id ?? null) === targetOrgId &&
+                entry.source?.pattern_key === source.pattern_key,
+            )
           : undefined;
       if (existingByPattern) {
         const mergedAttachments = mergeAttachments(existingByPattern.attachments, attachments);
@@ -750,6 +812,7 @@ export class BuiltinMemoryStore {
           category,
           layer: 'recent',
           status,
+          ...(targetOrgId !== null ? { organization_id: targetOrgId } : { organization_id: null }),
           expires_at: expiresAt,
           ...(mergedAttachments ? { attachments: mergedAttachments } : {}),
           revision: existingByPattern.revision + 1,
@@ -761,15 +824,16 @@ export class BuiltinMemoryStore {
           ...this.state,
           entries: updatedList,
         });
-        return this.view();
+        return this.view(viewOrgId);
       }
 
       const duplicate = liveEntries.find(
         (entry) =>
-          normalized(entry.content) === normalized(content) ||
-          (source.pattern_key && entry.source?.pattern_key === source.pattern_key),
+          (entry.organization_id ?? null) === targetOrgId &&
+          (normalized(entry.content) === normalized(content) ||
+            (source.pattern_key && entry.source?.pattern_key === source.pattern_key)),
       );
-      if (duplicate) return this.view();
+      if (duplicate) return this.view(viewOrgId);
 
       const entry: BuiltinAgentMemoryEntry = {
         id: randomUUID(),
@@ -778,6 +842,7 @@ export class BuiltinMemoryStore {
         category,
         layer,
         status,
+        ...(targetOrgId !== null ? { organization_id: targetOrgId } : { organization_id: null }),
         expires_at: expiresAt,
         ...(attachments ? { attachments } : {}),
         locked: Boolean(input.locked),
@@ -787,11 +852,11 @@ export class BuiltinMemoryStore {
       };
       let nextEntries = [...liveEntries, entry];
       if (layer === 'recent') {
-        const recentEntries = nextEntries
-          .filter((item) => item.layer === 'recent')
+        const scopedRecentEntries = nextEntries
+          .filter((item) => item.layer === 'recent' && (item.organization_id ?? null) === targetOrgId)
           .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-        if (recentEntries.length > MAX_RECENT_ENTRIES) {
-          const dropIds = new Set(recentEntries.slice(MAX_RECENT_ENTRIES).map((item) => item.id));
+        if (scopedRecentEntries.length > MAX_RECENT_ENTRIES) {
+          const dropIds = new Set(scopedRecentEntries.slice(MAX_RECENT_ENTRIES).map((item) => item.id));
           nextEntries = nextEntries.filter((item) => !dropIds.has(item.id));
         }
       }
@@ -802,11 +867,15 @@ export class BuiltinMemoryStore {
         ...this.state,
         entries: nextEntries,
       });
-      return this.view();
+      return this.view(viewOrgId);
     });
   }
 
-  async confirm(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {
+  async confirm(
+    id: string,
+    expectedRevision: number,
+    organizationId?: string | null,
+  ): Promise<BuiltinAgentMemoryView> {
     return await this.enqueue(async () => {
       this.assertAvailable();
       if (this.state.revision !== expectedRevision) {
@@ -833,15 +902,23 @@ export class BuiltinMemoryStore {
         generation: this.state.generation + 1,
         entries: next,
       });
-      return this.view();
+      return this.view(organizationId);
     });
   }
 
-  async reject(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {
-    return await this.remove(id, expectedRevision);
+  async reject(
+    id: string,
+    expectedRevision: number,
+    organizationId?: string | null,
+  ): Promise<BuiltinAgentMemoryView> {
+    return await this.remove(id, expectedRevision, organizationId);
   }
 
-  async remove(id: string, expectedRevision: number): Promise<BuiltinAgentMemoryView> {
+  async remove(
+    id: string,
+    expectedRevision: number,
+    organizationId?: string | null,
+  ): Promise<BuiltinAgentMemoryView> {
     return await this.enqueue(async () => {
       this.assertAvailable();
       if (this.state.revision !== expectedRevision) {
@@ -857,23 +934,36 @@ export class BuiltinMemoryStore {
         entries: next,
         receipts: this.state.receipts.filter((item) => item.result.id !== id),
       });
-      return this.view();
+      return this.view(organizationId);
     });
   }
 
-  async clear(expectedRevision: number): Promise<BuiltinAgentMemoryView> {
+  async clear(
+    expectedRevision: number,
+    organizationId?: string | null,
+  ): Promise<BuiltinAgentMemoryView> {
     return await this.enqueue(async () => {
       this.assertAvailable();
       if (this.state.revision !== expectedRevision) {
         throw Object.assign(new Error('Shared memory revision conflict.'), { code: 'memory_revision_conflict' });
       }
+      const retained =
+        organizationId === undefined
+          ? []
+          : this.state.entries.filter((entry) => !matchesOrganizationScope(normalizeEntry(entry), organizationId));
+      const retainedIds = new Set(retained.map((entry) => entry.id));
       await this.commitState({
         ...this.state,
         generation: this.state.generation + 1,
-        entries: [],
-        receipts: [],
+        entries: retained,
+        receipts:
+          organizationId === undefined
+            ? []
+            : this.state.receipts.filter(
+                (item) => typeof item.result.id === 'string' && retainedIds.has(item.result.id),
+              ),
       });
-      return this.view();
+      return this.view(organizationId);
     });
   }
 }

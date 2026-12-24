@@ -1011,7 +1011,7 @@ export type SeedApi = {
   meetingDeleteOwnVoiceprint(): Promise<MeetingVoiceprintState>;
   meetingSetOverlayMode(mode: MeetingOverlayMode): Promise<MeetingOverlayState>;
   meetingShowMainWindow(): Promise<void>;
-  homeBriefing(): Promise<import('./home-contracts').HomeBriefingSnapshot>;
+  homeBriefing(options?: { forceRefresh?: boolean }): Promise<import('./home-contracts').HomeBriefingSnapshot>;
   homeSignalAction(input: import('./home-contracts').HomeSignalActionInput): Promise<{ ok: boolean }>;
   homeRecordEvent(input: import('./home-contracts').HomeBehaviorEventInput): Promise<{ ok: boolean }>;
   homeConsolidateMemory(): Promise<{ proposed_count: number; memory: BuiltinAgentMemoryView }>;
@@ -1036,6 +1036,11 @@ export type SeedApi = {
     next_cursor: number;
   }>;
   homePersonalCancel(runId: string): Promise<import('./agent-runtime').BuiltinAgentRunState>;
+  homePersonalSession(sessionId: string): Promise<{
+    session_id: string;
+    prompt: string;
+    reply: string;
+  } | null>;
   homePersonalAnswerQuestion(input: {
     runId: string;
     questionId: string;
@@ -1358,6 +1363,7 @@ export const ipcChannels = {
   homePersonalRun: 'seed:home:personal-run',
   homePersonalPoll: 'seed:home:personal-poll',
   homePersonalCancel: 'seed:home:personal-cancel',
+  homePersonalSession: 'seed:home:personal-session',
   homePersonalAnswerQuestion: 'seed:home:personal-answer-question',
   homePersonalResolveApproval: 'seed:home:personal-resolve-approval',
   homePersonalSpeak: 'seed:home:personal-speak',

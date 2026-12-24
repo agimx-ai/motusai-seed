@@ -180,6 +180,7 @@ export type BuiltinAgentMemoryEntry = {
   category: 'preference' | 'fact' | 'convention';
   layer?: BuiltinAgentMemoryLayer;
   status?: BuiltinAgentMemoryStatus;
+  organization_id?: string | null;
   expires_at?: string | null;
   attachments?: BuiltinAgentMemoryAttachment[];
   locked: boolean;
@@ -441,7 +442,7 @@ export type BuiltinAgentSettingsSnapshot = {
 export type BuiltinAgentOperation =
   | { type: 'health' }
   | { type: 'models.list' }
-  | { type: 'settings.snapshot' }
+  | { type: 'settings.snapshot'; organization_id?: string | null }
   | {
       type: 'models.save_custom';
       profiles: Array<{
@@ -464,8 +465,8 @@ export type BuiltinAgentOperation =
     }
   | { type: 'skills.list' }
   | { type: 'skills.remove'; id: string }
-  | { type: 'memory.view' }
-  | { type: 'memory.set_mode'; mode: BuiltinAgentMemoryMode }
+  | { type: 'memory.view'; organization_id?: string | null }
+  | { type: 'memory.set_mode'; mode: BuiltinAgentMemoryMode; organization_id?: string | null }
   | {
       type: 'memory.upsert';
       id?: string;
@@ -474,15 +475,17 @@ export type BuiltinAgentOperation =
       category?: BuiltinAgentMemoryEntry['category'];
       layer?: BuiltinAgentMemoryLayer;
       status?: BuiltinAgentMemoryStatus;
+      organization_id?: string | null;
+      view_organization_id?: string | null;
       locked?: boolean;
       expires_at?: string | null;
       attachments?: BuiltinAgentMemoryAttachment[];
       source?: BuiltinAgentMemoryEntry['source'];
     }
-  | { type: 'memory.confirm'; id: string; expected_revision: number }
-  | { type: 'memory.reject'; id: string; expected_revision: number }
-  | { type: 'memory.remove'; id: string; expected_revision: number }
-  | { type: 'memory.clear'; expected_revision: number }
+  | { type: 'memory.confirm'; id: string; expected_revision: number; organization_id?: string | null }
+  | { type: 'memory.reject'; id: string; expected_revision: number; organization_id?: string | null }
+  | { type: 'memory.remove'; id: string; expected_revision: number; organization_id?: string | null }
+  | { type: 'memory.clear'; expected_revision: number; organization_id?: string | null }
   | {
       type: 'sessions.open';
       owner_id: string;
@@ -593,6 +596,7 @@ export type BuiltinAgentOperation =
       annotations?: unknown[];
       prompt_attachments?: unknown[];
       append_system_prompt?: string;
+      organization_id?: string | null;
       cwd?: string;
     }
   | {
@@ -636,6 +640,7 @@ export type BuiltinAgentOperation =
       thinking?: string;
       auth_id?: string;
       approval_mode?: BuiltinAgentApprovalMode;
+      organization_id?: string | null;
     }
   | {
       type: 'runs.respond_work_mode';

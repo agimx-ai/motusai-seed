@@ -29,385 +29,151 @@ import { userFacingErrorMessage } from '../../lib/errors';
 import { WorkbenchVoiceBeam } from '../workbench/WorkbenchVoiceBeam';
 import type { WorkbenchVoiceState } from '../workbench/use-workbench-voice';
 
-export type PersonalToolStep = {
-  id: string;
-  name: string;
-  label: string;
-  status: 'running' | 'done' | 'error';
+import {
+  answerHomePersonalQuestion,
+  getCachedHomePersonalTurnBySession,
+  resetHomePersonalScope,
+  resolveHomePersonalApproval,
+  restoreHomePersonalTurn,
+  runHomePersonalPrompt,
+  setHomePersonalMounted,
+  stopHomePersonalRun,
+  syncHomePersonalCallbacks,
+  useHomePersonalScopeState,
+  type HomePersonalPersistedMode,
+  type PersonalToolStep,
+  type PersonalTurn,
+} from './home-personal-store';
+
+export type {
+  HomePersonalPersistedMode,
+  PersonalToolStep,
+  PersonalTurn,
 };
 
-export type PersonalTurn = {
-  id: string;
-  prompt: string;
-  displayPrompt?: string;
-  attachedNames?: string[];
-  /** Transient natural narration spoken by the Agent itself while checking tools in the background */
-  liveNote?: string;
-  reply: string;
-  steps: PersonalToolStep[];
-  error?: string;
-};
+const MARKDOWN_TABLE_RE = /(?:^|\n)\s*\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|/;
+
+export function containsMarkdownTable(text: string): boolean {
+  if (!text || !text.includes('|')) return false;
+  return MARKDOWN_TABLE_RE.test(text);
+}
 
 export function useHomePersonalAgent({
+  scopeKey = 'default',
   onOutcomeMutated,
   onTurnStarted,
   onAssistantDelta,
   onAssistantMessage,
   onTurnFinished,
 }: {
+  scopeKey?: string;
   onOutcomeMutated: () => void;
   onTurnStarted?: (turnId: string) => void;
   onAssistantDelta?: (turnId: string, delta: string) => void;
   onAssistantMessage?: (turnId: string, text: string, stopReason?: string) => void;
   onTurnFinished?: (turnId: string) => void;
 }) {
-  const [turns, setTurns] = useState<PersonalTurn[]>([]);
-  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [running, setRunning] = useState(false);
-  const [pendingApproval, setPendingApproval] =
-    useState<BuiltinAgentPendingCapabilityApproval | null>(null);
-  const [pendingQuestion, setPendingQuestion] = useState<BuiltinAgentPendingQuestion | null>(null);
-  const [busyAction, setBusyAction] = useState(false);
+  const scopeState = useHomePersonalScopeState(scopeKey);
 
-  const pollAbortRef = useRef<AbortController | null>(null);
-  const onOutcomeMutatedRef = useRef(onOutcomeMutated);
-  onOutcomeMutatedRef.current = onOutcomeMutated;
-  const onTurnStartedRef = useRef(onTurnStarted);
-  onTurnStartedRef.current = onTurnStarted;
-  const onAssistantDeltaRef = useRef(onAssistantDelta);
-  onAssistantDeltaRef.current = onAssistantDelta;
-  const onAssistantMessageRef = useRef(onAssistantMessage);
-  onAssistantMessageRef.current = onAssistantMessage;
-  const onTurnFinishedRef = useRef(onTurnFinished);
-  onTurnFinishedRef.current = onTurnFinished;
+  const callbacksRef = useRef({
+    onOutcomeMutated,
+    onTurnStarted,
+    onAssistantDelta,
+    onAssistantMessage,
+    onTurnFinished,
+  });
+  callbacksRef.current = {
+    onOutcomeMutated,
+    onTurnStarted,
+    onAssistantDelta,
+    onAssistantMessage,
+    onTurnFinished,
+  };
 
-  const stopPolling = useCallback(() => {
-    pollAbortRef.current?.abort();
-    pollAbortRef.current = null;
-  }, []);
-
-  useEffect(() => () => stopPolling(), [stopPolling]);
-
-  const pollRun = useCallback(
-    async (runId: string, turnId: string) => {
-      stopPolling();
-      const abort = new AbortController();
-      pollAbortRef.current = abort;
-      let cursor = 0;
-
-      try {
-        while (!abort.signal.aborted) {
-          const polled = await window.motusSeed.homePersonalPoll({
-            runId,
-            after: cursor,
-            waitMs: 5_000,
-          });
-          if (abort.signal.aborted) return;
-          cursor = polled.next_cursor;
-
-          setPendingApproval(polled.run.pending_capability_approval ?? null);
-          setPendingQuestion(polled.run.pending_question ?? null);
-
-          if (polled.events.length > 0) {
-            // Dispatch live streaming callbacks outside setState updater so they fire exactly once per event
-            for (const ev of polled.events) {
-              const payload = ev.payload ?? {};
-              if (ev.type === 'assistant.delta' && typeof payload.delta === 'string' && payload.delta) {
-                onAssistantDeltaRef.current?.(turnId, payload.delta);
-              } else if (
-                ev.type === 'assistant.message' &&
-                typeof payload.text === 'string' &&
-                payload.text.trim()
-              ) {
-                const stopReason = typeof payload.stop_reason === 'string' ? payload.stop_reason : undefined;
-                onAssistantMessageRef.current?.(turnId, payload.text.trim(), stopReason);
-              }
-            }
-            setTurns((prev) =>
-              prev.map((turn) => {
-                if (turn.id !== turnId) return turn;
-                let reply = turn.reply;
-                let liveNote = turn.liveNote;
-                const steps = [...turn.steps];
-                let error = turn.error;
-
-                for (const ev of polled.events) {
-                  const payload = ev.payload ?? {};
-                  if (ev.type === 'assistant.started') {
-                    // Preserve any pre-tool narration as liveNote and start a fresh buffer for the new assistant turn
-                    if (reply.trim() && steps.some((s) => s.name !== 'ask_user')) {
-                      liveNote = reply.trim();
-                      reply = '';
-                    }
-                  } else if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
-                    reply += payload.delta;
-                    if (reply.trim()) {
-                      liveNote = undefined;
-                    }
-                  } else if (
-                    ev.type === 'assistant.message' &&
-                    typeof payload.text === 'string' &&
-                    payload.text.trim()
-                  ) {
-                    const text = payload.text.trim();
-                    const stopReason = typeof payload.stop_reason === 'string' ? payload.stop_reason : '';
-                    if (stopReason === 'toolUse' && !polled.run.pending_question) {
-                      liveNote = text;
-                      reply = '';
-                    } else {
-                      reply = text;
-                      liveNote = undefined;
-                    }
-                  } else if (ev.type === 'tool.started') {
-                    const toolId = String(payload.tool_call_id ?? `${Date.now()}-${steps.length}`);
-                    const toolName = String(payload.tool_name ?? 'tool');
-                    if (toolName === 'ask_user') {
-                      if (!reply.trim() && liveNote) {
-                        reply = liveNote;
-                        liveNote = undefined;
-                      }
-                    } else if (reply.trim()) {
-                      liveNote = reply.trim();
-                      reply = '';
-                    }
-                    if (!steps.some((s) => s.id === toolId)) {
-                      steps.push({
-                        id: toolId,
-                        name: toolName,
-                        label: toolName,
-                        status: 'running',
-                      });
-                    }
-                  } else if (ev.type === 'tool.completed') {
-                    const toolId = String(payload.tool_call_id ?? '');
-                    const isError = payload.is_error === true;
-                    const idx = steps.findIndex((s) => s.id === toolId);
-                    if (idx >= 0) {
-                      steps[idx] = { ...steps[idx]!, status: isError ? 'error' : 'done' };
-                    }
-                  } else if (ev.type === 'run.failed' && typeof payload.error === 'string') {
-                    error = payload.error;
-                  }
-                }
-                return {
-                  ...turn,
-                  reply,
-                  ...(liveNote ? { liveNote } : { liveNote: undefined }),
-                  steps,
-                  ...(error ? { error } : {}),
-                };
-              }),
-            );
-          }
-
-          if (polled.run.pending_question && polled.run.pending_question.questions.length > 0) {
-            onTurnFinishedRef.current?.(turnId);
-          }
-
-          if (polled.run.status !== 'running') {
-            onTurnFinishedRef.current?.(turnId);
-            setTurns((prev) =>
-              prev.map((turn) => {
-                if (turn.id !== turnId) return turn;
-                const finalReply = turn.reply.trim() || turn.liveNote || '';
-                const finalError =
-                  polled.run.status === 'failed' && polled.run.error
-                    ? polled.run.error || '执行失败'
-                    : turn.error;
-                return {
-                  ...turn,
-                  reply: finalReply,
-                  liveNote: undefined,
-                  ...(finalError ? { error: finalError } : {}),
-                };
-              }),
-            );
-            setRunning(false);
-            setActiveRunId(null);
-            setPendingApproval(null);
-            setPendingQuestion(null);
-            onOutcomeMutatedRef.current();
-            return;
-          }
-        }
-      } catch (err) {
-        if (abort.signal.aborted) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        setTurns((prev) =>
-          prev.map((turn) => (turn.id === turnId ? { ...turn, error: msg } : turn)),
-        );
-        setRunning(false);
-        setActiveRunId(null);
-      }
-    },
-    [stopPolling],
-  );
+  useEffect(() => {
+    const bridge = {
+      onOutcomeMutated: () => callbacksRef.current.onOutcomeMutated(),
+      onTurnStarted: (turnId: string) => callbacksRef.current.onTurnStarted?.(turnId),
+      onAssistantDelta: (turnId: string, delta: string) =>
+        callbacksRef.current.onAssistantDelta?.(turnId, delta),
+      onAssistantMessage: (turnId: string, text: string, stopReason?: string) =>
+        callbacksRef.current.onAssistantMessage?.(turnId, text, stopReason),
+      onTurnFinished: (turnId: string) => callbacksRef.current.onTurnFinished?.(turnId),
+    };
+    setHomePersonalMounted(scopeKey, true, bridge);
+    syncHomePersonalCallbacks(scopeKey, bridge);
+    return () => {
+      setHomePersonalMounted(scopeKey, false, null);
+    };
+  }, [scopeKey]);
 
   const runPrompt = useCallback(
-    async (
+    (
       text: string,
       continueSession = false,
       displayText?: string,
       attachments?: WorkbenchBuildAttachment[],
       attachedNames?: string[],
-    ) => {
-      const clean = text.trim();
-      const outgoingAttachments = attachments && attachments.length > 0 ? attachments : undefined;
-      if (!clean && !outgoingAttachments) return;
-      const cleanDisplay = displayText?.trim();
-      const names =
-        attachedNames && attachedNames.length > 0
-          ? attachedNames
-          : (outgoingAttachments ?? [])
-              .map((item) => ('name' in item && typeof item.name === 'string' ? item.name.trim() : ''))
-              .filter(Boolean);
-      const fallbackDisplay =
-        names.length === 1
-          ? `查看「${names[0]}」`
-          : names.length > 1
-            ? `查看这 ${names.length} 个文件`
-            : clean;
-      const turnId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const nextTurn: PersonalTurn = {
-        id: turnId,
-        prompt: clean || fallbackDisplay,
-        ...(cleanDisplay ? { displayPrompt: cleanDisplay } : {}),
-        ...(names.length > 0 ? { attachedNames: names } : {}),
-        reply: '',
-        steps: [],
-      };
-      setTurns((prev) => (continueSession ? [...prev, nextTurn] : [nextTurn]));
-      setRunning(true);
-      setPendingApproval(null);
-      setPendingQuestion(null);
-      onTurnStartedRef.current?.(turnId);
-      const eventLabel = (clean || fallbackDisplay).slice(0, 80);
-      void window.motusSeed
-        .homeRecordEvent({
-          kind: 'home.chat_prompt',
-          pattern_key: `home.command:${eventLabel.slice(0, 48)}`,
-          label: eventLabel,
-        })
-        .catch(() => undefined);
-
-      try {
-        const res = await window.motusSeed.homePersonalRun({
-          prompt: clean,
-          ...(continueSession && sessionId ? { sessionId } : {}),
-          ...(outgoingAttachments ? { attachments: outgoingAttachments } : {}),
-        });
-        setSessionId(res.session_id);
-        setActiveRunId(res.run_id);
-        void pollRun(res.run_id, turnId);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setTurns((prev) =>
-          prev.map((turn) => (turn.id === turnId ? { ...turn, error: msg } : turn)),
-        );
-        setRunning(false);
-      }
-    },
-    [pollRun, sessionId],
+    ) =>
+      runHomePersonalPrompt(
+        scopeKey,
+        text,
+        continueSession,
+        displayText,
+        attachments,
+        attachedNames,
+      ),
+    [scopeKey],
   );
 
   const stop = useCallback(() => {
-    if (activeRunId && running) {
-      void window.motusSeed.homePersonalCancel(activeRunId).catch(() => undefined);
-    }
-    stopPolling();
-    setRunning(false);
-    setActiveRunId(null);
-  }, [activeRunId, running, stopPolling]);
+    stopHomePersonalRun(scopeKey);
+  }, [scopeKey]);
 
   const reset = useCallback(() => {
-    if (activeRunId && running) {
-      void window.motusSeed.homePersonalCancel(activeRunId).catch(() => undefined);
-    }
-    stopPolling();
-    setTurns([]);
-    setSessionId(undefined);
-    setActiveRunId(null);
-    setRunning(false);
-    setPendingApproval(null);
-    setPendingQuestion(null);
-  }, [activeRunId, running, stopPolling]);
+    resetHomePersonalScope(scopeKey);
+  }, [scopeKey]);
 
   const resolveApproval = useCallback(
-    async (allowed: boolean) => {
-      if (!activeRunId || !pendingApproval || busyAction) return;
-      setBusyAction(true);
-      try {
-        await window.motusSeed.homePersonalResolveApproval({
-          runId: activeRunId,
-          approvalId: pendingApproval.id,
-          allowed,
-        });
-        setPendingApproval(null);
-      } finally {
-        setBusyAction(false);
-      }
-    },
-    [activeRunId, busyAction, pendingApproval],
+    (allowed: boolean) => resolveHomePersonalApproval(scopeKey, allowed),
+    [scopeKey],
   );
 
   const answerQuestion = useCallback(
-    async (
+    (
       questionItemId: string,
       questionText: string,
       answer: { optionLabel?: string; otherText?: string },
-    ) => {
-      if (!activeRunId || !pendingQuestion || busyAction) return;
-      const selected = answer.optionLabel?.trim() ? [answer.optionLabel.trim()] : [];
-      const otherText = answer.otherText?.trim() || '';
-      if (selected.length === 0 && !otherText) return;
-      setBusyAction(true);
-      try {
-        const res = await window.motusSeed.homePersonalAnswerQuestion({
-          runId: activeRunId,
-          questionId: pendingQuestion.question_id,
-          answers: [
-            {
-              question_id: questionItemId,
-              question: questionText,
-              selected,
-              ...(otherText ? { other_text: otherText } : {}),
-            },
-          ],
-        });
-        setPendingQuestion(null);
-        if (res.resumed_run_id && turns.length > 0) {
-          const targetTurnId = turns[turns.length - 1]!.id;
-          setTurns((prev) =>
-            prev.map((turn) =>
-              turn.id === targetTurnId
-                ? { ...turn, reply: '', liveNote: undefined }
-                : turn,
-            ),
-          );
-          setActiveRunId(res.resumed_run_id);
-          setRunning(true);
-          onTurnStartedRef.current?.(targetTurnId);
-          void pollRun(res.resumed_run_id, targetTurnId);
-        }
-      } finally {
-        setBusyAction(false);
-      }
+    ) => answerHomePersonalQuestion(scopeKey, questionItemId, questionText, answer),
+    [scopeKey],
+  );
+
+  const getCachedTurnBySession = useCallback(
+    (sessionId: string) => getCachedHomePersonalTurnBySession(scopeKey, sessionId),
+    [scopeKey],
+  );
+
+  const restoreTurn = useCallback(
+    (turn: Omit<PersonalTurn, 'steps'>, sessionId?: string) => {
+      restoreHomePersonalTurn(scopeKey, turn, sessionId);
     },
-    [activeRunId, busyAction, pendingQuestion, pollRun, turns],
+    [scopeKey],
   );
 
   return {
-    turns,
-    running,
-    pendingApproval,
-    pendingQuestion,
-    busyAction,
+    persistedMode: scopeState.mode,
+    turns: scopeState.turns,
+    running: scopeState.running,
+    pendingApproval: scopeState.pendingApproval,
+    pendingQuestion: scopeState.pendingQuestion,
+    busyAction: scopeState.busyAction,
     runPrompt,
     stop,
     reset,
     resolveApproval,
     answerQuestion,
+    getCachedTurnBySession,
+    restoreTurn,
   };
 }
 
@@ -1000,9 +766,9 @@ export function HomeInlineReplyCard({
           data-testid="home-reply-scroll"
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          <div ref={contentRef} className="space-y-2.5 px-4 py-3.5">
+          <div ref={contentRef} className="space-y-2.5 px-4 pt-3.5 pb-11">
             {latest.reply || (awaitingUserAction && latest.liveNote) ? (
-              <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_ul]:my-2">
+              <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_table]:w-full [&_.seed-markdown_td]:align-top [&_.seed-markdown_td]:tabular-nums [&_.seed-markdown_th]:whitespace-nowrap [&_.seed-markdown_ul]:my-2">
                 <MarkdownContent streaming={running && !awaitingUserAction}>
                   {latest.reply || latest.liveNote || ''}
                 </MarkdownContent>

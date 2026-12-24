@@ -271,4 +271,98 @@ describe('builtin memory store', () => {
     expect(backfilled.entries[0]!.attachments?.[1]?.text_preview).toBe('第一行\n[已脱敏]');
     expect(backfilled.entries[0]!.attachments?.[1]?.local_path).toBe('/tmp/test.txt');
   });
+
+  it('isolates org-scoped recent memories while sharing personal long-term memories across organizations', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-builtin-memory-org-'));
+    tempDirs.push(root);
+    const file = join(root, 'memory', 'state.json');
+
+    const store = new BuiltinMemoryStore(file);
+    await store.initialize('manual');
+
+    // Global long-term personal preference (organization_id: null -> shared across all orgs)
+    await store.upsertEntry({
+      content: '向我汇报时先给结论再列明细。',
+      category: 'preference',
+      layer: 'principle',
+      organization_id: null,
+      view_organization_id: 'org-agimx',
+    });
+
+    // Legacy unscoped recent episode (organization_id: null -> visible only in personal mode, never leaked into enterprise orgs)
+    await store.upsertEntry({
+      content: '个人模式下的旧记录 → 只在个人模式可见。',
+      category: 'fact',
+      layer: 'recent',
+      organization_id: null,
+      view_organization_id: null,
+    });
+
+    // Org A recent episode
+    const orgAView = await store.upsertEntry({
+      content: '查询华南生产交期 → AGIMX 有 2 笔逾期工单。',
+      category: 'fact',
+      layer: 'recent',
+      organization_id: 'org-agimx',
+      view_organization_id: 'org-agimx',
+      source: { kind: 'conversation', session_id: 'sess-a', pattern_key: 'personal.episode:sess-a' },
+    });
+    expect(orgAView.entries.map((e) => e.content)).toEqual([
+      '向我汇报时先给结论再列明细。',
+      '查询华南生产交期 → AGIMX 有 2 笔逾期工单。',
+    ]);
+
+    // Org B recent episode
+    const orgBView = await store.upsertEntry({
+      content: '查看 VPN 节点巡检 → 爱索尔节点延迟全部正常。',
+      category: 'fact',
+      layer: 'recent',
+      organization_id: 'org-vpn',
+      view_organization_id: 'org-vpn',
+      source: { kind: 'conversation', session_id: 'sess-b', pattern_key: 'personal.episode:sess-b' },
+    });
+    expect(orgBView.entries.map((e) => e.content)).toEqual([
+      '向我汇报时先给结论再列明细。',
+      '查看 VPN 节点巡检 → 爱索尔节点延迟全部正常。',
+    ]);
+
+    // Reload from disk and verify view/recall/search/get respect organization boundaries
+    const reloaded = new BuiltinMemoryStore(file);
+    await reloaded.initialize('manual');
+
+    expect(reloaded.view('org-agimx').entries.map((e) => e.content)).toEqual([
+      '向我汇报时先给结论再列明细。',
+      '查询华南生产交期 → AGIMX 有 2 笔逾期工单。',
+    ]);
+    expect(reloaded.view('org-vpn').entries.map((e) => e.content)).toEqual([
+      '向我汇报时先给结论再列明细。',
+      '查看 VPN 节点巡检 → 爱索尔节点延迟全部正常。',
+    ]);
+    expect(reloaded.view(null).entries.map((e) => e.content)).toEqual([
+      '向我汇报时先给结论再列明细。',
+      '个人模式下的旧记录 → 只在个人模式可见。',
+    ]);
+
+    // Recall and search in org-vpn must NEVER leak org-agimx recent memories
+    const recalledVpn = reloaded.recall('AGIMX 逾期工单', 4000, 'org-vpn');
+    expect(recalledVpn.entries.some((e) => e.content.includes('AGIMX'))).toBe(false);
+    expect(recalledVpn.entries.some((e) => e.content.includes('爱索尔节点'))).toBe(true);
+    expect(recalledVpn.entries.some((e) => e.content.includes('先给结论'))).toBe(true);
+
+    const searchVpn = reloaded.search('AGIMX', 10, 0, 'org-vpn');
+    expect(searchVpn.total).toBe(0);
+    const searchAgimx = reloaded.search('AGIMX', 10, 0, 'org-agimx');
+    expect(searchAgimx.total).toBe(1);
+
+    const agimxEntryId = searchAgimx.entries[0]!.id;
+    expect(reloaded.get(agimxEntryId, 'org-vpn')).toBeUndefined();
+    expect(reloaded.get(agimxEntryId, 'org-agimx')?.id).toBe(agimxEntryId);
+
+    // Clearing org-vpn preserves org-agimx private recent memories
+    const afterClearVpn = await reloaded.clear(reloaded.view('org-vpn').revision, 'org-vpn');
+    expect(afterClearVpn.entries).toEqual([]);
+    expect(reloaded.view('org-agimx').entries.map((e) => e.content)).toEqual([
+      '查询华南生产交期 → AGIMX 有 2 笔逾期工单。',
+    ]);
+  });
 });

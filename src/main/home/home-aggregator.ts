@@ -117,6 +117,7 @@ export function mergeHomeBriefingSources(input: {
   providerResults: readonly HomeProviderResult[];
   meetingSignals: readonly HomeSignalCard[];
   automationSignals?: readonly HomeSignalCard[];
+  workbenchBadgeSignals?: readonly HomeSignalCard[];
   workmateReceipts?: readonly WorkmateReceipt[];
   dismissedLocalIds?: ReadonlySet<string>;
   preferenceRules?: readonly HomePreferenceRule[];
@@ -130,6 +131,7 @@ export function mergeHomeBriefingSources(input: {
   const providerErrors: HomeProviderError[] = [];
   const seenCardIds = new Set<string>();
   const seenCollisionKeys = new Set<string>();
+  const seenProviderWorkbenchIds = new Set<string>();
 
   for (const res of input.providerResults) {
     if (res.error) {
@@ -163,6 +165,8 @@ export function mergeHomeBriefingSources(input: {
       const cardId = String(rawCard.id ?? '').trim();
       if (!cardId || seenCardIds.has(cardId)) continue;
       seenCardIds.add(cardId);
+      const wbId = (rawCard.workbench_id ?? rawCard.deep_link?.appId ?? '').trim();
+      if (wbId) seenProviderWorkbenchIds.add(wbId);
       cards.push({
         ...rawCard,
         source_kind: 'provider',
@@ -220,6 +224,15 @@ export function mergeHomeBriefingSources(input: {
     cards.push(autoCard);
   }
 
+  for (const badgeCard of input.workbenchBadgeSignals ?? []) {
+    if (input.dismissedLocalIds?.has(badgeCard.id)) continue;
+    if (seenCardIds.has(badgeCard.id)) continue;
+    const wbId = (badgeCard.workbench_id ?? badgeCard.deep_link?.appId ?? '').trim();
+    if (wbId && seenProviderWorkbenchIds.has(wbId)) continue;
+    seenCardIds.add(badgeCard.id);
+    cards.push(badgeCard);
+  }
+
   for (const localCard of input.meetingSignals) {
     if (input.dismissedLocalIds?.has(localCard.id)) continue;
     if (seenCardIds.has(localCard.id)) continue;
@@ -258,12 +271,16 @@ export function mergeHomeBriefingSources(input: {
     const automationCount = cards.filter((c) => c.source_kind === 'automation').length;
     const meetingCount = cards.filter((c) => c.source_kind === 'meeting').length;
     const providerCount = cards.filter((c) => c.source_kind === 'provider').length;
+    const badgeCount = cards.filter(
+      (c) => c.source_kind === 'local' && c.id.startsWith('workbench-badge:'),
+    ).length;
     const parts: string[] = [];
     if (counts.collisions > 0) parts.push(`${counts.collisions} 项跨台关联冲突`);
     if (counts.urgent > 0) parts.push(`${counts.urgent} 项紧急`);
     if (workmateCount > 0) parts.push(`${workmateCount} 项搭子待确认`);
     if (automationCount > 0) parts.push(`${automationCount} 项定时巡检发现`);
     if (providerCount > 0 && counts.urgent === 0) parts.push(`${providerCount} 项业务信号`);
+    if (badgeCount > 0) parts.push(`${badgeCount} 个工作台有异常提醒`);
     if (meetingCount > 0) parts.push(`${meetingCount} 项面聊待办`);
 
     if (meetingCount === counts.total) {

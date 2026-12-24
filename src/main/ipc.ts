@@ -703,7 +703,16 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.meetingSetOverlayMode(z.enum(['pill', 'ball']).parse(mode)),
   );
   handle(ipcChannels.meetingShowMainWindow, () => runtime.meetingShowMainWindow());
-  handle(ipcChannels.homeBriefing, () => runtime.homeBriefing());
+  handle(ipcChannels.homeBriefing, (_event, options) => {
+    const parsed = z
+      .object({
+        forceRefresh: z.boolean().optional(),
+      })
+      .strict()
+      .optional()
+      .parse(options);
+    return runtime.homeBriefing(parsed);
+  });
   handle(ipcChannels.homeSignalAction, (_event, input) => {
     const parsed = z
       .object({
@@ -752,6 +761,9 @@ export function registerIpc(runtime: SeedRuntime) {
   });
   handle(ipcChannels.homePersonalCancel, (_event, runId) =>
     runtime.homePersonalCancel(z.string().min(1).max(160).parse(runId)),
+  );
+  handle(ipcChannels.homePersonalSession, (_event, sessionId) =>
+    runtime.homePersonalSession(z.string().min(1).max(160).parse(sessionId)),
   );
   handle(ipcChannels.homePersonalAnswerQuestion, (_event, input) => {
     const parsed = z

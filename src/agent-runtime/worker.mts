@@ -249,7 +249,7 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         custom_profiles: customProfiles,
         default_model_profile_id: brainConfig.default_model_profile_id,
         dual_model_routing: brainConfig.dual_model_routing,
-        memory: memoryStore.view(),
+        memory: memoryStore.view(operation.organization_id),
         skills: await skillRegistry.summaries(),
       };
       return snapshot;
@@ -333,11 +333,11 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
       emit({ type: 'skills.changed' });
       return { skills: await skillRegistry.summaries() };
     case 'memory.view':
-      return memoryStore.view();
+      return memoryStore.view(operation.organization_id);
     case 'memory.set_mode':
       memoryStore.setMode(operation.mode);
       await writeStoredSetting('global-memory', { values: { mode: operation.mode } });
-      return memoryStore.view();
+      return memoryStore.view(operation.organization_id);
     case 'memory.upsert':
       return await memoryStore.upsertEntry({
         id: operation.id,
@@ -346,19 +346,21 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         category: operation.category,
         layer: operation.layer,
         status: operation.status,
+        organization_id: operation.organization_id,
+        view_organization_id: operation.view_organization_id,
         locked: operation.locked,
         expires_at: operation.expires_at,
         attachments: operation.attachments,
         source: operation.source,
       });
     case 'memory.confirm':
-      return await memoryStore.confirm(operation.id, operation.expected_revision);
+      return await memoryStore.confirm(operation.id, operation.expected_revision, operation.organization_id);
     case 'memory.reject':
-      return await memoryStore.reject(operation.id, operation.expected_revision);
+      return await memoryStore.reject(operation.id, operation.expected_revision, operation.organization_id);
     case 'memory.remove':
-      return await memoryStore.remove(operation.id, operation.expected_revision);
+      return await memoryStore.remove(operation.id, operation.expected_revision, operation.organization_id);
     case 'memory.clear':
-      return await memoryStore.clear(operation.expected_revision);
+      return await memoryStore.clear(operation.expected_revision, operation.organization_id);
     case 'sessions.open':
       return await sessionEngine.openSession(operation);
     case 'sessions.get':

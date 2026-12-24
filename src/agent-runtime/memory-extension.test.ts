@@ -148,4 +148,67 @@ describe('global memory extension', () => {
     expect(serializedCtx).not.toContain('thumbnail_data_url');
     expect(serializedCtx).not.toContain('data:image/jpeg');
   });
+
+  it('scopes context recall and search_memories to the active organization while sharing personal long-term entries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'seed-memory-ext-org-'));
+    tempDirs.push(root);
+    const store = new BuiltinMemoryStore(join(root, 'memory', 'state.json'));
+    await store.initialize('manual');
+
+    await store.upsertEntry({
+      content: '回复时默认先给结论。',
+      category: 'preference',
+      layer: 'principle',
+      organization_id: null,
+    });
+    await store.upsertEntry({
+      content: 'AGIMX 工厂存在 2 笔逾期工单。',
+      category: 'fact',
+      layer: 'recent',
+      organization_id: 'org-agimx',
+    });
+    await store.upsertEntry({
+      content: 'VPN 节点巡检正常。',
+      category: 'fact',
+      layer: 'recent',
+      organization_id: 'org-vpn',
+    });
+
+    const ext = new GlobalMemoryExtension({
+      store,
+      mode: () => store.getMode(),
+    });
+    const searchTool = ext.tools.find((t) => t.name === 'search_memories')!;
+    const contextHandlers: Array<(event: any) => Promise<any>> = [];
+    ext.factory({
+      on(event: string, fn: any) {
+        if (event === 'context') contextHandlers.push(fn);
+      },
+    } as any);
+
+    ext.begin(
+      await ext.token(),
+      '之前有什么异常？',
+      { kind: 'conversation', session_id: 's-vpn', run_id: 'r-vpn' },
+      true,
+      'org-vpn',
+    );
+
+    const ctxRes = await contextHandlers[0]!({
+      messages: [{ role: 'user', content: '之前有什么异常？', timestamp: 1 }],
+    });
+    const serializedCtx = JSON.stringify(ctxRes.messages);
+    expect(serializedCtx).toContain('回复时默认先给结论');
+    expect(serializedCtx).toContain('VPN 节点巡检正常');
+    expect(serializedCtx).not.toContain('AGIMX');
+
+    const searchInVpn = await searchTool.execute(
+      'tc-org',
+      { query: 'AGIMX' },
+      undefined,
+      undefined,
+      undefined as never,
+    );
+    expect((searchInVpn.details as { entries: unknown[] }).entries).toEqual([]);
+  });
 });

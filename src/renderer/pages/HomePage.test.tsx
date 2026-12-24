@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SeedSnapshot } from '../../shared/contracts';
 import type { HomeBriefingSnapshot } from '../../shared/home-contracts';
 import { resetKeyboardShortcuts, updateKeyboardShortcut } from '../hooks/use-keyboard-shortcuts';
+import { resetHomePersonalStoreForTests } from '../features/home/home-personal-store';
 import { SeedI18nProvider } from '../i18n';
 import { HomePage } from './HomePage';
 
@@ -78,6 +79,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetHomePersonalStoreForTests();
     vi.stubGlobal('localStorage', createMemoryStorage());
     mockRun.mockResolvedValue({ session_id: 'sess-1', run_id: 'run-1' });
     mockPoll.mockResolvedValue({
@@ -141,6 +143,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
         homePersonalRun: mockRun,
         homePersonalPoll: mockPoll,
         homePersonalCancel: mockCancel,
+        homePersonalSession: vi.fn(async () => null),
         homePersonalResolveApproval: vi.fn(async () => ({ ok: true })),
         homePersonalSpeak: vi.fn(async (input: { streamId?: string; text: string }) => ({
           streamId: input.streamId || 'speech-1',
@@ -164,6 +167,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
 
   afterEach(() => {
     cleanup();
+    resetHomePersonalStoreForTests();
     resetKeyboardShortcuts('darwin');
     vi.unstubAllGlobals();
   });
@@ -959,5 +963,169 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       const card = container.querySelector('article[data-beam]');
       expect(card?.hasAttribute('data-active')).toBe(false);
     });
+  });
+
+  it('preserves active reply across unmount/remount and lets user reopen full conversation from Memory -> Recent impressions', async () => {
+    const actionsHost = document.createElement('div');
+    document.body.appendChild(actionsHost);
+    (window.motusSeed.agentSettingsSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue({
+      memory: {
+        mode: 'manual',
+        revision: 1,
+        entries: [
+          {
+            id: 'mem-recent-1',
+            revision: 1,
+            content: '核对本周延期订单 → 已核对 2 笔延期订单：MO-26042 与 MO-26045。',
+            category: 'fact',
+            layer: 'recent',
+            status: 'confirmed',
+            locked: false,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            source: { kind: 'conversation', session_id: 'sess-1', pattern_key: 'personal.episode:sess-1' },
+          },
+        ],
+      },
+    });
+    (window.motusSeed.homePersonalSession as ReturnType<typeof vi.fn>).mockResolvedValue({
+      session_id: 'sess-1',
+      prompt: '核对本周延期订单',
+      reply: '已核对 2 笔延期订单：MO-26042 与 MO-26045（完整版）。',
+    });
+
+    try {
+      const { unmount } = render(
+        <SeedI18nProvider>
+          <HomePage
+            snapshot={buildSnapshot()}
+            resolvedTheme="light"
+            actionsContainer={actionsHost}
+            onOpenWorkbench={vi.fn()}
+            onOpenWorkmate={vi.fn()}
+            onOpenMeeting={vi.fn()}
+          />
+        </SeedI18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('展开 3')).toBeTruthy();
+      });
+
+      // Header stays clean with only 3 controls (no redundant 巡检 or separate 近期 button)
+      expect(screen.queryByRole('button', { name: '立即巡检' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^近期/ })).toBeNull();
+
+      fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+      fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+      const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+      fireEvent.change(input, { target: { value: '核对本周延期订单' } });
+      fireEvent.submit(input.closest('form')!);
+
+      await waitFor(() => {
+        expect(screen.getByText(/MO-26042/)).toBeTruthy();
+      });
+
+      // Unmount (simulate switching to Workbench) and remount HomePage
+      unmount();
+
+      render(
+        <SeedI18nProvider>
+          <HomePage
+            snapshot={buildSnapshot()}
+            resolvedTheme="light"
+            actionsContainer={actionsHost}
+            onOpenWorkbench={vi.fn()}
+            onOpenWorkmate={vi.fn()}
+            onOpenMeeting={vi.fn()}
+          />
+        </SeedI18nProvider>,
+      );
+
+      // Completed reply survives remount immediately
+      expect(await screen.findByText(/MO-26042/)).toBeTruthy();
+
+      // Dismiss to idle, then reopen via Memory -> Recent impressions -> 「查看对话」
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => {
+        expect(screen.getByText('展开 3')).toBeTruthy();
+      });
+
+      const memBtn = screen.getByRole('button', { name: /记忆/ });
+      fireEvent.click(memBtn);
+      const recentTab = await screen.findByRole('button', { name: /近期印象/ });
+      fireEvent.click(recentTab);
+      const openConvBtn = await screen.findByRole('button', { name: /查看对话/ });
+      fireEvent.click(openConvBtn);
+
+      expect(await screen.findByText(/MO-26042/)).toBeTruthy();
+    } finally {
+      actionsHost.remove();
+    }
+  });
+
+  it('widens reply stage for Markdown tables with safe bottom padding while keeping header concise without manual refresh button', async () => {
+    const actionsHost = document.createElement('div');
+    document.body.appendChild(actionsHost);
+    mockPoll.mockResolvedValue({
+      next_cursor: 2,
+      run: { status: 'completed' },
+      events: [
+        {
+          type: 'assistant.message',
+          payload: {
+            text: [
+              '以下是今日延期明细：',
+              '',
+              '| 单号 | 客户 | 延期天数 | 状态 |',
+              '| --- | --- | ---: | --- |',
+              '| MO-26042 | 华南电子 | 3 | 阻塞 |',
+              '| MO-26045 | 联科智造 | 2 | 预警 |',
+            ].join('\n'),
+          },
+        },
+      ],
+    });
+
+    try {
+      render(
+        <SeedI18nProvider>
+          <HomePage
+            snapshot={buildSnapshot()}
+            resolvedTheme="light"
+            actionsContainer={actionsHost}
+            onOpenWorkbench={vi.fn()}
+            onOpenWorkmate={vi.fn()}
+            onOpenMeeting={vi.fn()}
+          />
+        </SeedI18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('展开 3')).toBeTruthy();
+      });
+
+      expect(screen.queryByRole('button', { name: '立即巡检' })).toBeNull();
+
+      // Normal idle stage uses 680px max width
+      expect(screen.getByTestId('home-stage-inner').className).toContain('max-w-[680px]');
+
+      // Ask a question whose answer contains a Markdown table -> widens to 820px and keeps pb-11 clearance
+      fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+      fireEvent.keyUp(window, { code: 'Space', key: ' ' });
+      const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+      fireEvent.change(input, { target: { value: '列一下延期明细表' } });
+      fireEvent.submit(input.closest('form')!);
+
+      await waitFor(() => {
+        expect(screen.getByText(/华南电子/)).toBeTruthy();
+      });
+
+      expect(screen.getByTestId('home-stage-inner').className).toContain('max-w-[820px]');
+      const scrollHost = screen.getByTestId('home-reply-scroll');
+      expect(scrollHost.firstElementChild?.className).toContain('pb-11');
+    } finally {
+      actionsHost.remove();
+    }
   });
 });

@@ -25,12 +25,14 @@ import type { LiquidGlassAnchor } from '../components/LiquidGlass';
 import { AutomationsDrawer } from '../features/home/AutomationsDrawer';
 import { HomeAttachedFilesSnapshot } from '../features/home/HomeAttachedFilesSnapshot';
 import {
+  containsMarkdownTable,
   HomeComposerBeamPill,
   HomeInlineReplyCard,
   useHomePersonalAgent,
 } from '../features/home/HomePersonalInline';
 import { HomeStackedCarousel } from '../features/home/HomeStackedCarousel';
-import { MemoryDrawer } from '../features/home/MemoryDrawer';
+import { MemoryDrawer, parseRecentEpisodeContent } from '../features/home/MemoryDrawer';
+import type { BuiltinAgentMemoryEntry } from '../../shared/agent-runtime';
 import { usePersonalSpeech } from '../features/home/use-personal-speech';
 import { useWorkbenchVoice } from '../features/workbench/use-workbench-voice';
 import {
@@ -145,8 +147,10 @@ export function HomePage({
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
 
-  // Strictly mutually exclusive Today-only Personal Agent interaction mode
-  const [mode, setMode] = useState<HomeInteractionMode>('idle');
+  const personalScopeKey = `${snapshot.user?.id ?? 'anon'}:${snapshot.activeOrganizationId ?? ''}`;
+
+  // Transient overlay input modes ('voice' | 'typing'); active thinking/reply state lives in home-personal-store so view switches never drop progress
+  const [transientMode, setTransientMode] = useState<'voice' | 'typing' | null>(null);
   const [commandInput, setCommandInput] = useState('');
   const commandInputRef = useRef('');
   commandInputRef.current = commandInput;
@@ -172,47 +176,57 @@ export function HomePage({
   const lastPromptSourceRef = useRef<'voice' | 'text'>('text');
   const voiceReplyEnabledRef = useRef(true);
 
-  const loadBriefing = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const [next, settingsSnap, autoSnap] = await Promise.all([
-        window.motusSeed.homeBriefing(),
-        window.motusSeed.agentSettingsSnapshot().catch(() => null),
-        window.motusSeed.homeAutomationsList().catch(() => null),
-      ]);
-      setBriefing(next);
-      if (settingsSnap?.memory) {
-        setProposedMemoryCount(
-          settingsSnap.memory.entries.filter((e) => e.status === 'proposed').length,
-        );
+  const loadBriefing = useCallback(
+    async (silent = false, options?: { forceRefresh?: boolean }): Promise<HomeBriefingSnapshot | null> => {
+      if (!silent) setLoading(true);
+      try {
+        const [next, settingsSnap, autoSnap] = await Promise.all([
+          options?.forceRefresh
+            ? window.motusSeed.homeBriefing({ forceRefresh: true })
+            : window.motusSeed.homeBriefing(),
+          window.motusSeed.agentSettingsSnapshot().catch(() => null),
+          window.motusSeed.homeAutomationsList().catch(() => null),
+        ]);
+        setBriefing(next);
+        if (settingsSnap?.memory) {
+          setProposedMemoryCount(
+            settingsSnap.memory.entries.filter((e) => e.status === 'proposed').length,
+          );
+        }
+        if (Array.isArray(settingsSnap?.models) && settingsSnap.models.length > 0) {
+          const activeModel = resolveActiveAgentModel(settingsSnap.models, '');
+          activeModelInfoRef.current = {
+            allowImages: modelSupportsImageInput(activeModel),
+            modelName: activeModel?.name,
+          };
+        }
+        if (autoSnap?.tasks) {
+          const enabledTasks = autoSnap.tasks.filter((item) => item.enabled);
+          setEnabledAutomationCount(enabledTasks.length);
+          setRunningAutomationCount(autoSnap.tasks.filter((item) => item.last_status === 'running').length);
+          const upcoming = enabledTasks
+            .map((item) => item.next_run_at)
+            .filter((iso): iso is string => typeof iso === 'string' && Number.isFinite(Date.parse(iso)))
+            .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+          setNextAutomationHint(formatNextRunHint(upcoming));
+        }
+        return next;
+      } catch {
+        // Keep last good state on transient error
+        return null;
+      } finally {
+        setLoading(false);
       }
-      if (Array.isArray(settingsSnap?.models) && settingsSnap.models.length > 0) {
-        const activeModel = resolveActiveAgentModel(settingsSnap.models, '');
-        activeModelInfoRef.current = {
-          allowImages: modelSupportsImageInput(activeModel),
-          modelName: activeModel?.name,
-        };
-      }
-      if (autoSnap?.tasks) {
-        const enabledTasks = autoSnap.tasks.filter((item) => item.enabled);
-        setEnabledAutomationCount(enabledTasks.length);
-        setRunningAutomationCount(autoSnap.tasks.filter((item) => item.last_status === 'running').length);
-        const upcoming = enabledTasks
-          .map((item) => item.next_run_at)
-          .filter((iso): iso is string => typeof iso === 'string' && Number.isFinite(Date.parse(iso)))
-          .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
-        setNextAutomationHint(formatNextRunHint(upcoming));
-      }
-    } catch {
-      // Keep last good state on transient error
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
+    setTransientMode(null);
+    setMemoryOpen(false);
+    setAutomationsOpen(false);
     void loadBriefing(false);
-  }, [loadBriefing]);
+  }, [loadBriefing, snapshot.activeOrganizationId]);
 
   // Live sync whenever Workmate receipts, scheduled tasks, or Personal Agent navigation happen
   useEffect(() => {
@@ -235,6 +249,7 @@ export function HomePage({
   voiceReplyEnabledRef.current = speech.voiceReplyEnabled;
 
   const personal = useHomePersonalAgent({
+    scopeKey: personalScopeKey,
     onOutcomeMutated: () => void loadBriefing(true),
     onTurnStarted: (turnId) => {
       if (voiceReplyEnabledRef.current && lastPromptSourceRef.current === 'voice') {
@@ -344,6 +359,8 @@ export function HomePage({
     [appendFilesFromList],
   );
 
+  const mode: HomeInteractionMode = transientMode ?? personal.persistedMode;
+
   // Global Cmd/Ctrl+V screenshot or file paste onto Home stage
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -374,7 +391,7 @@ export function HomePage({
       if (staged.length > 0) {
         setAttachedFiles([]);
       }
-      setMode('thinking');
+      setTransientMode(null);
       void personal.runPrompt(
         clean,
         continueSession,
@@ -392,28 +409,7 @@ export function HomePage({
     },
   });
 
-  // Transition seamlessly from thinking pill -> inline reply card as soon as output/steps/approval/completion arrive
   const latestTurn = personal.turns[personal.turns.length - 1];
-  useEffect(() => {
-    if (mode !== 'thinking') return;
-    if (
-      !personal.running ||
-      Boolean(latestTurn?.reply) ||
-      Boolean(latestTurn?.liveNote) ||
-      Boolean(latestTurn?.error) ||
-      Boolean(personal.pendingApproval) ||
-      Boolean(personal.pendingQuestion) ||
-      (latestTurn && latestTurn.steps.length > 0)
-    ) {
-      setMode('reply');
-    }
-  }, [
-    latestTurn,
-    mode,
-    personal.pendingApproval,
-    personal.pendingQuestion,
-    personal.running,
-  ]);
 
   // If voice stopped with no speech or failed while in voice mode, return gracefully to previous view
   const prevVoiceStateRef = useRef(voice.state);
@@ -421,14 +417,62 @@ export function HomePage({
     const prev = prevVoiceStateRef.current;
     prevVoiceStateRef.current = voice.state;
     if (
-      mode === 'voice' &&
+      transientMode === 'voice' &&
       (prev === 'starting' || prev === 'listening' || prev === 'transcribing') &&
       voice.state === 'idle'
     ) {
-      setMode(personal.turns.length > 0 && continueFollowUpRef.current ? 'reply' : 'idle');
+      setTransientMode(null);
       setContinueFollowUp(false);
     }
-  }, [mode, personal.turns.length, voice.state]);
+  }, [transientMode, voice.state]);
+
+  const handleOpenMemoryEpisode = useCallback(
+    async (entry: BuiltinAgentMemoryEntry) => {
+      speech.stop();
+      setTransientMode(null);
+      setMemoryOpen(false);
+      const parsed = parseRecentEpisodeContent(entry.content, entry.attachments);
+      const attachedNames = (parsed.attachments ?? []).map((att) => att.name).filter(Boolean);
+      const sessionId = entry.source?.session_id;
+
+      if (sessionId) {
+        const cached = personal.getCachedTurnBySession(sessionId);
+        if (cached && cached.reply.trim()) {
+          personal.restoreTurn(cached, sessionId);
+          return;
+        }
+        try {
+          const full = await window.motusSeed.homePersonalSession?.(sessionId);
+          if (full && full.reply.trim()) {
+            personal.restoreTurn(
+              {
+                id: `memory-${entry.id}`,
+                prompt: full.prompt || parsed.prompt || '历史对话',
+                ...(parsed.prompt ? { displayPrompt: parsed.prompt } : {}),
+                ...(attachedNames.length > 0 ? { attachedNames } : {}),
+                reply: full.reply,
+              },
+              full.session_id,
+            );
+            return;
+          }
+        } catch {
+          // Fall back to the stored episodic digest below
+        }
+      }
+
+      personal.restoreTurn(
+        {
+          id: `memory-${entry.id}`,
+          prompt: parsed.prompt || '近期印象',
+          ...(attachedNames.length > 0 ? { attachedNames } : {}),
+          reply: parsed.reply,
+        },
+        sessionId,
+      );
+    },
+    [personal, speech],
+  );
 
   const dismissToHome = useCallback(() => {
     speech.stop();
@@ -441,7 +485,7 @@ export function HomePage({
     personal.reset();
     setCommandInput('');
     setContinueFollowUp(false);
-    setMode('idle');
+    setTransientMode(null);
   }, [personal, speech, voice]);
 
   const startVoiceMode = useCallback(
@@ -455,7 +499,7 @@ export function HomePage({
         personal.reset();
       }
       setContinueFollowUp(asFollowUp);
-      setMode('voice');
+      setTransientMode('voice');
       void voice.start();
     },
     [personal, speech, voice],
@@ -473,7 +517,7 @@ export function HomePage({
       }
       setContinueFollowUp(asFollowUp);
       setCommandInput('');
-      setMode('typing');
+      setTransientMode('typing');
       window.setTimeout(() => inputRef.current?.focus(), 24);
     },
     [personal, speech, voice],
@@ -825,6 +869,25 @@ export function HomePage({
         );
         return;
       }
+      if (typeof payload.workbench_app_id === 'string' && payload.workbench_app_id.trim()) {
+        const wbName =
+          typeof payload.workbench_name === 'string' && payload.workbench_name.trim()
+            ? payload.workbench_name.trim()
+            : card.workbench_name || card.source_label || card.title;
+        const badgeCount =
+          typeof payload.badge_count === 'number' && payload.badge_count > 0
+            ? payload.badge_count
+            : null;
+        dispatchPersonalPrompt(
+          [
+            `巡检并核对工作台「${wbName}」（app_id=${payload.workbench_app_id.trim()}）当前${badgeCount ? `有 ${badgeCount} 条未读异常提醒` : '亮起的新异常提醒'}。`,
+            `请优先直接调用 personal_query_workbench 查询该工作台的最新明细和关键风险，把最需要拍板或优先处理的重点用自然语言直接汇报给我；如需后续跟进或确认销项，可参考 signal_id=${card.id}，source_kind=${card.source_kind}。`,
+          ].join('\n'),
+          false,
+          badgeCount ? `巡检「${wbName}」的 ${badgeCount} 条异常提醒` : `巡检「${wbName}」的最新提醒`,
+        );
+        return;
+      }
       dispatchPersonalPrompt(
         `帮我看看「${card.title}」这件事的影响并说说你的处理建议。${card.summary ? `\n背景：${card.summary}` : ''}\n（如需处理完销项：signal_id=${card.id}，source_kind=${card.source_kind}）`,
         false,
@@ -1011,6 +1074,8 @@ export function HomePage({
   );
 
   const isReplyMode = mode === 'reply';
+  const hasTableReply =
+    isReplyMode && containsMarkdownTable(latestTurn?.reply || latestTurn?.liveNote || '');
   const isSpeakingAloud = isReplyMode && speech.state === 'speaking';
   const showBottomWhisper =
     mode === 'idle' || (isReplyMode && !awaitingDecision && (!personal.running || isSpeakingAloud));
@@ -1049,7 +1114,10 @@ export function HomePage({
       >
         {/* Breathing Optical Center when Quiet -> Smooth Spring Rise when Cards / Interaction Active */}
         <div
-          className={`home-stage-inner mx-auto flex w-full max-w-[680px] flex-1 flex-col items-center px-6 max-[900px]:px-5 ${
+          data-testid="home-stage-inner"
+          className={`home-stage-inner mx-auto flex w-full flex-1 flex-col items-center px-6 transition-[max-width] duration-200 max-[900px]:px-5 ${
+            hasTableReply ? 'max-w-[820px]' : 'max-w-[680px]'
+          } ${
             isReplyMode ? (awaitingDecision ? 'is-reply-stage h-full min-h-0 pb-5' : 'is-reply-stage h-full min-h-0 pb-14') : 'pb-20'
           } ${isQuietCenter ? 'is-quiet-center' : ''}`}
         >
@@ -1261,6 +1329,8 @@ export function HomePage({
       <MemoryDrawer
         open={memoryOpen}
         anchor={memoryAnchor}
+        organizationId={snapshot.activeOrganizationId ?? null}
+        onOpenEpisode={(entry) => void handleOpenMemoryEpisode(entry)}
         onClose={() => {
           setMemoryOpen(false);
           void loadBriefing(true);

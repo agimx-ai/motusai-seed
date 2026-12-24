@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   Brain,
   Check,
   FileArchive,
@@ -260,10 +261,14 @@ function formatExpiryCountdown(
 export function MemoryDrawer({
   open,
   anchor,
+  organizationId,
+  onOpenEpisode,
   onClose,
 }: {
   open: boolean;
   anchor?: LiquidGlassAnchor | null;
+  organizationId?: string | null;
+  onOpenEpisode?: (entry: BuiltinAgentMemoryEntry) => void;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -313,7 +318,7 @@ export function MemoryDrawer({
       setImagePreview(null);
       setFilePreview(null);
     }
-  }, [open, loadMemory]);
+  }, [open, organizationId, loadMemory]);
 
   useEffect(() => {
     if (addOpen) {
@@ -878,6 +883,16 @@ export function MemoryDrawer({
                         {when && <span>{when}</span>}
                         {when && fadeHint && <span aria-hidden="true">·</span>}
                         {fadeHint && <span>{fadeHint}</span>}
+                        {onOpenEpisode && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEpisode(entry)}
+                            className="ml-auto inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-foreground/75 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                          >
+                            <span>查看对话</span>
+                            <ArrowUpRight size={11.5} strokeWidth={2} />
+                          </button>
+                        )}
                       </div>
                     </LiquidGlassSection>
                   </li>

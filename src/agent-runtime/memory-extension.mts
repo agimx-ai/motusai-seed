@@ -36,12 +36,30 @@ const quoteSchema = Type.String({
 });
 
 export class GlobalMemoryExtension {
-  private request?: { token?: MemoryToken; text: string; source: MemorySource; enabled: boolean };
+  private request?: {
+    token?: MemoryToken;
+    text: string;
+    source: MemorySource;
+    enabled: boolean;
+    organizationId?: string | null;
+  };
 
   constructor(private readonly services: MemoryServices) {}
 
-  begin(token: MemoryToken | undefined, text: string, source: MemorySource, enabled = true) {
-    this.request = { token, text, source, enabled };
+  begin(
+    token: MemoryToken | undefined,
+    text: string,
+    source: MemorySource,
+    enabled = true,
+    organizationId?: string | null,
+  ) {
+    this.request = {
+      token,
+      text,
+      source,
+      enabled,
+      ...(organizationId !== undefined ? { organizationId } : {}),
+    };
   }
 
   addUserAnswer(answer: string) {
@@ -96,7 +114,11 @@ export class GlobalMemoryExtension {
           const ids = Array.isArray(details?.entries) ? details.entries : [];
           const entries = enabled
             ? this.boundedEntries(
-                ids.flatMap((entry) => (typeof entry?.id === 'string' ? this.services.store.get(entry.id) || [] : [])),
+                ids.flatMap((entry) =>
+                  typeof entry?.id === 'string'
+                    ? this.services.store.get(entry.id, this.request?.organizationId) || []
+                    : [],
+                ),
               )
             : [];
           const currentRevision = this.services.store.status().revision;
@@ -119,7 +141,11 @@ export class GlobalMemoryExtension {
         });
 
       if (enabled) {
-        const recalled = this.services.store.recall(this.request?.text || '');
+        const recalled = this.services.store.recall(
+          this.request?.text || '',
+          undefined,
+          this.request?.organizationId,
+        );
         if (recalled.entries.length) {
           messages.unshift({
             role: 'custom',
@@ -198,7 +224,12 @@ export class GlobalMemoryExtension {
       execute: async (_id, args, signal) => {
         signal?.throwIfAborted();
         if ((await this.mode()) === 'off') throw new Error('Global memory is disabled or unavailable.');
-        const result = this.services.store.search(args.query, args.limit || 10, args.offset || 0);
+        const result = this.services.store.search(
+          args.query,
+          args.limit || 10,
+          args.offset || 0,
+          this.request?.organizationId,
+        );
         const entries = this.boundedEntries(result.entries);
         const next = (args.offset || 0) + entries.length;
         return textResult({ ...result, entries, next_offset: next < result.total ? next : null });

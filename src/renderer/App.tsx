@@ -54,6 +54,10 @@ import { usePluginFrontends } from './features/plugins/use-plugin-frontends';
 import { useObsidianIntegration } from './features/plugins/use-obsidian-integration';
 import { pluginSidebar } from './features/plugins/plugin-sidebar';
 import { workbenchSidebar } from './features/workbench/workbench-sidebar-store';
+import {
+  registerHomeNavigateHandler,
+  setHomePersonalActiveScope,
+} from './features/home/home-personal-store';
 import { PluginViewSurface } from './features/plugins/PluginViewSurface';
 
 const previewStartupScreen = false;
@@ -378,6 +382,22 @@ export default function App() {
   const [meetingLive, setMeetingLive] = useState<{ status: 'recording' | 'paused'; durationMs: number } | null>(null);
   const isMac = window.motusWindow.platform === 'darwin';
   const isWindows = window.motusWindow.platform === 'win32';
+
+  useEffect(() => {
+    if (!xiaoheiEnabled) {
+      registerHomeNavigateHandler(null);
+      return;
+    }
+    registerHomeNavigateHandler(() => {
+      dispatchHistory({ type: 'open', page: { view: 'home' } });
+    });
+    return () => registerHomeNavigateHandler(null);
+  }, [xiaoheiEnabled]);
+
+  useEffect(() => {
+    const scopeKey = `${snapshot?.user?.id ?? 'anon'}:${snapshot?.activeOrganizationId ?? ''}`;
+    setHomePersonalActiveScope(scopeKey);
+  }, [snapshot?.activeOrganizationId, snapshot?.user?.id]);
 
   useEffect(() => {
     if (!meetingEnabled) {
