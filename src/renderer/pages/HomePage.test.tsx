@@ -937,6 +937,11 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     fireEvent.keyDown(window, { code: 'Space', key: ' ' });
     fireEvent.keyUp(window, { code: 'Space', key: ' ' });
     const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+    // Typing pill aligns with PromptComposer: calm border with no spinning CSS beam
+    const typingPill = input.closest('[data-beam]');
+    expect(typingPill).toBeTruthy();
+    expect(typingPill?.hasAttribute('data-active')).toBe(false);
+
     fireEvent.change(input, { target: { value: '帮我看一下生产排产' } });
     fireEvent.submit(input.closest('form')!);
 

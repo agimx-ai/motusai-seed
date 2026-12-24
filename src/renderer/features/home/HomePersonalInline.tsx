@@ -615,12 +615,19 @@ export function HomeComposerBeamPill({
   const beamId = resolvedTheme === 'dark' ? 'home-composer-dark' : 'home-composer-light';
   const isListening = mode === 'voice' && (voiceState === 'starting' || voiceState === 'listening');
   const isTranscribing = mode === 'voice' && voiceState === 'transcribing';
+  // Align with PromptComposer: typing stays calm (no beam), voice uses only WorkbenchVoiceBeam (no duplicate CSS spin),
+  // and CSS border beam activates only while actively thinking/working.
+  const showCssBeam = mode === 'thinking';
 
   const pillContent = (
     <div
       data-beam={beamId}
-      data-active=""
-      className="relative w-full max-w-[560px] rounded-[24px] border border-border/80 bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.1)] dark:bg-[#14171d] dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65)]"
+      {...(showCssBeam ? { 'data-active': '' } : {})}
+      className={`relative w-full max-w-[560px] rounded-[24px] border bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.1)] transition-colors dark:bg-[#14171d] dark:shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65)] ${
+        mode === 'typing'
+          ? 'border-black/[0.1] focus-within:border-black/[0.2] dark:border-white/[0.12] dark:focus-within:border-white/[0.24]'
+          : 'border-border/80'
+      }`}
       style={{ ['--home-composer-radius' as string]: '24px' }}
     >
       <div data-beam-bloom="" aria-hidden="true" />
