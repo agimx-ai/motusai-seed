@@ -79,4 +79,20 @@ describe('userFacingErrorMessage', () => {
       '参数校验失败：datasets.0: Invalid string: must match pattern /^[a-z][a-z0-9_.-]{1,95}$/；datasetProviders.AI_ERP_WH: Invalid key in record 等',
     )
   })
+
+  it('unwraps embedded upstream gateway JSON errors and translates common model gateway errors into product language', () => {
+    expect(
+      userFacingErrorMessage(
+        'Connection error.: { "error": { "message": "Unknown parameter: \'reasoning\'.", "type": "invalid_request_error", "param": "reasoning", "code": "unknown_parameter" } } (validation_error)',
+      ),
+    ).toBe('模型网关不支持参数「reasoning」，请联系管理员在模型配置中调整')
+    expect(
+      userFacingErrorMessage('No configured AI model is available. Configure a model in Seed Settings.'),
+    ).toBe('当前暂未配置可用模型，请前往「设置」或组织后台启用')
+    expect(
+      userFacingErrorMessage(
+        'Upstream failed: {"error":{"message":"Service temporarily overloaded"}} (503)',
+      ),
+    ).toBe('Service temporarily overloaded')
+  })
 })

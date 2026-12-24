@@ -27,32 +27,37 @@ function formatJsonIssueArray(parsed: unknown): string | null {
   return `参数校验失败：${head}${suffix}`;
 }
 
+function extractMessageFromJsonObject(rawJson: string): string | null {
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      message?: unknown;
+      error?: unknown;
+    };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message.trim();
+    }
+    if (
+      parsed.error &&
+      typeof parsed.error === 'object' &&
+      typeof (parsed.error as { message?: unknown }).message === 'string'
+    ) {
+      const nested = (parsed.error as { message: string }).message.trim();
+      if (nested) return nested;
+    }
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error.trim();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function unwrapJsonErrorMessage(text: string): string | null {
   const objMatch = text.match(/^(?:\d{3}(?:\s*:\s*|\s+))?(\{[\s\S]*\})$/);
   if (objMatch?.[1]) {
-    try {
-      const parsed = JSON.parse(objMatch[1]) as {
-        message?: unknown;
-        error?: unknown;
-      };
-      if (typeof parsed.message === 'string' && parsed.message.trim()) {
-        return parsed.message.trim();
-      }
-      if (
-        parsed.error &&
-        typeof parsed.error === 'object' &&
-        typeof (parsed.error as { message?: unknown }).message === 'string'
-      ) {
-        const nested = (parsed.error as { message: string }).message.trim();
-        if (nested) return nested;
-      }
-      if (typeof parsed.error === 'string' && parsed.error.trim()) {
-        return parsed.error.trim();
-      }
-    } catch {
-      return null;
-    }
-    return null;
+    return extractMessageFromJsonObject(objMatch[1]);
   }
 
   const arrMatch = text.match(/^(?:\d{3}(?:\s*:\s*|\s+))?(\[[\s\S]*\])$/);
@@ -63,6 +68,32 @@ function unwrapJsonErrorMessage(text: string): string | null {
       return null;
     }
   }
+
+  // Handle wrapped transport errors such as:
+  // `Connection error.: { "error": { "message": "Unknown parameter: 'reasoning'." } } (validation_error)`
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    const embedded = extractMessageFromJsonObject(text.slice(firstBrace, lastBrace + 1));
+    if (embedded) return embedded;
+  }
+  return null;
+}
+
+function translateKnownModelGatewayError(text: string): string | null {
+  const unknownParam = text.match(/Unknown parameter:\s*['"`]?([a-zA-Z0-9_.-]+)['"`]?/i);
+  if (unknownParam?.[1]) {
+    return `模型网关不支持参数「${unknownParam[1]}」，请联系管理员在模型配置中调整`;
+  }
+  if (/No configured AI model is available/i.test(text)) {
+    return '当前暂未配置可用模型，请前往「设置」或组织后台启用';
+  }
+  if (/incorrect api key|invalid_api_key|invalid api key/i.test(text)) {
+    return '模型 API Key 无效或已过期，请前往「设置」或组织后台更新';
+  }
+  if (/insufficient_quota|exceeded your current quota/i.test(text)) {
+    return '当前模型额度不足，请检查计费余额或切换模型';
+  }
   return null;
 }
 
@@ -72,7 +103,8 @@ export function userFacingErrorMessage(reason: unknown) {
     .replace(/^Error invoking remote method ['"][^'"]+['"]:\s*/i, '')
     .replace(/^Error:\s*/i, '')
     .trim()
-  const readable = unwrapJsonErrorMessage(stripped) ?? stripped
+  const unwrapped = unwrapJsonErrorMessage(stripped) ?? stripped
+  const readable = translateKnownModelGatewayError(unwrapped) ?? unwrapped
   // Only compact, single-sentence feedback drops its final period.
   // Keep paragraphs, longer explanations and internal sentence punctuation intact.
   if (readable.length <= 80 && /[。.]$/.test(readable) && !/[。.!?！？\r\n]/.test(readable.slice(0, -1))) {
