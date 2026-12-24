@@ -59,6 +59,58 @@ function safeParseJsonObject(raw: unknown): Record<string, unknown> {
   }
 }
 
+function mutateOpenAiPayloadOn400(
+  payload: Record<string, unknown>,
+  errorText: string,
+  state: { appliedReasoningNone: boolean },
+): boolean {
+  let mutated = false;
+  const requiresMaxCompletionTokens =
+    /max_completion_tokens|unsupported\s+parameter[^.\n]*max_tokens|['"`]?max_tokens['"`]?\s+is\s+not\s+supported/i.test(
+      errorText,
+    );
+  if (requiresMaxCompletionTokens && payload.max_tokens !== undefined) {
+    payload.max_completion_tokens = payload.max_tokens;
+    delete payload.max_tokens;
+    mutated = true;
+  }
+
+  const requiresReasoningEffortNone =
+    /set\s+['"`]?reasoning_effort['"`]?\s+to\s+['"`]?none['"`]?|function\s+tools?\s+conflict.*reasoning_effort|reasoning_effort.*conflict.*tools?/i.test(
+      errorText,
+    );
+  const mentionsReasoning = /reasoning|thinking/i.test(errorText);
+  if (
+    requiresReasoningEffortNone &&
+    !state.appliedReasoningNone &&
+    payload.reasoning_effort !== 'none'
+  ) {
+    delete payload.reasoning;
+    payload.reasoning_effort = 'none';
+    state.appliedReasoningNone = true;
+    mutated = true;
+  } else if (
+    mentionsReasoning &&
+    !state.appliedReasoningNone &&
+    (payload.reasoning !== undefined || payload.reasoning_effort !== undefined)
+  ) {
+    delete payload.reasoning;
+    delete payload.reasoning_effort;
+    mutated = true;
+  }
+
+  const unsupportedTemperature =
+    /unsupported\s+(?:parameter|value)[^.\n]*temperature|['"`]?temperature['"`]?\s+is\s+not\s+supported|temperature[^.\n]*only.*default/i.test(
+      errorText,
+    );
+  if (unsupportedTemperature && payload.temperature !== undefined) {
+    delete payload.temperature;
+    mutated = true;
+  }
+
+  return mutated;
+}
+
 async function callOpenAiCompatible(
   config: WorkbenchCopilotModelConfig,
   messages: WorkbenchCopilotLlmMessage[],
@@ -151,13 +203,26 @@ async function callOpenAiCompatible(
   }
 
   try {
-    const response = await fetch(endpoint, {
+    const retryState = { appliedReasoningNone: false };
+    let response = await fetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    const text = await response.text();
+    let text = await response.text();
+    for (let attempt = 0; attempt < 4 && !response.ok && response.status === 400; attempt += 1) {
+      if (!mutateOpenAiPayloadOn400(body, text, retryState)) {
+        break;
+      }
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      text = await response.text();
+    }
     if (!response.ok) {
       throw new Error(`OpenAI-compatible upstream failed (${response.status}): ${text.slice(0, 400)}`);
     }
