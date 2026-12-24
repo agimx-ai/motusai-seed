@@ -303,6 +303,17 @@ export function MeetingPage({
               toast.success(t('meeting.deleted'));
               await loadSnapshotAndList(searchQuery);
             }}
+            onBatchDelete={async (ids) => {
+              const results = await Promise.allSettled(ids.map((id) => window.motusSeed.meetingDelete(id)));
+              const deleted = results.filter((res) => res.status === 'fulfilled').length;
+              const failed = results.length - deleted;
+              await loadSnapshotAndList(searchQuery);
+              if (failed === 0) {
+                toast.success(t('meeting.batch.deleted', { count: deleted }));
+              } else {
+                toast.warning(t('meeting.batch.partialFailed', { deleted, failed }));
+              }
+            }}
             onOpenExternalUrl={(url) => {
               void window.motusSeed.meetingOpenExternalUrl(url).catch((err) => toast.error(userFacingErrorMessage(err)));
             }}

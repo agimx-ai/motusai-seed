@@ -1741,6 +1741,17 @@
     "untitled": "Untitled Meeting",
     "deleteConfirm": "Delete “{{title}}”? Transcripts, summaries, and saved audio will be removed.",
     "deleted": "Meeting deleted",
+    "batch": {
+      "selectItem": "Select “{{title}}”",
+      "selectedCount": "{{count}} selected",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "deleteCount": "Delete ({{count}})",
+      "confirmTitle": "Delete {{count}} selected meetings?",
+      "confirmDesc": "Transcripts, AI summaries, and saved audio for these meetings will be removed. This cannot be undone.",
+      "deleted": "Deleted {{count}} meetings",
+      "partialFailed": "Deleted {{deleted}}, {{failed}} failed"
+    },
     "delete": "Delete",
     "cancel": "Cancel",
     "confirm": "Confirm",

@@ -1741,6 +1741,17 @@
     "untitled": "未命名面聊",
     "deleteConfirm": "确定删除「{{title}}」？相关转写记录、总结和本地保留音频将一并移除。",
     "deleted": "已删除面聊记录",
+    "batch": {
+      "selectItem": "选择「{{title}}」",
+      "selectedCount": "已选 {{count}} 项",
+      "selectAll": "全选",
+      "deselectAll": "取消全选",
+      "deleteCount": "删除 ({{count}})",
+      "confirmTitle": "删除选中的 {{count}} 条面聊记录？",
+      "confirmDesc": "所选记录的转写内容、AI 总结和本地保留音频将一并移除，此操作无法撤销。",
+      "deleted": "已删除 {{count}} 条面聊记录",
+      "partialFailed": "已删除 {{deleted}} 条，{{failed}} 条删除失败"
+    },
     "delete": "删除",
     "cancel": "取消",
     "confirm": "确认",
