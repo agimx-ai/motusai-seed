@@ -532,7 +532,7 @@ export function MeetingOverlayApp() {
         </div>
 
         <div
-          className={`absolute inset-y-0 ${anchorClass} flex w-[202px] items-center pl-[14px] pr-[5px] ${
+          className={`absolute inset-y-0 ${anchorClass} flex w-[202px] items-center pr-[5px] ${
             transitionsEnabled ? 'transition-opacity duration-150' : 'transition-none'
           } ${
             isExpanded ? 'opacity-100 delay-75' : 'pointer-events-none opacity-0'
@@ -542,69 +542,98 @@ export function MeetingOverlayApp() {
             type="button"
             onClick={() => void bridge()?.openMain()}
             title={isEn ? 'Open main window' : '打开面聊主窗口'}
-            className={`flex min-w-[46px] shrink-0 flex-col items-start gap-[2.5px] text-left whitespace-nowrap transition-opacity hover:opacity-75 ${
+            className={`flex h-full min-w-0 flex-1 items-center justify-center gap-[10px] text-left whitespace-nowrap transition-opacity hover:opacity-75 ${
               isDragging ? 'cursor-grabbing' : 'cursor-pointer'
             }`}
           >
-            <span className={`text-[10px] leading-tight font-medium ${statusLabelColorClass}`}>{statusLabel}</span>
-            <span
-              data-slot="overlay-duration"
-              className={`leading-none font-semibold tracking-[-0.01em] tabular-nums ${durationColorClass} ${
-                formattedDuration.length > 5 ? 'text-[12px]' : 'text-[13px]'
-              }`}
-            >
-              {formattedDuration}
+            {/* 60fps rAF-driven 9-bar status-colored waveform */}
+            <span className="flex h-[20px] shrink-0 items-center gap-[1px]" aria-hidden="true">
+              {BASE_WAVE_BARS.map((baseH, idx) => (
+                <span
+                  key={idx}
+                  ref={(el) => {
+                    barRefs.current[idx] = el;
+                  }}
+                  className={`w-[2px] rounded-full transition-colors duration-150 ${waveBarColorClass}`}
+                  style={{
+                    height: `${
+                      visualState === 'disconnected'
+                        ? DISCONNECTED_WAVE_BARS[idx]
+                        : visualState === 'paused'
+                          ? PAUSED_WAVE_BARS[idx]
+                          : baseH
+                    }px`,
+                    opacity: waveBarOpacity,
+                  }}
+                />
+              ))}
+            </span>
+
+            <span className="flex flex-col items-start gap-[2px]">
+              <span className={`text-[10px] leading-tight font-medium ${statusLabelColorClass}`}>{statusLabel}</span>
+              <span
+                data-slot="overlay-duration"
+                className={`leading-none font-semibold tracking-[-0.01em] tabular-nums ${durationColorClass} ${
+                  formattedDuration.length > 5 ? 'text-[12px]' : 'text-[13px]'
+                }`}
+              >
+                {formattedDuration}
+              </span>
             </span>
           </button>
 
-          {/* 60fps rAF-driven 9-bar status-colored waveform */}
-          <div className="ml-[6px] flex h-[20px] items-center gap-[1px]" aria-hidden="true">
-            {BASE_WAVE_BARS.map((baseH, idx) => (
-              <span
-                key={idx}
-                ref={(el) => {
-                  barRefs.current[idx] = el;
-                }}
-                className={`w-[2px] rounded-full transition-colors duration-150 ${waveBarColorClass}`}
-                style={{
-                  height: `${
-                    visualState === 'disconnected'
-                      ? DISCONNECTED_WAVE_BARS[idx]
-                      : visualState === 'paused'
-                        ? PAUSED_WAVE_BARS[idx]
-                        : baseH
-                  }px`,
-                  opacity: waveBarOpacity,
-                }}
-              />
-            ))}
-          </div>
-
-          <div className="ml-auto flex items-center gap-[6px]">
+          <div className="flex shrink-0 items-center gap-[6px]">
             <button
               type="button"
               onClick={() => void bridge()?.stop()}
               aria-label={isEn ? 'End meeting' : '结束面聊'}
               title={isEn ? 'End meeting' : '结束面聊'}
-              className={`flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#FFE7E7] text-[#EA5448] transition-colors hover:bg-[#FFDADA] dark:bg-[#422327] dark:text-[#FF6B60] dark:hover:bg-[#522B30] ${
-                isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+              className={`group flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#FFE7E7] text-[#EA5448] transition-[background-color,transform,box-shadow] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-[#422327] dark:text-[#FF6B60] ${
+                isDragging
+                  ? 'cursor-grabbing'
+                  : 'cursor-pointer hover:scale-[1.05] hover:bg-[#FFD4D4] hover:shadow-[0_2px_8px_rgba(234,84,72,0.22)] active:scale-[0.93] motion-reduce:hover:scale-100 motion-reduce:active:scale-100 dark:hover:bg-[#582C32] dark:hover:shadow-[0_2px_8px_rgba(255,107,96,0.24)]'
               }`}
             >
-              <Power size={17} strokeWidth={2.2} />
+              <Power
+                size={17}
+                strokeWidth={2.2}
+                className={
+                  isDragging
+                    ? ''
+                    : 'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.12] group-active:scale-95 motion-reduce:transition-none motion-reduce:group-hover:scale-100'
+                }
+              />
             </button>
             <button
               type="button"
               onClick={() => void (isPaused ? bridge()?.resume() : bridge()?.pause())}
               aria-label={isPaused ? (isEn ? 'Resume' : '继续') : isEn ? 'Pause' : '暂停'}
               title={isPaused ? (isEn ? 'Resume' : '继续') : isEn ? 'Pause' : '暂停'}
-              className={`flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#E7E7E9] text-[#3C3C44] transition-colors hover:bg-[#DCDCE0] dark:bg-[#2E3038] dark:text-[#E4E6EB] dark:hover:bg-[#3A3D47] ${
-                isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+              className={`group flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#E7E7E9] text-[#3C3C44] transition-[background-color,transform,box-shadow] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-[#2E3038] dark:text-[#E4E6EB] ${
+                isDragging
+                  ? 'cursor-grabbing'
+                  : 'cursor-pointer hover:scale-[1.05] hover:bg-[#DADCE0] hover:shadow-[0_2px_8px_rgba(15,23,42,0.1)] active:scale-[0.93] motion-reduce:hover:scale-100 motion-reduce:active:scale-100 dark:hover:bg-[#3C404B] dark:hover:shadow-[0_2px_8px_rgba(0,0,0,0.32)]'
               }`}
             >
               {isPaused ? (
-                <Play size={16} fill="currentColor" />
+                <Play
+                  size={16}
+                  fill="currentColor"
+                  className={
+                    isDragging
+                      ? 'translate-x-[0.5px]'
+                      : 'translate-x-[0.5px] transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-[1.5px] group-hover:scale-[1.12] group-active:scale-95 motion-reduce:transition-none motion-reduce:group-hover:translate-x-[0.5px] motion-reduce:group-hover:scale-100'
+                  }
+                />
               ) : (
-                <span className="flex items-center gap-[4.5px]" aria-hidden="true">
+                <span
+                  className={`flex items-center gap-[4.5px] ${
+                    isDragging
+                      ? ''
+                      : 'transition-[gap,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:gap-[6px] group-hover:scale-[1.08] group-active:scale-95 motion-reduce:transition-none motion-reduce:group-hover:gap-[4.5px] motion-reduce:group-hover:scale-100'
+                  }`}
+                  aria-hidden="true"
+                >
                   <span className="h-[15px] w-[3.5px] rounded-[1.5px] bg-current" />
                   <span className="h-[15px] w-[3.5px] rounded-[1.5px] bg-current" />
                 </span>
