@@ -152,6 +152,20 @@ export type MeetingVoiceprintState = {
 };
 
 export type MeetingOverlayMode = 'pill' | 'ball';
+export type MeetingTranscriptionState = 'idle' | 'connecting' | 'active' | 'reconnecting' | 'unavailable';
+export type MeetingOverlayVisualState = 'recording' | 'paused' | 'reconnecting' | 'disconnected';
+
+export function resolveMeetingOverlayVisualState(
+  status: MeetingStatus,
+  transcriptionState: MeetingTranscriptionState,
+): MeetingOverlayVisualState {
+  if (status === 'paused') return 'paused';
+  if (status === 'recording') {
+    if (transcriptionState === 'unavailable') return 'disconnected';
+    if (transcriptionState === 'reconnecting') return 'reconnecting';
+  }
+  return 'recording';
+}
 
 export type MeetingOverlayState = {
   visible: boolean;
@@ -162,6 +176,7 @@ export type MeetingOverlayState = {
   meetingId: string | null;
   title: string;
   status: MeetingStatus;
+  transcriptionState: MeetingTranscriptionState;
   source: MeetingSource;
   durationMs: number;
   audioLevel: number;
@@ -174,7 +189,7 @@ export type MeetingLiveSnapshot = {
   partialSpeakerIndex: number;
   audioLevel: number;
   waveformPeaks: number[];
-  transcriptionState: 'idle' | 'connecting' | 'active' | 'reconnecting' | 'unavailable';
+  transcriptionState: MeetingTranscriptionState;
   lowDiskWarning: boolean;
   summarizing: boolean;
   overlay: MeetingOverlayState;

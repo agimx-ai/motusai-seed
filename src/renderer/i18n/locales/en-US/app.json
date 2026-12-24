@@ -1770,6 +1770,8 @@
       "jumpToLatest": "Jump to latest",
       "followPlayback": "Back to playing",
       "lowDiskWarning": "Low disk space detected. Original audio recording may be incomplete.",
+      "reconnectingWarning": "Live transcription disconnected. Reconnecting…",
+      "disconnectedWarning": "Live transcription is disconnected. Local audio recording continues and will reconnect once online.",
       "speakerSuggestion": "Detected {{name}} may be Speaker {{index}}",
       "renameSpeaker": "Rename speaker",
       "bindOrgMember": "Assign org member",

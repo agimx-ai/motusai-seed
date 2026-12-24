@@ -22,7 +22,7 @@ const TINGWU_PACKET_BYTES = (TINGWU_SAMPLE_RATE * 2) / 10; // 100ms 16-bit mono 
 const LOW_DISK_MIN_BYTES = 64 * 1024 * 1024;
 const WS_CONNECT_TIMEOUT_MS = 12_000;
 const WS_FINISH_TIMEOUT_MS = 12_000;
-const WS_HEARTBEAT_MS = 15_000;
+const WS_HEARTBEAT_MS = 8_000;
 const IMPORT_CHUNK_SECONDS = 20;
 
 type DecodedAudio = { channelData: Float32Array[]; sampleRate: number };
@@ -317,6 +317,7 @@ export class MeetingTranscriptionSession {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private mixTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private awaitingPong = false;
   private pumpTask: Promise<void> | null = null;
   private events = new EventEmitter();
   private seenSentenceIndexes = new Set<number>();
@@ -380,6 +381,10 @@ export class MeetingTranscriptionSession {
     if (this.paused || this.ending || this.closed) return;
     this.paused = true;
     this.pausedAt = Date.now();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     await this.deps.audioService.invoke({ operation: 'stream.pause', session_id: this.streamSessionId }, BUILTIN_RECORDING_PLUGIN_ID);
     await this.stopTingwuStream().catch(() => undefined);
     this.closeSocketOnly();
@@ -588,8 +593,14 @@ export class MeetingTranscriptionSession {
       });
     });
 
+    socket.on('pong', () => {
+      if (this.socket !== socket) return;
+      this.awaitingPong = false;
+    });
+
     socket.on('message', (data, binary) => {
       if (binary || this.socket !== socket) return;
+      this.awaitingPong = false;
       try {
         this.handleTingwuEvent(JSON.parse(data.toString('utf8')) as TingwuEvent);
       } catch {
@@ -624,6 +635,7 @@ export class MeetingTranscriptionSession {
       this.reconnectTimer = null;
       if (this.ending || this.paused || this.closed) return;
       void this.openTingwuConnection().catch(() => {
+        if (this.ending || this.paused || this.closed) return;
         this.callbacks.onStateChange('unavailable');
         this.scheduleReconnect();
       });
@@ -715,10 +727,16 @@ export class MeetingTranscriptionSession {
 
   private startHeartbeat(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.awaitingPong = false;
     this.heartbeatTimer = setInterval(() => {
-      if (this.socket && this.socket.readyState === WebSocket.OPEN && this.relayStarted) {
-        this.socket.ping();
+      if (!this.socket || this.socket.readyState !== WebSocket.OPEN || !this.relayStarted) return;
+      if (this.awaitingPong) {
+        // Silent network drop (half-open TCP socket): terminate immediately so reconnect/disconnect state updates.
+        this.socket.terminate();
+        return;
       }
+      this.awaitingPong = true;
+      this.socket.ping();
     }, WS_HEARTBEAT_MS);
     this.heartbeatTimer.unref?.();
   }
@@ -758,6 +776,7 @@ export class MeetingTranscriptionSession {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    this.awaitingPong = false;
     this.relayStarted = false;
     if (this.socket) {
       this.socket.removeAllListeners();

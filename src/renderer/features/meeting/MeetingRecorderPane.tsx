@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Square,
+  WifiOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -27,6 +28,7 @@ import type {
   MeetingLanguage,
   MeetingSource,
   MeetingSpeakerSuggestion,
+  MeetingTranscriptionState,
   MeetingTranslationLanguage,
   OrgVoiceprintMember,
 } from '../../../shared/meeting';
@@ -53,6 +55,7 @@ type MeetingRecorderPaneProps = {
   partialSpeakerIndex: number;
   audioLevelRef: RefObject<number>;
   initialWaveformPeaks?: number[];
+  transcriptionState?: MeetingTranscriptionState;
   lowDiskWarning: boolean;
   orgMembers: OrgVoiceprintMember[];
   audioUrl: string | null;
@@ -75,6 +78,7 @@ export function MeetingRecorderPane({
   partialSpeakerIndex,
   audioLevelRef,
   initialWaveformPeaks,
+  transcriptionState = 'idle',
   lowDiskWarning,
   orgMembers,
   audioUrl,
@@ -327,17 +331,32 @@ export function MeetingRecorderPane({
           )}
         </div>
 
-        {(lowDiskWarning || meeting.error_message) && (
+        {(lowDiskWarning ||
+          meeting.error_message ||
+          (meeting.status === 'recording' &&
+            (transcriptionState === 'reconnecting' || transcriptionState === 'unavailable'))) && (
           <div className="mt-2.5 grid gap-1.5">
+            {meeting.status === 'recording' && transcriptionState === 'reconnecting' && (
+              <div className="flex items-center gap-2 rounded-xl bg-amber-500/12 px-3 py-1.5 text-[12px] text-amber-800 dark:text-amber-300">
+                <WifiOff size={14} className="shrink-0" />
+                <span>{t('meeting.stream.reconnectingWarning')}</span>
+              </div>
+            )}
+            {meeting.status === 'recording' && transcriptionState === 'unavailable' && (
+              <div className="flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-700 dark:text-rose-300">
+                <WifiOff size={14} className="shrink-0" />
+                <span>{t('meeting.stream.disconnectedWarning')}</span>
+              </div>
+            )}
             {lowDiskWarning && (
               <div className="flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-700 dark:text-rose-300">
-                <AlertTriangle size={14} />
+                <AlertTriangle size={14} className="shrink-0" />
                 <span>{t('meeting.stream.lowDiskWarning')}</span>
               </div>
             )}
             {meeting.error_message && (
               <div className="flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-700 dark:text-rose-300">
-                <AlertTriangle size={14} />
+                <AlertTriangle size={14} className="shrink-0" />
                 <span>{meeting.error_message}</span>
               </div>
             )}

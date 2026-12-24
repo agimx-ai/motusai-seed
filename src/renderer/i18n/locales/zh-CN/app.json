@@ -1770,6 +1770,8 @@
       "jumpToLatest": "回到最新位置",
       "followPlayback": "回到播放位置",
       "lowDiskWarning": "磁盘剩余空间不足，原音音频可能无法完整保留。",
+      "reconnectingWarning": "实时转写连接中断，正在自动重连…",
+      "disconnectedWarning": "实时转写已断开，本地录音仍在继续，恢复网络后将自动重连。",
       "speakerSuggestion": "识别到 {{name}} 可能是说话人 {{index}}",
       "renameSpeaker": "修改说话人名称",
       "bindOrgMember": "绑定组织成员",

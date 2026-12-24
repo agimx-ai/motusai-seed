@@ -489,6 +489,7 @@ export class MeetingManager {
           meetingId: null,
           title: '',
           status: 'idle',
+          transcriptionState: 'idle',
           durationMs: 0,
           audioLevel: 0,
         });
@@ -506,6 +507,7 @@ export class MeetingManager {
       meetingId: active!.id,
       title: active!.title,
       status: active!.status,
+      transcriptionState: this.transcriptionState,
       source: active!.source,
       durationMs,
       audioLevel: this.audioLevel,
@@ -827,6 +829,16 @@ export class MeetingManager {
           },
           onStateChange: (state) => {
             this.transcriptionState = state;
+            if (state === 'active' && this.activeMeetingId === record.id) {
+              const current = this.meetingStore.getRecord(record.id);
+              if (current?.error_message) {
+                this.meetingStore.update(record.id, { error_message: null });
+              }
+            }
+            if (this.activeMeetingId === record.id) {
+              this.overlayWindow.updateState({ transcriptionState: state });
+              this.broadcastOverlay();
+            }
             this.broadcastLive();
           },
           onAudioLevel: (level) => {
@@ -1557,6 +1569,7 @@ export class MeetingManager {
       readyPrompt: true,
       ...this.resolveAppearance(),
       status: 'idle',
+      transcriptionState: 'idle',
       title: this.deps.getLocale() === 'en-US' ? 'Ready for Meeting' : '准备面聊',
     });
     this.broadcastOverlay();
@@ -1612,6 +1625,7 @@ export class MeetingManager {
             meetingId: active.meeting.id,
             title: active.meeting.title,
             status: active.meeting.status,
+            transcriptionState: this.transcriptionState,
             source: active.meeting.source,
             durationMs: this.activeSession?.elapsedMs() ?? active.meeting.duration_ms,
             audioLevel: this.audioLevel,
@@ -1639,6 +1653,7 @@ export class MeetingManager {
           meetingId: detail.meeting.id,
           title: detail.meeting.title,
           status: detail.meeting.status,
+          transcriptionState: this.transcriptionState,
           source: detail.meeting.source,
           durationMs: detail.meeting.duration_ms,
           audioLevel: 0,

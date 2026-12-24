@@ -30,6 +30,7 @@ export class MeetingOverlayWindow {
     meetingId: null,
     title: '',
     status: 'idle',
+    transcriptionState: 'idle',
     source: 'microphone',
     durationMs: 0,
     audioLevel: 0,

@@ -321,6 +321,7 @@ export function MeetingPage({
             partialSpeakerIndex={partialSpeakerIndex}
             audioLevelRef={audioLevelRef}
             initialWaveformPeaks={isViewingActive ? (liveSnapshot?.waveformPeaks ?? []) : []}
+            transcriptionState={isViewingActive ? (liveSnapshot?.transcriptionState ?? 'idle') : 'idle'}
             lowDiskWarning={lowDisk}
             orgMembers={voiceprint.members}
             audioUrl={audioUrl}

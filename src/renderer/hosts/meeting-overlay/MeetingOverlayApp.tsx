@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Play, Power, X } from 'lucide-react';
-import type { MeetingOverlayState } from '../../../shared/meeting';
+import {
+  resolveMeetingOverlayVisualState,
+  type MeetingOverlayState,
+  type MeetingOverlayVisualState,
+} from '../../../shared/meeting';
 
 type OverlayBridge = {
   getState: () => Promise<MeetingOverlayState>;
@@ -27,6 +31,7 @@ const defaultState: MeetingOverlayState = {
   meetingId: null,
   title: '',
   status: 'idle',
+  transcriptionState: 'idle',
   source: 'microphone',
   durationMs: 0,
   audioLevel: 0,
@@ -36,35 +41,70 @@ const defaultState: MeetingOverlayState = {
 const dragRegionStyle = { WebkitAppRegion: 'drag' } as CSSProperties;
 const noDragRegionStyle = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 
-function SeedBubbleIcon({ className }: { className?: string }) {
+const BUBBLE_GRADIENTS: Record<MeetingOverlayVisualState, readonly [string, string, string]> = {
+  recording: ['#4594FF', '#4D9CFF', '#5CA6FF'],
+  paused: ['#8F96A3', '#9CA3AF', '#ACB2BD'],
+  reconnecting: ['#ED9008', '#F59E0B', '#FBBF24'],
+  disconnected: ['#E04347', '#EF4F53', '#F56565'],
+};
+
+function SeedBubbleIcon({
+  variant = 'recording',
+  className,
+}: {
+  variant?: MeetingOverlayVisualState;
+  className?: string;
+}) {
+  const [c0, c1, c2] = BUBBLE_GRADIENTS[variant];
+  const gradId = `seedBubbleGrad-${variant}`;
   return (
-    <svg width="23" height="23.5" viewBox="0 0 23 23.5" fill="none" aria-hidden="true" className={className}>
-      <defs>
-        <linearGradient id="seedBubbleGrad" x1="0" y1="0" x2="23" y2="19.5" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#4594FF" />
-          <stop offset="50%" stopColor="#4D9CFF" />
-          <stop offset="100%" stopColor="#5CA6FF" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M3.8 0H19.2A3.8 3.8 0 0 1 23 3.8V15.7A3.8 3.8 0 0 1 19.2 19.5H10.7L6.9 23.05C6.55 23.4 6.0 23.15 6.0 22.65V19.5H3.8A3.8 3.8 0 0 1 0 15.7V3.8A3.8 3.8 0 0 1 3.8 0Z"
-        fill="url(#seedBubbleGrad)"
-      />
-      <path
-        d="M11.6 0L8.95 11.15Q8.75 12.05 9.65 12.05H11.75V19.5"
-        stroke="white"
-        strokeWidth="1.25"
-        strokeLinecap="butt"
-        strokeLinejoin="round"
-      />
-      <circle cx="15.6" cy="7.3" r="1.45" fill="white" />
-    </svg>
+    <span className={`relative inline-flex items-center justify-center ${className ?? ''}`}>
+      <svg
+        width="23"
+        height="23.5"
+        viewBox="0 0 23 23.5"
+        fill="none"
+        aria-hidden="true"
+        className={variant === 'reconnecting' ? 'animate-pulse motion-reduce:animate-none' : undefined}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="23" y2="19.5" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={c0} />
+            <stop offset="50%" stopColor={c1} />
+            <stop offset="100%" stopColor={c2} />
+          </linearGradient>
+        </defs>
+        <path
+          d="M3.8 0H19.2A3.8 3.8 0 0 1 23 3.8V15.7A3.8 3.8 0 0 1 19.2 19.5H10.7L6.9 23.05C6.55 23.4 6.0 23.15 6.0 22.65V19.5H3.8A3.8 3.8 0 0 1 0 15.7V3.8A3.8 3.8 0 0 1 3.8 0Z"
+          fill={`url(#${gradId})`}
+        />
+        <path
+          d="M11.6 0L8.95 11.15Q8.75 12.05 9.65 12.05H11.75V19.5"
+          stroke="white"
+          strokeWidth="1.25"
+          strokeLinecap="butt"
+          strokeLinejoin="round"
+        />
+        <circle cx="15.6" cy="7.3" r="1.45" fill="white" />
+      </svg>
+      {variant === 'disconnected' && (
+        <span
+          aria-hidden="true"
+          className="absolute -right-[5px] -bottom-[2px] flex h-[13px] w-[13px] items-center justify-center rounded-full border-[1.5px] border-white bg-[#DC2626] text-white shadow-[0_1px_2px_rgba(0,0,0,0.2)] dark:border-[#1E1F24] dark:bg-[#EF4444]"
+        >
+          <svg width="7" height="7" viewBox="0 0 8 8" fill="none">
+            <path d="M1.8 1.8L6.2 6.2M6.2 1.8L1.8 6.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          </svg>
+        </span>
+      )}
+    </span>
   );
 }
 
 const BASE_WAVE_BARS = [2, 2, 6, 14, 2, 14, 6, 2, 2] as const;
 const REST_WAVE_BARS = [2, 2, 4.5, 9.5, 2, 9.5, 4.5, 2, 2] as const;
 const PAUSED_WAVE_BARS = [2, 2, 4, 8, 2, 8, 4, 2, 2] as const;
+const DISCONNECTED_WAVE_BARS = [2, 2, 2.5, 3, 2, 3, 2.5, 2, 2] as const;
 
 export function MeetingOverlayApp() {
   const [state, setState] = useState<MeetingOverlayState>(defaultState);
@@ -118,11 +158,20 @@ export function MeetingOverlayApp() {
     };
   }, [state.visible]);
 
+  const visualState = resolveMeetingOverlayVisualState(state.status, state.transcriptionState ?? 'idle');
+
   useEffect(() => {
-    if (state.status !== 'recording') {
+    if (visualState === 'paused') {
       for (let i = 0; i < PAUSED_WAVE_BARS.length; i += 1) {
         const el = barRefs.current[i];
         if (el) el.style.height = `${PAUSED_WAVE_BARS[i]}px`;
+      }
+      return;
+    }
+    if (visualState === 'disconnected') {
+      for (let i = 0; i < DISCONNECTED_WAVE_BARS.length; i += 1) {
+        const el = barRefs.current[i];
+        if (el) el.style.height = `${DISCONNECTED_WAVE_BARS[i]}px`;
       }
       return;
     }
@@ -131,10 +180,23 @@ export function MeetingOverlayApp() {
     let smoothed = Math.max(0, Math.min(1, levelRef.current));
 
     const frame = (now: number) => {
+      const t = now * 0.008;
+
+      if (visualState === 'reconnecting') {
+        for (let idx = 0; idx < BASE_WAVE_BARS.length; idx += 1) {
+          const el = barRefs.current[idx];
+          if (!el) continue;
+          const wave = 0.5 + 0.5 * Math.sin(t * 0.7 - idx * 0.6);
+          const h = PAUSED_WAVE_BARS[idx]! * 0.75 + wave * (idx === 3 || idx === 5 ? 3.5 : 1.5);
+          el.style.height = `${Math.max(2, Math.min(12, h)).toFixed(1)}px`;
+        }
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+
       const raw = Math.max(0, Math.min(1, levelRef.current));
       const alpha = raw > smoothed ? 0.38 : 0.12;
       smoothed += (raw - smoothed) * alpha;
-      const t = now * 0.008;
 
       for (let idx = 0; idx < BASE_WAVE_BARS.length; idx += 1) {
         const el = barRefs.current[idx];
@@ -169,16 +231,83 @@ export function MeetingOverlayApp() {
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [state.status]);
+  }, [visualState]);
 
   const isEn = state.locale === 'en-US';
-  const isPaused = state.status === 'paused';
+  const isPaused = visualState === 'paused';
   const isRight = state.dockSide !== 'left';
   const isExpanded = state.mode === 'pill';
   const anchorClass = isRight ? 'right-0' : 'left-0';
   const outerClass = `flex h-screen w-screen items-center px-[24px] bg-transparent ${
     isRight ? 'justify-end' : 'justify-start'
   }`;
+
+  const capsuleBorderClass =
+    visualState === 'disconnected'
+      ? 'border-[#F2746C]/85 dark:border-[#FF6B60]/55'
+      : visualState === 'reconnecting'
+        ? 'border-[#F3B65B]/80 dark:border-[#F59E0B]/45'
+        : 'border-[#CECFD1] dark:border-white/14';
+
+  const ballShadowClass =
+    visualState === 'disconnected'
+      ? 'shadow-[0_0_0_3px_rgba(234,84,72,0.24),0_4px_12px_rgba(234,84,72,0.18)] dark:shadow-[0_0_0_3px_rgba(255,107,96,0.34),0_4px_12px_rgba(0,0,0,0.48)]'
+      : visualState === 'reconnecting'
+        ? 'shadow-[0_0_0_3px_rgba(245,158,11,0.22),0_4px_12px_rgba(15,23,42,0.14)] dark:shadow-[0_0_0_3px_rgba(251,191,36,0.28),0_4px_12px_rgba(0,0,0,0.45)]'
+        : visualState === 'paused'
+          ? 'shadow-[0_4px_12px_rgba(15,23,42,0.12),0_1px_3px_rgba(15,23,42,0.06)] dark:shadow-[0_4px_12px_rgba(0,0,0,0.42)]'
+          : 'shadow-[0_0_0_3px_rgba(55,120,255,0.14),0_4px_12px_rgba(15,23,42,0.14)] dark:shadow-[0_0_0_3px_rgba(82,156,255,0.22),0_4px_12px_rgba(0,0,0,0.42)]';
+
+  const statusLabel =
+    visualState === 'paused'
+      ? isEn
+        ? 'Paused'
+        : '已暂停'
+      : visualState === 'reconnecting'
+        ? isEn
+          ? 'Retrying'
+          : '重连中'
+        : visualState === 'disconnected'
+          ? isEn
+            ? 'Offline'
+            : '已断开'
+          : isEn
+            ? 'Meeting'
+            : '面聊中';
+
+  const statusLabelColorClass =
+    visualState === 'disconnected'
+      ? 'text-[#DC2626] dark:text-[#FF6B60]'
+      : visualState === 'reconnecting'
+        ? 'text-[#C27803] dark:text-[#FBBF24]'
+        : visualState === 'paused'
+          ? 'text-[#646975] dark:text-[#A4AAB6]'
+          : 'text-[#111111] dark:text-[#F4F4F6]';
+
+  const waveBarColorClass =
+    visualState === 'disconnected'
+      ? 'bg-[#EF4444] dark:bg-[#FF6B60]'
+      : visualState === 'reconnecting'
+        ? 'bg-[#F59E0B] dark:bg-[#FBBF24]'
+        : visualState === 'paused'
+          ? 'bg-[#9CA3AF] dark:bg-[#7A808D]'
+          : 'bg-[#3B8BFF] dark:bg-[#5BA0FF]';
+
+  const waveBarOpacity =
+    visualState === 'disconnected' ? 0.35 : visualState === 'reconnecting' ? 0.6 : visualState === 'paused' ? 0.45 : 1;
+
+  const overlayTitle =
+    visualState === 'disconnected'
+      ? isEn
+        ? 'Live transcription disconnected · Click to open Seed'
+        : '实时转写已断开 · 点击打开主窗口查看'
+      : visualState === 'reconnecting'
+        ? isEn
+          ? 'Reconnecting live transcription…'
+          : '实时转写重连中…'
+        : isEn
+          ? 'Hover to expand · Drag to move · Double-click to open Seed'
+          : '悬停展开 · 拖拽移动 · 双击打开主窗口';
 
   if (state.readyPrompt && state.status === 'idle') {
     return (
@@ -194,7 +323,7 @@ export function MeetingOverlayApp() {
             aria-label={isEn ? 'Open main window' : '打开主窗口'}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-80"
           >
-            <SeedBubbleIcon />
+            <SeedBubbleIcon variant="recording" />
           </button>
           <div style={noDragRegionStyle} className="flex items-center gap-1.5">
             <button
@@ -221,15 +350,16 @@ export function MeetingOverlayApp() {
   return (
     <div className={outerClass}>
       <div
+        data-visual-state={visualState}
         style={dragRegionStyle}
         onDoubleClick={() => void bridge()?.openMain()}
-        title={isEn ? 'Hover to expand · Drag to move · Double-click to open Seed' : '悬停展开 · 拖拽移动 · 双击打开主窗口'}
-        className={`relative flex h-[56px] items-center overflow-hidden rounded-full border border-[#CECFD1] bg-white dark:border-white/14 dark:bg-[#1E1F24] ${
-          transitionsEnabled ? 'transition-[width,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]' : 'transition-none'
+        title={overlayTitle}
+        className={`relative flex h-[56px] items-center overflow-hidden rounded-full border bg-white dark:bg-[#1E1F24] ${capsuleBorderClass} ${
+          transitionsEnabled ? 'transition-[width,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]' : 'transition-none'
         } ${
           isExpanded
             ? 'w-[204px] shadow-[0_4px_12px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_12px_rgba(0,0,0,0.45),0_1px_3px_rgba(0,0,0,0.28)]'
-            : 'w-[56px] cursor-grab shadow-[0_0_0_3px_rgba(55,120,255,0.14),0_4px_12px_rgba(15,23,42,0.14)] active:cursor-grabbing dark:shadow-[0_0_0_3px_rgba(82,156,255,0.22),0_4px_12px_rgba(0,0,0,0.42)]'
+            : `w-[56px] cursor-grab active:cursor-grabbing ${ballShadowClass}`
         }`}
       >
         <div
@@ -239,7 +369,7 @@ export function MeetingOverlayApp() {
             isExpanded ? 'pointer-events-none opacity-0 scale-75' : 'opacity-100 scale-100'
           }`}
         >
-          <SeedBubbleIcon className="translate-y-[1.5px]" />
+          <SeedBubbleIcon variant={visualState} className="translate-y-[1.5px]" />
         </div>
 
         <div
@@ -254,14 +384,14 @@ export function MeetingOverlayApp() {
             style={noDragRegionStyle}
             onClick={() => void bridge()?.openMain()}
             title={isEn ? 'Open main window' : '打开面聊主窗口'}
-            className={`min-w-0 shrink-0 leading-none font-medium whitespace-nowrap text-[#111111] transition-opacity hover:opacity-75 dark:text-[#F4F4F6] ${
-              isEn ? 'text-[12px]' : 'text-[13px]'
+            className={`min-w-0 shrink-0 leading-none font-medium whitespace-nowrap transition-opacity hover:opacity-75 ${statusLabelColorClass} ${
+              isEn ? 'text-[11.5px]' : 'text-[13px]'
             }`}
           >
-            {isPaused ? (isEn ? 'Paused' : '已暂停') : isEn ? 'Meeting' : '面聊中'}
+            {statusLabel}
           </button>
 
-          {/* 60fps rAF-driven 9-bar blue waveform */}
+          {/* 60fps rAF-driven 9-bar status-colored waveform */}
           <div className="ml-[10px] flex h-[20px] items-center gap-[1px]" aria-hidden="true">
             {BASE_WAVE_BARS.map((baseH, idx) => (
               <span
@@ -269,8 +399,17 @@ export function MeetingOverlayApp() {
                 ref={(el) => {
                   barRefs.current[idx] = el;
                 }}
-                className="w-[2px] rounded-full bg-[#3B8BFF] dark:bg-[#5BA0FF]"
-                style={{ height: `${isPaused ? PAUSED_WAVE_BARS[idx] : baseH}px`, opacity: isPaused ? 0.45 : 1 }}
+                className={`w-[2px] rounded-full transition-colors duration-150 ${waveBarColorClass}`}
+                style={{
+                  height: `${
+                    visualState === 'disconnected'
+                      ? DISCONNECTED_WAVE_BARS[idx]
+                      : visualState === 'paused'
+                        ? PAUSED_WAVE_BARS[idx]
+                        : baseH
+                  }px`,
+                  opacity: waveBarOpacity,
+                }}
               />
             ))}
           </div>
