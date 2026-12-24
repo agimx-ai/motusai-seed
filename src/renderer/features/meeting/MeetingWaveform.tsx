@@ -132,9 +132,8 @@ export function MeetingLiveWaveformCanvas({
       const { width, height } = sizeRef.current;
       const dark = isDarkMode();
       const barColor = dark ? 'rgba(255, 255, 255, 0.72)' : 'rgba(24, 24, 27, 0.62)';
-      const cursorColor = dark ? '#F4F4F5' : '#18181B';
       const centerY = height / 2;
-      const headX = width - 4;
+      const headX = width - BAR_WIDTH;
       const maxBars = Math.ceil(headX / BAR_STEP) + 2;
 
       let scrollOffset = 0;
@@ -172,7 +171,7 @@ export function MeetingLiveWaveformCanvas({
       const fadeSpan = Math.min(72, width * 0.16);
       for (let i = 0; i < peaks.length; i += 1) {
         const fromRight = peaks.length - 1 - i;
-        const x = headX - 5 - fromRight * BAR_STEP - scrollOffset;
+        const x = headX - fromRight * BAR_STEP - scrollOffset;
         if (x + BAR_WIDTH < 0) continue;
         const amp = Math.max(0.07, Math.min(1, peaks[i]!));
         const barH = Math.max(2.5, amp * maxBarHeight);
@@ -182,10 +181,6 @@ export function MeetingLiveWaveformCanvas({
         drawRoundedBar(ctx, x, centerY - barH / 2, BAR_WIDTH, barH, BAR_RADIUS);
       }
 
-      // Live head cursor pinned to the right edge
-      ctx.globalAlpha = paused ? 0.4 : 0.95;
-      ctx.fillStyle = cursorColor;
-      drawRoundedBar(ctx, headX, 5, 2, height - 10, 1);
       ctx.restore();
 
       if (active && !paused) {
