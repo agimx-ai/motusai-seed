@@ -114,6 +114,7 @@ import {
 import {
   formatInlineDatasetPlainText,
   parseInlinePromptTokens,
+  type InlinePromptEntity,
 } from '../features/workbench/workbench-mentions';
 
 function snapshotWorkmateAnchor(el: HTMLElement | null): LiquidGlassAnchor | null {
@@ -1477,7 +1478,7 @@ export function WorkmatePage({
   );
 
   const getMentionEntityTooltip = useCallback(
-    (kind: 'dataset' | 'workbench' | 'user', id: string) => {
+    (kind: InlinePromptEntity['kind'], id: string) => {
       const candidate = mentionCandidates.find((c) => c.kind === kind && c.id === id);
       if (!candidate) return undefined;
       return candidate.orgName ? `${candidate.label} · ${candidate.orgName}` : candidate.label;
