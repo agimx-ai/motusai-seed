@@ -12234,6 +12234,18 @@ export class SeedRuntime {
     this.meetingManager.dismissOverlayReadyPrompt();
   }
 
+  meetingOverlayStartDrag(deltaX: number, deltaY: number): void {
+    this.meetingManager.overlayWindow.startDrag(deltaX, deltaY);
+  }
+
+  meetingOverlayMoveDrag(): void {
+    this.meetingManager.overlayWindow.moveDrag();
+  }
+
+  meetingOverlayEndDrag(): void {
+    this.meetingManager.overlayWindow.endDrag();
+  }
+
   isMeetingOverlayHandlingPointer(): boolean {
     return this.meetingManager.overlayWindow.isCursorInsideOverlay();
   }

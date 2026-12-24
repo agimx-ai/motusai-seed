@@ -12,6 +12,9 @@ export type MeetingOverlayApi = {
   setMode(mode: MeetingOverlayMode): Promise<void>;
   openMain(): Promise<void>;
   dismissReady(): Promise<void>;
+  startDrag(deltaX: number, deltaY: number): void;
+  moveDrag(): void;
+  endDrag(): void;
 };
 
 const api: MeetingOverlayApi = {
@@ -33,6 +36,9 @@ const api: MeetingOverlayApi = {
   setMode: (mode) => ipcRenderer.invoke('seed:meeting-overlay:set-mode', mode),
   openMain: () => ipcRenderer.invoke('seed:meeting-overlay:open-main'),
   dismissReady: () => ipcRenderer.invoke('seed:meeting-overlay:dismiss-ready'),
+  startDrag: (deltaX, deltaY) => ipcRenderer.send('seed:meeting-overlay:drag-start', { deltaX, deltaY }),
+  moveDrag: () => ipcRenderer.send('seed:meeting-overlay:drag-move'),
+  endDrag: () => ipcRenderer.send('seed:meeting-overlay:drag-end'),
 };
 
 contextBridge.exposeInMainWorld('meetingOverlay', api);

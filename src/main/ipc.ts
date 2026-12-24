@@ -33,7 +33,7 @@ const usageRecordsQuerySchema = z
   })
   .optional();
 
-function assertTrustedSender(event: Electron.IpcMainInvokeEvent) {
+function assertTrustedSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
   if (event.senderFrame !== event.sender.mainFrame) throw new Error('拒绝来自子页面的 IPC 请求。');
   const url = event.senderFrame?.url || '';
   const trusted =
@@ -1120,6 +1120,40 @@ export function registerIpc(runtime: SeedRuntime) {
   );
   handle('seed:meeting-overlay:open-main', () => runtime.meetingShowMainWindow());
   handle('seed:meeting-overlay:dismiss-ready', () => runtime.meetingOverlayDismissReady());
+  const overlayDragDeltaSchema = z
+    .object({
+      deltaX: z.number().finite().min(-500).max(500),
+      deltaY: z.number().finite().min(-500).max(500),
+    })
+    .optional();
+  const onOverlayDragStart = (event: Electron.IpcMainEvent, raw?: unknown) => {
+    try {
+      assertTrustedSender(event);
+      const parsed = overlayDragDeltaSchema.parse(raw);
+      runtime.meetingOverlayStartDrag(parsed?.deltaX ?? 0, parsed?.deltaY ?? 0);
+    } catch {
+      // ignore untrusted or malformed drag events
+    }
+  };
+  const onOverlayDragMove = (event: Electron.IpcMainEvent) => {
+    try {
+      assertTrustedSender(event);
+      runtime.meetingOverlayMoveDrag();
+    } catch {
+      // ignore untrusted drag events
+    }
+  };
+  const onOverlayDragEnd = (event: Electron.IpcMainEvent) => {
+    try {
+      assertTrustedSender(event);
+      runtime.meetingOverlayEndDrag();
+    } catch {
+      // ignore untrusted drag events
+    }
+  };
+  ipcMain.on('seed:meeting-overlay:drag-start', onOverlayDragStart);
+  ipcMain.on('seed:meeting-overlay:drag-move', onOverlayDragMove);
+  ipcMain.on('seed:meeting-overlay:drag-end', onOverlayDragEnd);
   handle(ipcChannels.listOrphanedPluginData, () => runtime.listOrphanedPluginData());
   handle(ipcChannels.resetOrphanedPluginData, (_event, ids) =>
     runtime.resetOrphanedPluginData(z.array(pluginIdSchema).max(500).parse(ids)),
@@ -1189,5 +1223,8 @@ export function registerIpc(runtime: SeedRuntime) {
     ]) {
       ipcMain.removeHandler(overlayChannel);
     }
+    ipcMain.removeListener('seed:meeting-overlay:drag-start', onOverlayDragStart);
+    ipcMain.removeListener('seed:meeting-overlay:drag-move', onOverlayDragMove);
+    ipcMain.removeListener('seed:meeting-overlay:drag-end', onOverlayDragEnd);
   });
 }

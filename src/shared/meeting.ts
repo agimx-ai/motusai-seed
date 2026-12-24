@@ -132,9 +132,16 @@ export type MeetingDetail = {
   suggestions: MeetingSpeakerSuggestion[];
 };
 
+export type MeetingOverlayPosition = {
+  x: number;
+  y: number;
+  dockSide: 'left' | 'right';
+};
+
 export type MeetingSettings = {
   preferredExportTarget: string;
   defaultSource: MeetingSource;
+  overlayPosition?: MeetingOverlayPosition | null;
 };
 
 export type OrgVoiceprintMember = {

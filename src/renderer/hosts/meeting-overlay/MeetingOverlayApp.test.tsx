@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   resolveMeetingOverlayVisualState,
@@ -97,5 +97,89 @@ describe('MeetingOverlayApp 4-state indicator', () => {
       listener?.(baseOverlayState({ locale: 'en-US', transcriptionState: 'unavailable' }));
     });
     expect(screen.getByText('Offline')).toBeTruthy();
+  });
+
+  it('drags from anywhere including buttons when pointer moves past threshold and suppresses accidental button clicks', async () => {
+    const pause = vi.fn(async () => undefined);
+    const startDrag = vi.fn();
+    const moveDrag = vi.fn();
+    const endDrag = vi.fn();
+    const initial = baseOverlayState();
+
+    (window as unknown as { meetingOverlay: unknown }).meetingOverlay = {
+      getState: vi.fn(async () => initial),
+      subscribe: vi.fn(() => () => undefined),
+      subscribeAudioLevel: vi.fn(() => () => undefined),
+      startReady: vi.fn(async () => undefined),
+      pause,
+      resume: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      setMode: vi.fn(async () => initial),
+      openMain: vi.fn(async () => undefined),
+      dismissReady: vi.fn(async () => undefined),
+      startDrag,
+      moveDrag,
+      endDrag,
+    };
+
+    render(<MeetingOverlayApp />);
+    const pauseBtn = await screen.findByRole('button', { name: '暂停' });
+
+    // Start pointer on Pause button and drag 24px left -> should drag, NOT pause
+    fireEvent.pointerDown(pauseBtn, { button: 0, pointerId: 1, screenX: 1200, screenY: 80 });
+    fireEvent.pointerMove(window, { pointerId: 1, screenX: 1190, screenY: 84 });
+    fireEvent.pointerMove(window, { pointerId: 1, screenX: 1176, screenY: 92 });
+    fireEvent.pointerUp(window, { pointerId: 1, screenX: 1176, screenY: 92 });
+    fireEvent.click(pauseBtn);
+
+    expect(startDrag).toHaveBeenCalledTimes(1);
+    expect(startDrag).toHaveBeenCalledWith(-10, 4);
+    expect(moveDrag).toHaveBeenCalledTimes(1);
+    expect(endDrag).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+
+    // Short click (< 4px jitter) on Pause button -> should NOT drag, SHOULD pause
+    fireEvent.pointerDown(pauseBtn, { button: 0, pointerId: 2, screenX: 1176, screenY: 92 });
+    fireEvent.pointerMove(window, { pointerId: 2, screenX: 1177, screenY: 93 });
+    fireEvent.pointerUp(window, { pointerId: 2, screenX: 1177, screenY: 93 });
+    fireEvent.click(pauseBtn);
+
+    expect(startDrag).toHaveBeenCalledTimes(1);
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports dragging the ready-prompt capsule without triggering startReady', async () => {
+    const startReady = vi.fn(async () => undefined);
+    const startDrag = vi.fn();
+    const endDrag = vi.fn();
+    const initial = baseOverlayState({ status: 'idle', readyPrompt: true });
+
+    (window as unknown as { meetingOverlay: unknown }).meetingOverlay = {
+      getState: vi.fn(async () => initial),
+      subscribe: vi.fn(() => () => undefined),
+      subscribeAudioLevel: vi.fn(() => () => undefined),
+      startReady,
+      pause: vi.fn(async () => undefined),
+      resume: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      setMode: vi.fn(async () => initial),
+      openMain: vi.fn(async () => undefined),
+      dismissReady: vi.fn(async () => undefined),
+      startDrag,
+      moveDrag: vi.fn(),
+      endDrag,
+    };
+
+    render(<MeetingOverlayApp />);
+    const startBtn = await screen.findByRole('button', { name: '开始面聊' });
+
+    fireEvent.pointerDown(startBtn, { button: 0, pointerId: 3, screenX: 1000, screenY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 3, screenX: 980, screenY: 120 });
+    fireEvent.pointerUp(window, { pointerId: 3, screenX: 980, screenY: 120 });
+    fireEvent.click(startBtn);
+
+    expect(startDrag).toHaveBeenCalledWith(-20, 20);
+    expect(endDrag).toHaveBeenCalledTimes(1);
+    expect(startReady).not.toHaveBeenCalled();
   });
 });

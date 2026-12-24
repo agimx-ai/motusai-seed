@@ -86,9 +86,28 @@ function normalizeMeetingSettings(raw: unknown): MeetingSettings {
     typeof record.preferredExportTarget === 'string' && record.preferredExportTarget.trim()
       ? record.preferredExportTarget.trim()
       : fallback.preferredExportTarget;
+  const rawPos = record.overlayPosition;
+  let overlayPosition: MeetingSettings['overlayPosition'];
+  if (rawPos && typeof rawPos === 'object' && !Array.isArray(rawPos)) {
+    const pos = rawPos as Record<string, unknown>;
+    if (
+      typeof pos.x === 'number' &&
+      Number.isFinite(pos.x) &&
+      typeof pos.y === 'number' &&
+      Number.isFinite(pos.y) &&
+      (pos.dockSide === 'left' || pos.dockSide === 'right')
+    ) {
+      overlayPosition = {
+        x: Math.round(pos.x),
+        y: Math.round(pos.y),
+        dockSide: pos.dockSide,
+      };
+    }
+  }
   return {
     preferredExportTarget,
     defaultSource: source === 'microphone' || source === 'system' || source === 'mixed' ? source : fallback.defaultSource,
+    ...(overlayPosition ? { overlayPosition } : {}),
   };
 }
 

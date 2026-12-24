@@ -141,6 +141,11 @@ export class MeetingManager {
   initialize(): void {
     this.meetingStore.open();
     this.meetingStore.recoverInterruptedSessions();
+    const savedPos = this.deps.store.meetingSettings().overlayPosition ?? null;
+    this.overlayWindow.setSavedPosition(savedPos);
+    this.overlayWindow.setOnPositionCommit((overlayPosition) => {
+      void this.deps.store.setMeetingSettings({ overlayPosition }).catch(() => undefined);
+    });
     this.overlayWindow.updateState(this.resolveAppearance());
     void this.refreshVoiceprintDirectory().catch(() => undefined);
   }

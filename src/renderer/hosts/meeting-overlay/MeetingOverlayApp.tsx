@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Play, Power, X } from 'lucide-react';
 import {
   resolveMeetingOverlayVisualState,
@@ -17,7 +17,12 @@ type OverlayBridge = {
   setMode: (mode: 'pill' | 'ball') => Promise<MeetingOverlayState>;
   openMain: () => Promise<void>;
   dismissReady: () => Promise<void>;
+  startDrag?: (deltaX: number, deltaY: number) => void;
+  moveDrag?: () => void;
+  endDrag?: () => void;
 };
+
+const DRAG_THRESHOLD_PX = 4;
 
 const bridge = (): OverlayBridge | undefined =>
   (window as unknown as { meetingOverlay?: OverlayBridge }).meetingOverlay;
@@ -37,9 +42,6 @@ const defaultState: MeetingOverlayState = {
   audioLevel: 0,
   readyPrompt: false,
 };
-
-const dragRegionStyle = { WebkitAppRegion: 'drag' } as CSSProperties;
-const noDragRegionStyle = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 
 const BUBBLE_GRADIENTS: Record<MeetingOverlayVisualState, readonly [string, string, string]> = {
   recording: ['#4594FF', '#4D9CFF', '#5CA6FF'],
@@ -109,8 +111,128 @@ const DISCONNECTED_WAVE_BARS = [2, 2, 2.5, 3, 2, 3, 2.5, 2, 2] as const;
 export function MeetingOverlayApp() {
   const [state, setState] = useState<MeetingOverlayState>(defaultState);
   const [transitionsEnabled, setTransitionsEnabled] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const levelRef = useRef(0);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const capsuleRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startScreenX: number;
+    startScreenY: number;
+    dragging: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressResetTimerRef = useRef<number | null>(null);
+
+  const finishDrag = useCallback(() => {
+    const active = dragRef.current;
+    if (!active) return;
+    dragRef.current = null;
+    if (active.dragging) {
+      try {
+        if (capsuleRef.current?.hasPointerCapture?.(active.pointerId)) {
+          capsuleRef.current.releasePointerCapture(active.pointerId);
+        }
+      } catch {
+        // ignore synthetic events
+      }
+      setIsDragging(false);
+      bridge()?.endDrag?.();
+      if (suppressResetTimerRef.current !== null) {
+        window.clearTimeout(suppressResetTimerRef.current);
+      }
+      suppressResetTimerRef.current = window.setTimeout(() => {
+        suppressClickRef.current = false;
+        suppressResetTimerRef.current = null;
+      }, 0);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const active = dragRef.current;
+      if (!active || e.pointerId !== active.pointerId) return;
+      if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+        finishDrag();
+        return;
+      }
+      const dx = e.screenX - active.startScreenX;
+      const dy = e.screenY - active.startScreenY;
+      if (!active.dragging) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+        active.dragging = true;
+        suppressClickRef.current = true;
+        setIsDragging(true);
+        try {
+          capsuleRef.current?.setPointerCapture?.(active.pointerId);
+        } catch {
+          // ignore synthetic events
+        }
+        bridge()?.startDrag?.(dx, dy);
+        return;
+      }
+      bridge()?.moveDrag?.();
+    };
+
+    const onPointerEnd = (e: PointerEvent) => {
+      const active = dragRef.current;
+      if (!active || e.pointerId !== active.pointerId) return;
+      finishDrag();
+    };
+
+    const onBlur = () => finishDrag();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') finishDrag();
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown);
+      finishDrag();
+      if (suppressResetTimerRef.current !== null) {
+        window.clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = null;
+      }
+    };
+  }, [finishDrag]);
+
+  const handleCapsulePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    suppressClickRef.current = false;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startScreenX: e.screenX,
+      startScreenY: e.screenY,
+      dragging: false,
+    };
+  }, []);
+
+  const handleCapsuleClickCapture = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    suppressClickRef.current = false;
+  }, []);
+
+  const handleCapsuleLostPointerCapture = useCallback(() => {
+    if (dragRef.current?.dragging) {
+      finishDrag();
+    }
+  }, [finishDrag]);
+
+  const handleCapsuleDoubleClick = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) return;
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    void bridge()?.openMain();
+  }, []);
 
   useEffect(() => {
     const api = bridge();
@@ -313,23 +435,32 @@ export function MeetingOverlayApp() {
     return (
       <div className={outerClass}>
         <div
-          style={dragRegionStyle}
-          className="flex h-[56px] w-[204px] items-center justify-between gap-2 rounded-full border border-[#CECFD1] bg-white px-2.5 shadow-[0_4px_12px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.08)] dark:border-white/14 dark:bg-[#1E1F24] dark:shadow-[0_4px_12px_rgba(0,0,0,0.45),0_1px_3px_rgba(0,0,0,0.28)]"
+          ref={capsuleRef}
+          onPointerDown={handleCapsulePointerDown}
+          onClickCapture={handleCapsuleClickCapture}
+          onLostPointerCapture={handleCapsuleLostPointerCapture}
+          onDragStart={(e) => e.preventDefault()}
+          className={`flex h-[56px] w-[204px] select-none items-center justify-between gap-2 rounded-full border border-[#CECFD1] bg-white px-2.5 shadow-[0_4px_12px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.08)] dark:border-white/14 dark:bg-[#1E1F24] dark:shadow-[0_4px_12px_rgba(0,0,0,0.45),0_1px_3px_rgba(0,0,0,0.28)] ${
+            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
         >
           <button
             type="button"
-            style={noDragRegionStyle}
             onClick={() => void bridge()?.openMain()}
             aria-label={isEn ? 'Open main window' : '打开主窗口'}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-80"
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-80 ${
+              isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+            }`}
           >
             <SeedBubbleIcon variant="recording" />
           </button>
-          <div style={noDragRegionStyle} className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void bridge()?.startReady()}
-              className="h-9 rounded-full bg-blue-600 px-3.5 text-[12.5px] font-medium whitespace-nowrap text-white transition-colors hover:bg-blue-500"
+              className={`h-9 rounded-full bg-blue-600 px-3.5 text-[12.5px] font-medium whitespace-nowrap text-white transition-colors hover:bg-blue-500 ${
+                isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+              }`}
             >
               {isEn ? 'Start' : '开始面聊'}
             </button>
@@ -337,7 +468,9 @@ export function MeetingOverlayApp() {
               type="button"
               onClick={() => void bridge()?.dismissReady()}
               aria-label={isEn ? 'Close' : '关闭'}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#E7E7E9] text-[#3C3C44] transition-colors hover:bg-[#DCDCE0] dark:bg-[#2E3038] dark:text-[#E4E6EB] dark:hover:bg-[#3A3D47]"
+              className={`flex h-9 w-9 items-center justify-center rounded-full bg-[#E7E7E9] text-[#3C3C44] transition-colors hover:bg-[#DCDCE0] dark:bg-[#2E3038] dark:text-[#E4E6EB] dark:hover:bg-[#3A3D47] ${
+                isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+              }`}
             >
               <X size={15} />
             </button>
@@ -350,16 +483,25 @@ export function MeetingOverlayApp() {
   return (
     <div className={outerClass}>
       <div
+        ref={capsuleRef}
         data-visual-state={visualState}
-        style={dragRegionStyle}
-        onDoubleClick={() => void bridge()?.openMain()}
+        data-dragging={isDragging ? 'true' : undefined}
+        onPointerDown={handleCapsulePointerDown}
+        onClickCapture={handleCapsuleClickCapture}
+        onLostPointerCapture={handleCapsuleLostPointerCapture}
+        onDragStart={(e) => e.preventDefault()}
+        onDoubleClick={handleCapsuleDoubleClick}
         title={overlayTitle}
-        className={`relative flex h-[56px] items-center overflow-hidden rounded-full border bg-white dark:bg-[#1E1F24] ${capsuleBorderClass} ${
-          transitionsEnabled ? 'transition-[width,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]' : 'transition-none'
+        className={`relative flex h-[56px] select-none items-center overflow-hidden rounded-full border bg-white dark:bg-[#1E1F24] ${capsuleBorderClass} ${
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        } ${
+          transitionsEnabled && !isDragging
+            ? 'transition-[width,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
+            : 'transition-none'
         } ${
           isExpanded
             ? 'w-[204px] shadow-[0_4px_12px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.08)] dark:shadow-[0_4px_12px_rgba(0,0,0,0.45),0_1px_3px_rgba(0,0,0,0.28)]'
-            : `w-[56px] cursor-grab active:cursor-grabbing ${ballShadowClass}`
+            : `w-[56px] ${ballShadowClass}`
         }`}
       >
         <div
@@ -381,10 +523,11 @@ export function MeetingOverlayApp() {
         >
           <button
             type="button"
-            style={noDragRegionStyle}
             onClick={() => void bridge()?.openMain()}
             title={isEn ? 'Open main window' : '打开面聊主窗口'}
             className={`min-w-0 shrink-0 leading-none font-medium whitespace-nowrap transition-opacity hover:opacity-75 ${statusLabelColorClass} ${
+              isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+            } ${
               isEn ? 'text-[11.5px]' : 'text-[13px]'
             }`}
           >
@@ -414,13 +557,15 @@ export function MeetingOverlayApp() {
             ))}
           </div>
 
-          <div style={noDragRegionStyle} className="ml-auto flex items-center gap-[6px]">
+          <div className="ml-auto flex items-center gap-[6px]">
             <button
               type="button"
               onClick={() => void bridge()?.stop()}
               aria-label={isEn ? 'End meeting' : '结束面聊'}
               title={isEn ? 'End meeting' : '结束面聊'}
-              className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#FFE7E7] text-[#EA5448] transition-colors hover:bg-[#FFDADA] dark:bg-[#422327] dark:text-[#FF6B60] dark:hover:bg-[#522B30]"
+              className={`flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#FFE7E7] text-[#EA5448] transition-colors hover:bg-[#FFDADA] dark:bg-[#422327] dark:text-[#FF6B60] dark:hover:bg-[#522B30] ${
+                isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+              }`}
             >
               <Power size={17} strokeWidth={2.2} />
             </button>
@@ -429,7 +574,9 @@ export function MeetingOverlayApp() {
               onClick={() => void (isPaused ? bridge()?.resume() : bridge()?.pause())}
               aria-label={isPaused ? (isEn ? 'Resume' : '继续') : isEn ? 'Pause' : '暂停'}
               title={isPaused ? (isEn ? 'Resume' : '继续') : isEn ? 'Pause' : '暂停'}
-              className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#E7E7E9] text-[#3C3C44] transition-colors hover:bg-[#DCDCE0] dark:bg-[#2E3038] dark:text-[#E4E6EB] dark:hover:bg-[#3A3D47]"
+              className={`flex h-[44px] w-[44px] items-center justify-center rounded-full bg-[#E7E7E9] text-[#3C3C44] transition-colors hover:bg-[#DCDCE0] dark:bg-[#2E3038] dark:text-[#E4E6EB] dark:hover:bg-[#3A3D47] ${
+                isDragging ? 'cursor-grabbing' : 'cursor-pointer'
+              }`}
             >
               {isPaused ? (
                 <Play size={16} fill="currentColor" />
