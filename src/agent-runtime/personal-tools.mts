@@ -32,9 +32,11 @@ export type PersonalHostInvoker = (
 export type PersonalToolsOptions = {
   authId?: string;
   approve?: (req: CapabilityApprovalInput) => Promise<unknown>;
+  maxConsultsPerRun?: number;
 };
 
 const MAX_OUTPUT_CHARS = 24_000;
+const DEFAULT_MAX_CONSULTS_PER_RUN = 4;
 
 function formatJsonResult(value: unknown) {
   const raw = JSON.stringify(value, null, 2) ?? 'null';
@@ -49,6 +51,9 @@ export function buildPersonalAgentTools(
   invokePersonal: PersonalHostInvoker,
   options: PersonalToolsOptions = {},
 ): ToolDefinition[] {
+  const maxConsultsPerRun = Math.max(1, Math.floor(options.maxConsultsPerRun ?? DEFAULT_MAX_CONSULTS_PER_RUN));
+  let consultsDispatched = 0;
+
   const requireApproval = async (
     method: string,
     methodLabel: string,
@@ -87,7 +92,7 @@ export function buildPersonalAgentTools(
       name: 'personal_list_workbenches',
       label: '列出全部工作台',
       description:
-        '列出用户当前可用的全部工作台（含 appId、名称、简介、绑定的云端工作台 ID、数据集与当前工作搭子状态），用于跨工作台路由查询或跳转。',
+        '列出用户当前可用的全部工作台（含 app_id、名称、简介、绑定的云端工作台 ID、侧边栏红点/未读角标 badge 数量与级别，以及 badged_app_ids 快捷列表），用于跨工作台路由查询或筛选带角标的重点工作台。',
       parameters: Type.Object({}, { additionalProperties: false }),
       execute: async (_id, _params, signal) => {
         const res = await invokePersonal('workbench.list', {}, signal);
@@ -128,7 +133,7 @@ export function buildPersonalAgentTools(
       name: 'personal_consult_workbench',
       label: '委派工作台业务助手深入分析',
       description:
-        '在后台静默委派指定工作台的专属业务助手（workbench-copilot）执行领域深度分析、复杂多表 SQL 聚合/统计口径计算、只读云函数调研或报表导出，无需切换用户当前屏幕，也完全兼容定时巡检。跨工作台综合研判时可依次或并行咨询多个工作台专家，再由小黑统一汇总。',
+        '在后台静默委派指定工作台的专属业务助手（workbench-copilot）执行领域深度分析、复杂多表 SQL 聚合/统计口径计算、只读云函数调研或报表导出，无需切换用户当前屏幕，也完全兼容定时巡检。单轮对话最多委派 4 个工作台：请优先只针对带红点角标（badge 非空）或与用户问题最直接相关的 1–4 个工作台委派，避免无差别全量扫描所有工作台。',
       parameters: Type.Object({
         app_id: Type.String({ description: '目标工作台的 appId（可先调用 personal_list_workbenches 获取）。' }),
         question: Type.String({
@@ -138,6 +143,16 @@ export function buildPersonalAgentTools(
         }),
       }),
       execute: async (_id, params, signal) => {
+        if (consultsDispatched >= maxConsultsPerRun) {
+          return formatJsonResult({
+            app_id: params.app_id,
+            skipped: true,
+            reason: 'consult_limit_reached',
+            limit: maxConsultsPerRun,
+            message: `已达到单轮最多深入委派 ${maxConsultsPerRun} 个工作台业务助手的上限。请先基于已获取的重点结论向用户汇报，并询问是否需要继续展开其余工作台。`,
+          });
+        }
+        consultsDispatched += 1;
         const res = await invokePersonal('workbench.consult', params as Record<string, unknown>, signal);
         return formatJsonResult(res);
       },

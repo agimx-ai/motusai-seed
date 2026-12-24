@@ -1571,6 +1571,7 @@ export class SeedPluginHost {
         throw Object.assign(new Error('本地客户端的逐次审批凭据无效或已失效。'), { code: 'plugin_capability_denied' });
       }
     }
+    const quietStreamingRead = isHighFrequencyStreamRead(invocation.method, declared.method.risk);
     const edges = this.consumptionEdges.get(consumer.package_id) ?? new Map<string, number>();
     edges.set(providerId, (edges.get(providerId) ?? 0) + 1);
     this.consumptionEdges.set(consumer.package_id, edges);
@@ -1580,7 +1581,7 @@ export class SeedPluginHost {
           request_id: requestId,
           provider_plugin_id: providerId,
           session_id: consumer.package_id,
-          ...(invocation.activity === 'background' && declared.method.risk === 'read'
+          ...((invocation.activity === 'background' && declared.method.risk === 'read') || quietStreamingRead
             ? { activity_visibility: 'technical' as const }
             : {}),
           arguments: invocation.arguments,
@@ -1598,15 +1599,17 @@ export class SeedPluginHost {
         undefined,
         invocation.signal,
       );
-      await this.recordCapabilityAudit(
-        consumer,
-        providerId,
-        invocation.capability,
-        invocation.method,
-        declared.method.risk,
-        requestId,
-        'allowed',
-      );
+      if (!quietStreamingRead) {
+        await this.recordCapabilityAudit(
+          consumer,
+          providerId,
+          invocation.capability,
+          invocation.method,
+          declared.method.risk,
+          requestId,
+          'allowed',
+        );
+      }
       return result;
     } catch (error) {
       await this.recordCapabilityAudit(
@@ -1656,16 +1659,6 @@ export class SeedPluginHost {
 
   async invoke(capability: string, method: string, context: PluginInvokeContext) {
     const parent = this.activeDiagnosticTrace();
-    const inheritedTechnicalActivity =
-      context.activity_visibility === 'technical' || parent?.activity_visibility === 'technical';
-    const technicalSpan =
-      inheritedTechnicalActivity || (this.nativeExecution === 'local' && Boolean(parent));
-    const trace: DiagnosticTraceContext = {
-      trace_id: parent?.trace_id || randomUUID(),
-      span_id: randomUUID(),
-      ...(parent ? { parent_span_id: parent.span_id } : {}),
-      ...(inheritedTechnicalActivity ? { activity_visibility: 'technical' as const } : {}),
-    };
     const started = performance.now();
     const plugin =
       this.plugins.find((candidate) => candidate.package_id === context.provider_plugin_id) ||
@@ -1675,6 +1668,19 @@ export class SeedPluginHost {
     const methodDescriptor = (plugin ? this.capabilitiesFor(plugin) : [])
       .find((item) => item.id === capability)
       ?.methods.find((item) => item.name === method);
+    const quietStreamingRead = isHighFrequencyStreamRead(method, methodDescriptor?.risk);
+    const inheritedTechnicalActivity =
+      context.activity_visibility === 'technical' ||
+      parent?.activity_visibility === 'technical' ||
+      quietStreamingRead;
+    const technicalSpan =
+      inheritedTechnicalActivity || (this.nativeExecution === 'local' && Boolean(parent));
+    const trace: DiagnosticTraceContext = {
+      trace_id: parent?.trace_id || randomUUID(),
+      span_id: randomUUID(),
+      ...(parent ? { parent_span_id: parent.span_id } : {}),
+      ...(inheritedTechnicalActivity ? { activity_visibility: 'technical' as const } : {}),
+    };
     const displayName = methodDescriptor?.display_name;
     const description = methodDescriptor?.description;
     const details = {
@@ -1698,22 +1704,26 @@ export class SeedPluginHost {
       operation: `${capability}.${method}`,
       details,
     };
-    this.emitHostDiagnostic({ ...base, phase: 'started', event, message: 'Capability invocation started.' });
+    if (!quietStreamingRead) {
+      this.emitHostDiagnostic({ ...base, phase: 'started', event, message: 'Capability invocation started.' });
+    }
     try {
       const result = await this.diagnosticTrace.run(trace, () =>
         this.invokeUntraced(capability, method, context, !technicalSpan),
       );
-      this.emitHostDiagnostic({
-        ...base,
-        phase: 'completed',
-        event,
-        details: {
-          ...details,
-          ...(trace.credit_charged_amount !== undefined ? { credit_charged_amount: trace.credit_charged_amount } : {}),
-        },
-        duration_ms: Math.round(performance.now() - started),
-        message: 'Capability invocation completed.',
-      });
+      if (!quietStreamingRead) {
+        this.emitHostDiagnostic({
+          ...base,
+          phase: 'completed',
+          event,
+          details: {
+            ...details,
+            ...(trace.credit_charged_amount !== undefined ? { credit_charged_amount: trace.credit_charged_amount } : {}),
+          },
+          duration_ms: Math.round(performance.now() - started),
+          message: 'Capability invocation completed.',
+        });
+      }
       return result;
     } catch (error) {
       const original = error instanceof Error && error.cause instanceof Error ? error.cause : error;
@@ -1898,6 +1908,13 @@ export class SeedPluginHost {
       throw pluginError(error, declared.capability, this.runtime.configuration()?.locale || 'zh-CN');
     }
   }
+}
+
+function isHighFrequencyStreamRead(method: string, risk?: 'read' | 'write' | 'control'): boolean {
+  return (
+    risk === 'read' &&
+    (method === 'ai_stream_next' || method.endsWith('_stream_next') || method.endsWith('.stream.next'))
+  );
 }
 
 function stableBillingJson(value: unknown): string {

@@ -162,4 +162,37 @@ describe('useTheme dynamic stylesheet swapping', () => {
     expect(document.head.querySelector('link[data-seed-active-theme-pending]')).toBeNull();
     expect(document.documentElement.dataset.themePack).toBeUndefined();
   });
+
+  it('does not bump themeRevision or recompute styles when snapshot rerenders with unchanged theme binding', () => {
+    matchMediaStub(false);
+    const bindingsA: SeedThemeBindings = {
+      light: { pluginId: 'com.motusai.theme.warm-paper', themeId: 'warm-paper' },
+      dark: null,
+    };
+    const { result, rerender } = renderHook(
+      ({ b, p }: { b?: SeedThemeBindings; p?: SeedInstalledPlugin[] }) =>
+        useTheme('light', { bindings: b, plugins: p }),
+      { initialProps: { b: bindingsA, p: [makeThemePlugin('seed-plugin://stable/theme.css')] } },
+    );
+
+    const pending = document.head.querySelector('link[data-seed-active-theme-pending]');
+    act(() => {
+      pending?.dispatchEvent(new Event('load'));
+    });
+
+    const revAfterLoad = result.current.themeRevision;
+    const styleSpy = vi.spyOn(window, 'getComputedStyle');
+
+    // Simulate repeated snapshot.changed broadcasts with fresh bindings/plugins object references
+    for (let i = 0; i < 10; i++) {
+      rerender({
+        b: { light: { pluginId: 'com.motusai.theme.warm-paper', themeId: 'warm-paper' }, dark: null },
+        p: [makeThemePlugin('seed-plugin://stable/theme.css')],
+      });
+    }
+
+    expect(result.current.themeRevision).toBe(revAfterLoad);
+    expect(styleSpy).not.toHaveBeenCalled();
+    styleSpy.mockRestore();
+  });
 });

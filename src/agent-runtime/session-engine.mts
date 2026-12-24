@@ -2626,10 +2626,12 @@ export class BuiltinAgentSessionEngine {
       }
     } else if (input.profile === 'workbench-copilot' && this.invokeWorkbench) {
       const targetAppId = extractWorkbenchAppId(record.context_id);
+      const headlessConsult = input.owner_id === 'builtin.personal.consult' || input.mode === 'task';
       customTools = buildWorkbenchCopilotTools(this.invokeWorkbench, {
         supportsImageInput,
         ...(targetAppId ? { appId: targetAppId } : {}),
         referencedWorkbenches,
+        headless: headlessConsult,
       });
       try {
         const [inspection, copilotState] = await Promise.all([
@@ -2643,7 +2645,7 @@ export class BuiltinAgentSessionEngine {
             app?: { appId: string; files?: Record<string, string>; ddl?: string[] } | null;
             dataCatalogMd?: string;
           }>,
-          targetAppId
+          !headlessConsult && targetAppId
             ? (this.invokeWorkbench({ type: 'copilot.state.get', appId: targetAppId }).catch(() => null) as Promise<{
                 actions?: Array<{ name: string; description: string; parameters?: Record<string, unknown> }>;
                 context?: Record<string, unknown>;

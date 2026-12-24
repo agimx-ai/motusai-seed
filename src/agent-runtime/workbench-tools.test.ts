@@ -1898,4 +1898,20 @@ describe('ask_user interactive question tool', () => {
       ),
     ).rejects.toMatchObject({ code: 'workbench_app_scope_violation' });
   });
+
+  it('omits live-page UI tools when buildWorkbenchCopilotTools runs in headless background consult mode', () => {
+    const invoke = vi.fn(async () => ({ ok: true }));
+    const interactiveNames = buildWorkbenchCopilotTools(invoke, { appId: 'wb-1' }).map((t) => t.name);
+    const headlessNames = buildWorkbenchCopilotTools(invoke, { appId: 'wb-1', headless: true }).map((t) => t.name);
+
+    expect(interactiveNames).toEqual(
+      expect.arrayContaining(['workbench_list_actions', 'workbench_invoke_action', 'workbench_inspect_page']),
+    );
+    expect(headlessNames).not.toContain('workbench_list_actions');
+    expect(headlessNames).not.toContain('workbench_invoke_action');
+    expect(headlessNames).not.toContain('workbench_inspect_page');
+    expect(headlessNames).toEqual(
+      expect.arrayContaining(['workbench_preview_dataset', 'workbench_query_dataset', 'workbench_query_local_table']),
+    );
+  });
 });

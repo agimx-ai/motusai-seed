@@ -117,4 +117,40 @@ describe('buildPersonalAgentTools', () => {
       undefined,
     );
   });
+
+  it('caps parallel personal_consult_workbench invocations per run to prevent token and CPU storms', async () => {
+    const invokePersonal = vi.fn(async (_action: string, args: Record<string, unknown>) => ({
+      app_id: args.app_id,
+      answer: `ok:${String(args.app_id)}`,
+    }));
+    const tools = buildPersonalAgentTools(invokePersonal);
+    const consultTool = tools.find((t) => t.name === 'personal_consult_workbench')!;
+
+    const results = await Promise.all(
+      ['wb-1', 'wb-2', 'wb-3', 'wb-4', 'wb-5', 'wb-6'].map((appId, idx) =>
+        consultTool.execute(
+          `tc-cap-${idx}`,
+          { app_id: appId, question: '检查红点待办' },
+          undefined,
+          undefined,
+          {} as never,
+        ),
+      ),
+    );
+
+    expect(invokePersonal).toHaveBeenCalledTimes(4);
+    expect((results[3]?.details as { answer?: string }).answer).toBe('ok:wb-4');
+    expect(results[4]?.details).toMatchObject({
+      app_id: 'wb-5',
+      skipped: true,
+      reason: 'consult_limit_reached',
+      limit: 4,
+    });
+    expect(results[5]?.details).toMatchObject({
+      app_id: 'wb-6',
+      skipped: true,
+      reason: 'consult_limit_reached',
+      limit: 4,
+    });
+  });
 });

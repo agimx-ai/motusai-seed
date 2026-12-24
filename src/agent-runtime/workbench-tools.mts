@@ -2068,11 +2068,13 @@ export function buildWorkbenchCopilotTools(
     supportsImageInput?: boolean;
     appId?: string;
     referencedWorkbenches?: WorkbenchReferenceScopeEntry[];
+    headless?: boolean;
   },
 ): ToolDefinition[] {
   const supportsImageInput = options?.supportsImageInput ?? true;
   const boundAppId = options?.appId?.trim() || '';
   const referencedWorkbenches = options?.referencedWorkbenches;
+  const headless = options?.headless === true;
   const resolveAppId = (explicit?: string) => resolveScopedAppId(boundAppId, explicit, false);
   const callTool = async (operation: Record<string, unknown>, signal?: AbortSignal) => {
     const result = await invoke(operation, signal);
@@ -2082,39 +2084,45 @@ export function buildWorkbenchCopilotTools(
     };
   };
 
+  const livePageTools: ToolDefinition[] = headless
+    ? []
+    : [
+        defineTool({
+          name: 'workbench_list_actions',
+          label: 'List Workbench Actions & Live Context',
+          description:
+            'Read the active workbench micro-app registered UI actions (`useWorkbenchAction`) and current live screen context (`useWorkbenchContext`, such as active filters or draft counters). Call this before invoking actions.',
+          parameters: Type.Object({
+            appId: Type.Optional(Type.String()),
+          }),
+          execute: async (_id, params, signal) =>
+            callTool({ type: 'copilot.state.get', appId: resolveAppId(params.appId) }, signal),
+        }),
+        defineTool({
+          name: 'workbench_invoke_action',
+          label: 'Invoke Workbench UI Action',
+          description:
+            'Execute a semantic business action registered by the open workbench micro-app (such as setting filters, batch filling demand drafts from an uploaded spreadsheet, copying last month data, or saving drafts) so UI state updates identically to human interaction.',
+          parameters: Type.Object({
+            appId: Type.Optional(Type.String()),
+            action: Type.String({ description: 'Registered action name from workbench_list_actions.' }),
+            args: Type.Optional(Type.Record(Type.String(), Type.Any())),
+          }),
+          execute: async (_id, params, signal) =>
+            callTool(
+              {
+                type: 'copilot.action.invoke',
+                appId: resolveAppId(params.appId),
+                action: params.action,
+                ...(params.args ? { args: params.args } : {}),
+              },
+              signal,
+            ),
+        }),
+      ];
+
   return [
-    defineTool({
-      name: 'workbench_list_actions',
-      label: 'List Workbench Actions & Live Context',
-      description:
-        'Read the active workbench micro-app registered UI actions (`useWorkbenchAction`) and current live screen context (`useWorkbenchContext`, such as active filters or draft counters). Call this before invoking actions.',
-      parameters: Type.Object({
-        appId: Type.Optional(Type.String()),
-      }),
-      execute: async (_id, params, signal) =>
-        callTool({ type: 'copilot.state.get', appId: resolveAppId(params.appId) }, signal),
-    }),
-    defineTool({
-      name: 'workbench_invoke_action',
-      label: 'Invoke Workbench UI Action',
-      description:
-        'Execute a semantic business action registered by the open workbench micro-app (such as setting filters, batch filling demand drafts from an uploaded spreadsheet, copying last month data, or saving drafts) so UI state updates identically to human interaction.',
-      parameters: Type.Object({
-        appId: Type.Optional(Type.String()),
-        action: Type.String({ description: 'Registered action name from workbench_list_actions.' }),
-        args: Type.Optional(Type.Record(Type.String(), Type.Any())),
-      }),
-      execute: async (_id, params, signal) =>
-        callTool(
-          {
-            type: 'copilot.action.invoke',
-            appId: resolveAppId(params.appId),
-            action: params.action,
-            ...(params.args ? { args: params.args } : {}),
-          },
-          signal,
-        ),
-    }),
+    ...livePageTools,
     defineTool({
       name: 'workbench_preview_dataset',
       label: 'Preview Enterprise Dataset',
@@ -2520,7 +2528,7 @@ export function buildWorkbenchCopilotTools(
         ),
     }),
     ...buildWorkbenchLocalFileTools(invoke, supportsImageInput),
-    buildWorkbenchPageInspectionTool(invoke, { supportsImageInput, boundAppId }),
+    ...(headless ? [] : [buildWorkbenchPageInspectionTool(invoke, { supportsImageInput, boundAppId })]),
   ];
 }
 

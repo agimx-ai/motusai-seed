@@ -80,8 +80,8 @@ export function useTheme(preference: ThemePreference, options?: UseThemeOptions)
     return () => media.removeEventListener('change', applyTheme)
   }, [preference])
 
-  const activeTheme = useMemo<ActiveThemeInfo | null>(() => {
-    const selection = options?.bindings?.[resolvedTheme]
+  const selection = options?.bindings?.[resolvedTheme]
+  const matchedTheme = (() => {
     if (!selection) return null
     const plugin = options?.plugins?.find(
       (item) => item.id === selection.pluginId && item.status === 'ready' && item.enabled && item.kind === 'theme',
@@ -99,7 +99,19 @@ export function useTheme(preference: ThemePreference, options?: UseThemeOptions)
       themeId: variant.id,
       styleUrl: variant.styleUrl,
     }
-  }, [options?.bindings, options?.plugins, resolvedTheme])
+  })()
+  const activePluginId = matchedTheme?.pluginId ?? null
+  const activeThemeId = matchedTheme?.themeId ?? null
+  const activeStyleUrl = matchedTheme?.styleUrl ?? null
+
+  const activeTheme = useMemo<ActiveThemeInfo | null>(() => {
+    if (!activePluginId || !activeThemeId || !activeStyleUrl) return null
+    return {
+      pluginId: activePluginId,
+      themeId: activeThemeId,
+      styleUrl: activeStyleUrl,
+    }
+  }, [activePluginId, activeThemeId, activeStyleUrl])
 
   useEffect(() => {
     const styleUrl = activeTheme?.styleUrl ?? null

@@ -526,6 +526,13 @@ export class SeedRuntime {
   private readonly billedRelayStreams = new Map<string, string>();
   private readonly edgeModelProviders = new Map<string, string>();
   private readonly edgeRelayStreams = new Map<string, string>();
+  private readonly workbenchBadgesByProvider = new Map<
+    string,
+    Map<string, import('../shared/contracts').WorkbenchCloudBadgeItem>
+  >();
+  private cachedLaunchAtLogin: { value: boolean; checkedAt: number } | null = null;
+  private activeWorkbenchConsults = 0;
+  private readonly workbenchConsultWaiters: Array<() => void> = [];
   private enterpriseBranding: SeedEnterpriseClientBranding | null = null;
   private enterpriseBrandingFetchedAt = 0;
   private enterpriseBrandingInFlight: Promise<void> | null = null;
@@ -1075,6 +1082,7 @@ export class SeedRuntime {
             ? (argumentsValue.trace as Record<string, unknown>)
             : null;
         const visibility = entry.visibility ?? (entry.operation.startsWith('capability.') ? 'technical' : 'activity');
+        const hasParentSpan = Boolean(typeof trace?.trace_id === 'string' && typeof trace.span_id === 'string');
         await this.store.addAudit({
           source: 'plugin',
           operation: `plugin.${packageId}.${entry.operation}`,
@@ -1087,12 +1095,14 @@ export class SeedRuntime {
           ...(entry.request_id ? { requestId: entry.request_id } : {}),
           ...(entry.error_code ? { errorCode: entry.error_code } : {}),
           visibility,
-          ...(typeof trace?.trace_id === 'string' && typeof trace.span_id === 'string'
-            ? ({ traceId: trace.trace_id, parentSpanId: trace.span_id, recordKind: 'event' } as const)
+          ...(hasParentSpan
+            ? ({ traceId: trace!.trace_id as string, parentSpanId: trace!.span_id as string, recordKind: 'event' } as const)
             : {}),
           metadata: { plugin_version: pluginVersion, ...entry.metadata },
         });
-        await this.publishSnapshot();
+        if (visibility !== 'technical' && !hasParentSpan) {
+          await this.publishSnapshot();
+        }
         return { recorded: true };
       },
     ],
@@ -2295,7 +2305,13 @@ export class SeedRuntime {
       }
       return;
     }
-    if (event.type === 'audit') await this.store.addAudit(event.entry);
+    if (event.type === 'audit') {
+      await this.store.addAudit(event.entry);
+      if (event.entry.visibility !== 'technical' && !event.entry.parentSpanId) {
+        await this.publishSnapshot();
+      }
+      return;
+    }
     await this.publishSnapshot();
   }
 
@@ -2362,8 +2378,18 @@ export class SeedRuntime {
     return ready;
   }
 
+  private currentLaunchAtLogin(forceRefresh = false): boolean {
+    const now = Date.now();
+    if (!forceRefresh && this.cachedLaunchAtLogin && now - this.cachedLaunchAtLogin.checkedAt < 30_000) {
+      return this.cachedLaunchAtLogin.value;
+    }
+    const openAtLogin = app.getLoginItemSettings().openAtLogin;
+    this.cachedLaunchAtLogin = { value: openAtLogin, checkedAt: now };
+    return openAtLogin;
+  }
+
   snapshot(): SeedSnapshot {
-    const loginSettings = app.getLoginItemSettings();
+    const launchAtLogin = this.currentLaunchAtLogin();
     const audio = this.audioService.snapshot();
     const activeTaskIds = new Set(this.activeTaskIds.values());
     return {
@@ -2402,7 +2428,7 @@ export class SeedRuntime {
       localClients: this.localClients,
       ...(this.navigationRequest ? { navigationRequest: this.navigationRequest } : {}),
       audit: this.store.audit(),
-      launchAtLogin: loginSettings.openAtLogin,
+      launchAtLogin,
       preventSystemSleep: this.store.preventSystemSleep(),
       telemetryEnabled: typeof this.store.telemetryEnabled === 'function' ? this.store.telemetryEnabled() : true,
       builtinTerminalEnabled: this.store.builtinTerminalEnabled(),
@@ -2626,6 +2652,7 @@ export class SeedRuntime {
     this.debugCatalogOrganizations = [];
     this.debugCatalogOrganizationsLoaded = false;
     this.activeOrganizationId = null;
+    this.workbenchBadgesByProvider?.clear();
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
     this.userOwnOrganizationId = null;
@@ -2746,13 +2773,14 @@ export class SeedRuntime {
 
   async setLaunchAtLogin(enabled: boolean) {
     app.setLoginItemSettings({ openAtLogin: enabled });
+    const openAtLogin = this.currentLaunchAtLogin(true);
     await this.store.auditSystem(
       'settings.launch_at_login',
       'allowed',
       enabled ? '已开启登录时启动。' : '已关闭登录时启动。',
     );
     await this.publishSnapshot();
-    return app.getLoginItemSettings().openAtLogin;
+    return openAtLogin;
   }
 
   async setPreventSystemSleep(enabled: boolean) {
@@ -4800,6 +4828,7 @@ export class SeedRuntime {
     this.activeOrganizationId = nextId;
     this.entitlementsLoadedScopeKey = null;
     this.workbenchDatasetCatalogCache = null;
+    this.workbenchBadgesByProvider?.clear();
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
     this.workbenchNotifications?.clear?.();
@@ -5769,6 +5798,7 @@ export class SeedRuntime {
             badges: z.array(badgeItemSchema).max(500),
           })
           .parse(event.data);
+        this.recordWorkbenchBadges(packageId, parsed.mode, parsed.badges);
         this.emit({
           type: 'workbench.badges.changed',
           mode: parsed.mode,
@@ -6867,6 +6897,7 @@ export class SeedRuntime {
             provider_plugin_id: edgeProviderId,
             capability: 'workbench_cloud',
             method: 'ai_stream_next',
+            activity: 'background',
             arguments: { stream_id: streamId },
             request_id: randomUUID(),
           },
@@ -6904,6 +6935,7 @@ export class SeedRuntime {
             provider_plugin_id: edgeProviderId,
             capability: 'workbench_cloud',
             method: 'ai_stream_close',
+            activity: 'background',
             arguments: { stream_id: streamId },
             request_id: randomUUID(),
           },
@@ -7183,6 +7215,7 @@ export class SeedRuntime {
               provider_plugin_id: providerPluginId,
               capability: 'workbench_cloud',
               method: 'ai_stream_next',
+              activity: 'background',
               arguments: { stream_id: streamId },
               request_id: randomUUID(),
             },
@@ -7212,6 +7245,7 @@ export class SeedRuntime {
                 provider_plugin_id: providerPluginId,
                 capability: 'workbench_cloud',
                 method: 'ai_stream_close',
+                activity: 'background',
                 arguments: { stream_id: streamId },
                 request_id: randomUUID(),
               },
@@ -8782,6 +8816,44 @@ export class SeedRuntime {
     return result;
   }
 
+  private recordWorkbenchBadges(
+    providerPluginId: string,
+    mode: 'snapshot' | 'delta',
+    badges: import('../shared/contracts').WorkbenchCloudBadgeItem[],
+  ): void {
+    const store = this.workbenchBadgesByProvider;
+    if (!store) return;
+    const providerMap =
+      mode === 'snapshot'
+        ? new Map<string, import('../shared/contracts').WorkbenchCloudBadgeItem>()
+        : new Map(store.get(providerPluginId));
+    for (const badge of badges) {
+      if (badge.count > 0 || badge.dot) {
+        providerMap.set(badge.workbench_id, badge);
+      } else {
+        providerMap.delete(badge.workbench_id);
+      }
+    }
+    store.set(providerPluginId, providerMap);
+  }
+
+  private lookupWorkbenchBadge(
+    cloudWorkbenchId: string | null | undefined,
+    providerPluginId?: string | null,
+  ): import('../shared/contracts').WorkbenchCloudBadgeItem | null {
+    const id = cloudWorkbenchId?.trim();
+    const store = this.workbenchBadgesByProvider;
+    if (!id || !store) return null;
+    if (providerPluginId) {
+      return store.get(providerPluginId)?.get(id) ?? null;
+    }
+    for (const providerMap of store.values()) {
+      const hit = providerMap.get(id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   private async syncWorkbenchBadgesBestEffort(providerPluginId?: string): Promise<{
     entries: Array<{ providerPluginId: string; badges: import('../shared/contracts').WorkbenchCloudBadgeItem[] }>;
   }> {
@@ -8824,6 +8896,7 @@ export class SeedRuntime {
         );
         const parsed = z.object({ badges: z.array(badgeSchema).max(500) }).safeParse(res);
         if (!parsed.success) continue;
+        this.recordWorkbenchBadges(plugin.package_id, 'snapshot', parsed.data.badges);
         entries.push({ providerPluginId: plugin.package_id, badges: parsed.data.badges });
         this.emit?.({
           type: 'workbench.badges.changed',
@@ -9006,6 +9079,7 @@ export class SeedRuntime {
           },
           ['builtin.workbench'],
         );
+        this.workbenchBadgesByProvider?.get(plugin.package_id)?.delete(operation.workbenchId);
         return { ok: true, result } as T;
       } catch {
         return { ok: false } as T;
@@ -10478,31 +10552,55 @@ export class SeedRuntime {
       return { ok: true, signal_id: signalId, resolution };
     }
     if (action === 'workbench.list') {
+      if (
+        (this.workbenchBadgesByProvider?.size ?? 0) === 0 &&
+        typeof this.isEnterpriseCloudMode === 'function' &&
+        this.isEnterpriseCloudMode() &&
+        typeof this.syncWorkbenchBadgesBestEffort === 'function'
+      ) {
+        await Promise.race([
+          this.syncWorkbenchBadgesBestEffort().catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+        ]);
+      }
       const snap = (await this.workbenchCall({ type: 'snapshot' })) as {
         manifest?: {
           apps?: Array<{
             id: string;
             name: string;
             description?: string;
-            cloud?: { workbenchId?: string; role?: string } | null;
+            cloud?: { workbenchId?: string; providerPluginId?: string; role?: string } | null;
           }>;
         };
         apps?: Array<{
           id: string;
           name: string;
           description?: string;
-          cloud?: { workbenchId?: string; role?: string } | null;
+          cloud?: { workbenchId?: string; providerPluginId?: string; role?: string } | null;
         }>;
       };
       const apps = snap.manifest?.apps ?? snap.apps ?? [];
-      return {
-        workbenches: apps.map((a) => ({
+      const workbenches = apps.map((a) => {
+        const badge = this.lookupWorkbenchBadge(a.cloud?.workbenchId, a.cloud?.providerPluginId);
+        return {
           app_id: a.id,
           name: a.name,
           description: a.description ?? '',
           cloud_workbench_id: a.cloud?.workbenchId ?? null,
           role: a.cloud?.role ?? 'local',
-        })),
+          badge: badge
+            ? {
+                count: badge.count,
+                dot: badge.dot,
+                tone: badge.tone,
+                updated_at: badge.updated_at,
+              }
+            : null,
+        };
+      });
+      return {
+        workbenches,
+        badged_app_ids: workbenches.filter((wb) => wb.badge !== null).map((wb) => wb.app_id),
       };
     }
     if (action === 'workbench.query') {
@@ -10764,6 +10862,24 @@ export class SeedRuntime {
     throw new Error(`Unsupported personal host action: ${action}`);
   }
 
+  private async withWorkbenchConsultSlot<T>(work: () => Promise<T>): Promise<T> {
+    const maxConcurrent = 2;
+    const waiters = this.workbenchConsultWaiters;
+    if (waiters && (this.activeWorkbenchConsults ?? 0) >= maxConcurrent) {
+      await new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
+    }
+    this.activeWorkbenchConsults = (this.activeWorkbenchConsults ?? 0) + 1;
+    try {
+      return await work();
+    } finally {
+      this.activeWorkbenchConsults = Math.max(0, (this.activeWorkbenchConsults ?? 1) - 1);
+      const next = waiters?.shift();
+      if (next) next();
+    }
+  }
+
   private async consultWorkbenchCopilot(
     appId: string,
     question: string,
@@ -10773,107 +10889,109 @@ export class SeedRuntime {
     answer: string;
     tools_used: string[];
   }> {
-    const contextId = this.workbenchAssistantContextId(appId, 'workbench-copilot');
-    const cwd = app.getPath('userData');
-    const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
-      manifest?: { apps?: Array<{ id: string; name: string }> };
-      apps?: Array<{ id: string; name: string }>;
-    } | null;
-    const apps = snap?.manifest?.apps ?? snap?.apps ?? [];
-    const workbenchName = apps.find((a) => a.id === appId)?.name || appId;
+    return await this.withWorkbenchConsultSlot(async () => {
+      const contextId = this.workbenchAssistantContextId(appId, 'workbench-copilot');
+      const cwd = app.getPath('userData');
+      const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+        manifest?: { apps?: Array<{ id: string; name: string }> };
+        apps?: Array<{ id: string; name: string }>;
+      } | null;
+      const apps = snap?.manifest?.apps ?? snap?.apps ?? [];
+      const workbenchName = apps.find((a) => a.id === appId)?.name || appId;
 
-    const opened = (await this.agentRuntime.call({
-      type: 'sessions.open',
-      owner_id: 'builtin.personal.consult',
-      profile: 'workbench-copilot',
-      context_id: contextId,
-      create_new: true,
-      cwd,
-    })) as { context_id: string; session_id: string };
-
-    const guidance = [
-      `你正在作为「${workbenchName}」工作台的专属业务专家，响应个人助理「小黑」的后台只读调研委托。`,
-      '请直接运用本工作台的业务口径、Authorized Data Catalog、workbench_query_dataset（含 joins / group_by / metrics）与只读云函数给出精准结论、核心数字与依据。',
-      '后台委派模式下工作台前端页面未打开：禁止调用依赖活页面的 workbench_invoke_action 或 workbench_inspect_page；禁止执行未获用户前台确认的写回/删除操作（若任务需要写入或修改数据，仅在结论中列出建议操作方案交由小黑向用户确认）。',
-      '用简洁、结构化的中文汇报核心结论与关键依据，不要暴露内部技术表名或参数 ID。',
-    ].join('\n');
-
-    const submitted = (await this.agentRuntime.call({
-      type: 'messages.submit',
-      owner_id: 'builtin.personal.consult',
-      profile: 'workbench-copilot',
-      context_id: opened.context_id,
-      session_id: opened.session_id,
-      mode: 'task',
-      text: question,
-      append_system_prompt: guidance,
-      cwd,
-    })) as { run_id: string; status: string };
-
-    let cursor = 0;
-    let collected = '';
-    let lastStatus = submitted.status;
-    const toolsUsed = new Set<string>();
-    const deadline = Date.now() + 75_000;
-    while (Date.now() < deadline) {
-      const polled = (await this.agentRuntime.call({
-        type: 'runs.events',
+      const opened = (await this.agentRuntime.call({
+        type: 'sessions.open',
         owner_id: 'builtin.personal.consult',
-        run_id: submitted.run_id,
-        after: cursor,
-        wait_ms: 4_000,
-      })) as {
-        run: import('../shared/agent-runtime').BuiltinAgentRunState;
-        events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
-        next_cursor: number;
-      };
-      cursor = polled.next_cursor;
-      lastStatus = polled.run.status;
-      for (const ev of polled.events) {
-        const payload = ev.payload ?? {};
-        if (ev.type === 'tool.started' && typeof payload.tool_name === 'string' && payload.tool_name) {
-          toolsUsed.add(payload.tool_name);
-        } else if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
-          collected += payload.delta;
-        } else if (ev.type === 'assistant.message' && typeof payload.text === 'string' && payload.text.trim()) {
-          collected = payload.text;
-        }
-      }
-      if (polled.run.status !== 'running') {
-        if (polled.run.status === 'failed') {
-          throw new Error(polled.run.error || `委派「${workbenchName}」业务助手执行失败。`);
-        }
-        break;
-      }
-    }
+        profile: 'workbench-copilot',
+        context_id: contextId,
+        create_new: true,
+        cwd,
+      })) as { context_id: string; session_id: string };
 
-    if (lastStatus === 'running') {
-      await this.agentRuntime
-        .call({
-          type: 'runs.cancel',
-          owner_id: 'builtin.personal.consult',
-          run_id: submitted.run_id,
-        })
-        .catch(() => undefined);
-    }
+      const guidance = [
+        `你正在作为「${workbenchName}」工作台的专属业务专家，响应个人助理「小黑」的后台只读调研委托。`,
+        '请直接运用本工作台的业务口径、Authorized Data Catalog、workbench_query_dataset（含 joins / group_by / metrics）与只读云函数给出精准结论、核心数字与依据。',
+        '后台委派模式下工作台前端页面未打开：禁止执行未获用户前台确认的写回/删除操作（若任务需要写入或修改数据，仅在结论中列出建议操作方案交由小黑向用户确认）。',
+        '用简洁、结构化的中文汇报核心结论与关键依据，不要暴露内部技术表名或参数 ID。',
+      ].join('\n');
 
-    if (!collected.trim()) {
-      const history = (await this.agentRuntime.call({
-        type: 'sessions.get',
+      const submitted = (await this.agentRuntime.call({
+        type: 'messages.submit',
         owner_id: 'builtin.personal.consult',
+        profile: 'workbench-copilot',
         context_id: opened.context_id,
         session_id: opened.session_id,
-      })) as { messages?: Array<{ role: string; text?: string }> };
-      const lastAssistant = [...(history.messages ?? [])].reverse().find((m) => m.role === 'assistant');
-      if (lastAssistant?.text) collected = lastAssistant.text;
-    }
+        mode: 'task',
+        text: question,
+        append_system_prompt: guidance,
+        cwd,
+      })) as { run_id: string; status: string };
 
-    return {
-      app_id: appId,
-      workbench_name: workbenchName,
-      answer: collected.trim() || `未能从「${workbenchName}」业务助手获取到有效分析结论。`,
-      tools_used: [...toolsUsed],
-    };
+      let cursor = 0;
+      let collected = '';
+      let lastStatus = submitted.status;
+      const toolsUsed = new Set<string>();
+      const deadline = Date.now() + 75_000;
+      while (Date.now() < deadline && !this.stopping) {
+        const polled = (await this.agentRuntime.call({
+          type: 'runs.events',
+          owner_id: 'builtin.personal.consult',
+          run_id: submitted.run_id,
+          after: cursor,
+          wait_ms: 4_000,
+        })) as {
+          run: import('../shared/agent-runtime').BuiltinAgentRunState;
+          events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
+          next_cursor: number;
+        };
+        cursor = polled.next_cursor;
+        lastStatus = polled.run.status;
+        for (const ev of polled.events) {
+          const payload = ev.payload ?? {};
+          if (ev.type === 'tool.started' && typeof payload.tool_name === 'string' && payload.tool_name) {
+            toolsUsed.add(payload.tool_name);
+          } else if (ev.type === 'assistant.delta' && typeof payload.delta === 'string') {
+            collected += payload.delta;
+          } else if (ev.type === 'assistant.message' && typeof payload.text === 'string' && payload.text.trim()) {
+            collected = payload.text;
+          }
+        }
+        if (polled.run.status !== 'running') {
+          if (polled.run.status === 'failed') {
+            throw new Error(polled.run.error || `委派「${workbenchName}」业务助手执行失败。`);
+          }
+          break;
+        }
+      }
+
+      if (lastStatus === 'running') {
+        await this.agentRuntime
+          .call({
+            type: 'runs.cancel',
+            owner_id: 'builtin.personal.consult',
+            run_id: submitted.run_id,
+          })
+          .catch(() => undefined);
+      }
+
+      if (!collected.trim()) {
+        const history = (await this.agentRuntime.call({
+          type: 'sessions.get',
+          owner_id: 'builtin.personal.consult',
+          context_id: opened.context_id,
+          session_id: opened.session_id,
+        })) as { messages?: Array<{ role: string; text?: string }> };
+        const lastAssistant = [...(history.messages ?? [])].reverse().find((m) => m.role === 'assistant');
+        if (lastAssistant?.text) collected = lastAssistant.text;
+      }
+
+      return {
+        app_id: appId,
+        workbench_name: workbenchName,
+        answer: collected.trim() || `未能从「${workbenchName}」业务助手获取到有效分析结论。`,
+        tools_used: [...toolsUsed],
+      };
+    });
   }
 
   private async maybeAutoConsolidateMemory(force = false): Promise<void> {

@@ -780,4 +780,90 @@ describe('billing and isolated process recovery', () => {
     await stopping;
     expect(remote.supports('probe', 'echo')).toBe(false);
   });
+
+  it('skips per-chunk audit and success diagnostics for high-frequency read stream pulls while keeping start and error auditing', async () => {
+    const streamCapability: CapabilityDefinition = {
+      id: 'workbench_cloud',
+      version: 1,
+      methods: [
+        { name: 'ai_stream_start', risk: 'read' },
+        { name: 'ai_stream_next', risk: 'read' },
+      ],
+    };
+    const provider = await fixture(
+      'stream-provider',
+      `this.addCapability(definitions[0], {
+        invoke: async (method, request) => {
+          if (method === 'ai_stream_start') return { stream_id: 's1' };
+          if (request.arguments.fail) throw Object.assign(new Error('stream dropped'), { code: 'stream_failed' });
+          return { done: false, chunk: 'ok' };
+        },
+      });`,
+      [streamCapability],
+    );
+    const consumer = await fixture('stream-consumer', '', [], {
+      consumes: [{ capability: 'workbench_cloud', methods: ['ai_stream_start', 'ai_stream_next'] }],
+    });
+    const hostCalls: Array<[string, Record<string, unknown>]> = [];
+    const diagnostics: Array<{ operation?: string; phase?: string }> = [];
+    const taskEvents: Array<{ phase: string; operation: string }> = [];
+    const invoke = vi.fn(async (service: string, args: Record<string, unknown>): Promise<unknown> => {
+      hostCalls.push([service, args]);
+      return null;
+    });
+    const { host } = runtime(
+      invoke,
+      new GlobalTaskActivityObserver((ev) => taskEvents.push({ phase: ev.phase, operation: ev.operation })),
+      false,
+      (entry) => diagnostics.push({ operation: entry.operation, phase: entry.phase }),
+    );
+    expect(await host.start([provider, consumer])).toEqual([]);
+
+    await expect(
+      host.invokeConsumedByPackage(
+        consumer.package_id,
+        { capability: 'workbench_cloud', method: 'ai_stream_start', arguments: {} },
+        [],
+      ),
+    ).resolves.toEqual({ stream_id: 's1' });
+    await expect(
+      host.invokeConsumedByPackage(
+        consumer.package_id,
+        { capability: 'workbench_cloud', method: 'ai_stream_next', arguments: {} },
+        [],
+      ),
+    ).resolves.toEqual({ done: false, chunk: 'ok' });
+
+    const auditOps = hostCalls
+      .filter(([service]) => service === 'seed.plugin.audit')
+      .map(([, args]) => ({
+        op: (args.entry as { operation?: string })?.operation,
+        outcome: (args.entry as { outcome?: string })?.outcome,
+      }));
+    expect(auditOps).toEqual([{ op: 'capability.workbench_cloud.ai_stream_start', outcome: 'allowed' }]);
+    expect(diagnostics.some((d) => d.operation === 'workbench_cloud.ai_stream_next')).toBe(false);
+    expect(taskEvents.some((ev) => ev.operation === 'workbench_cloud.ai_stream_next')).toBe(false);
+
+    // Failures on streaming pulls MUST still be audited and diagnosed
+    await expect(
+      host.invokeConsumedByPackage(
+        consumer.package_id,
+        { capability: 'workbench_cloud', method: 'ai_stream_next', arguments: { fail: true } },
+        [],
+      ),
+    ).rejects.toThrow(/stream dropped/);
+    const failedAudits = hostCalls
+      .filter(([service]) => service === 'seed.plugin.audit')
+      .map(([, args]) => ({
+        op: (args.entry as { operation?: string })?.operation,
+        outcome: (args.entry as { outcome?: string })?.outcome,
+      }));
+    expect(failedAudits).toContainEqual({
+      op: 'capability.workbench_cloud.ai_stream_next',
+      outcome: 'failed',
+    });
+    expect(
+      diagnostics.some((d) => d.operation === 'workbench_cloud.ai_stream_next' && d.phase === 'failed'),
+    ).toBe(true);
+  });
 });
