@@ -325,7 +325,18 @@ export class WorkmateManager {
   }
 
   async getDirectory(): Promise<WorkmateDirectory> {
-    return await this.cloudFetch<WorkmateDirectory>('/workmate/directory');
+    const activeOrgId = this.options.getActiveOrgId()?.trim() || null;
+    const qs = activeOrgId ? `?org_id=${encodeURIComponent(activeOrgId)}` : '';
+    const directory = await this.cloudFetch<WorkmateDirectory>(`/workmate/directory${qs}`);
+    const colleagues = Array.isArray(directory?.colleagues) ? directory.colleagues : [];
+    const workbenches = Array.isArray(directory?.workbenches) ? directory.workbenches : [];
+    if (!activeOrgId) {
+      return { colleagues, workbenches };
+    }
+    return {
+      colleagues: colleagues.filter((item) => item.org_id === activeOrgId),
+      workbenches: workbenches.filter((item) => item.org_id === activeOrgId),
+    };
   }
 
   async listRooms(opts?: { scope?: 'all' | WorkmateRoomScope; q?: string }): Promise<WorkmateRoom[]> {

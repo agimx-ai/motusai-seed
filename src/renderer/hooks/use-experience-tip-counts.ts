@@ -17,20 +17,23 @@ function saveSeen(key: string, seen: ExperienceTipActivitySeen) {
   }
 }
 
-export function useExperienceTipCounts(userId: string | undefined) {
-  const [result, setResult] = useState<{ userId: string; counts: ExperienceTipCounts }>();
+export function useExperienceTipCounts(userId: string | undefined, organizationId?: string | null) {
+  const scopeKey = userId ? `${userId}:${organizationId ?? ''}` : '';
+  const [result, setResult] = useState<{ scopeKey: string; counts: ExperienceTipCounts }>();
   const activity = useRef<{ refresh: () => void; markSeen: (tab: ExperienceTipActivityTab) => void }>(undefined);
   const refreshCounts = useCallback(() => activity.current?.refresh(), []);
   const markSeen = useCallback((tab: ExperienceTipActivityTab) => activity.current?.markSeen(tab), []);
 
   useEffect(() => {
-    if (!userId) {
+    if (!userId || !scopeKey) {
       setResult(undefined);
       return;
     }
     let active = true;
     let generation = 0;
-    const storageKey = 'seed.experienceTipActivitySeen:' + userId;
+    const storageKey = organizationId
+      ? `seed.experienceTipActivitySeen:${userId}:${organizationId}`
+      : 'seed.experienceTipActivitySeen:' + userId;
     let seen = readSeen(storageKey);
     let latest: ExperienceTipCounts | undefined;
     const refresh = async () => {
@@ -46,7 +49,7 @@ export function useExperienceTipCounts(userId: string | undefined) {
           };
           saveSeen(storageKey, seen);
         }
-        setResult({ userId, counts });
+        setResult({ scopeKey, counts });
       } catch {
         // Keep the last counts for this account while the Cloud request is unavailable.
       }
@@ -60,7 +63,7 @@ export function useExperienceTipCounts(userId: string | undefined) {
         seen = { ...seen, [cursor]: latest.as_of };
         saveSeen(storageKey, seen);
         latest = { ...latest, [count]: 0 };
-        setResult({ userId, counts: latest });
+        setResult({ scopeKey, counts: latest });
         void refresh();
       },
     };
@@ -73,7 +76,7 @@ export function useExperienceTipCounts(userId: string | undefined) {
       activity.current = undefined;
       unsubscribe();
     };
-  }, [userId]);
+  }, [organizationId, scopeKey, userId]);
 
-  return { counts: result && result.userId === userId ? result.counts : undefined, refreshCounts, markSeen };
+  return { counts: result && result.scopeKey === scopeKey ? result.counts : undefined, refreshCounts, markSeen };
 }

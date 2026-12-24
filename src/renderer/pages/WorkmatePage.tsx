@@ -517,17 +517,37 @@ export function WorkmatePage({
     setResolvedExternalCards([]);
   }, []);
 
+  const directoryRequestSeqRef = useRef(0);
   const loadInviteDirectory = useCallback(async () => {
+    const seq = ++directoryRequestSeqRef.current;
     setLoadingDirectory(true);
     try {
       const dir = await window.motusSeed.workmateDirectory();
+      if (directoryRequestSeqRef.current !== seq) return;
       setDirectory(dir);
     } catch {
+      if (directoryRequestSeqRef.current !== seq) return;
       setDirectory({ colleagues: [], workbenches: [] });
     } finally {
-      setLoadingDirectory(false);
+      if (directoryRequestSeqRef.current === seq) {
+        setLoadingDirectory(false);
+      }
     }
   }, []);
+
+  const prevWorkmateOrgIdRef = useRef<string | null | undefined>(undefined);
+  const activeWorkmateOrgId = snapshot.activeOrganizationId ?? null;
+  useEffect(() => {
+    const prev = prevWorkmateOrgIdRef.current;
+    prevWorkmateOrgIdRef.current = activeWorkmateOrgId;
+    if (prev === undefined || prev === activeWorkmateOrgId) return;
+    directoryRequestSeqRef.current += 1;
+    setDirectory({ colleagues: [], workbenches: [] });
+    resetInvitePickerState();
+    if (createOpen || (membersOpen && membersSubView === 'invite')) {
+      void loadInviteDirectory();
+    }
+  }, [activeWorkmateOrgId, createOpen, loadInviteDirectory, membersOpen, membersSubView, resetInvitePickerState]);
 
   const openCreateDialog = async () => {
     setMembersOpen(false);

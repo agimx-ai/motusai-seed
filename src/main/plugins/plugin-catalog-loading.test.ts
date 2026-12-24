@@ -2472,4 +2472,74 @@ describe('Runtime plugin catalog loading', () => {
       expect(cloudAccessToken).toHaveBeenCalledWith('active-token')
     })
   })
+
+  it('refreshes experience tips after plugin services settle on org switch and when an org tips provider publishes capabilities', async () => {
+    const orgA = '11111111-1111-4111-8111-111111111111'
+    const orgB = '22222222-2222-4222-8222-222222222222'
+    const order: string[] = []
+    const resetTips = vi.fn(() => order.push('reset'))
+    const emit = vi.fn((event: { type: string }) => order.push(`emit:${event.type}`))
+    const runtime = setup()
+    Object.assign(runtime, {
+      user: { id: 'u-1', displayName: 'Dev', username: 'dev', role: 'developer' },
+      activeOrganizationId: orgA,
+      debugCatalogOrganizations: [
+        { id: orgA, name: 'AGIMX', isMember: true },
+        { id: orgB, name: '爱索尔 VPN', isMember: false },
+      ],
+      experienceTipsRouter: { reset: resetTips },
+      store: { setActiveOrganizationId: vi.fn(async () => {}) },
+      emit,
+      meetingManager: { refreshVoiceprintDirectory: vi.fn(async () => {}) },
+      syncWorkbenchScope: vi.fn(async () => {}),
+      refreshPluginCatalog: vi.fn(async () => []),
+      waitForPluginServices: vi.fn(async () => {
+        order.push('waitForPluginServices')
+      }),
+      syncWorkbenchDataCatalogBestEffort: vi.fn(async () => {}),
+      syncWorkbenchBadgesBestEffort: vi.fn(async () => ({ entries: [] })),
+      refreshEnterpriseBranding: vi.fn(async () => {}),
+    })
+
+    await runtime.setActiveOrganization(orgB)
+    const waitIdx = order.indexOf('waitForPluginServices')
+    const articlesIdx = order.indexOf('emit:experience.articles.changed')
+    expect(waitIdx).toBeGreaterThanOrEqual(0)
+    expect(articlesIdx).toBeGreaterThan(waitIdx)
+
+    // Publishing org_experience_tips capability also notifies renderer so org dropdown appears immediately
+    emit.mockClear()
+    resetTips.mockClear()
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge.org-2',
+      version: '0.1.13',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: { id: 'com.motusai.seed.edge.org-2', name: 'Edge', description: 'Edge', author: 'MotusAI', version: '0.1.13', minAppVersion: '0.3.49' },
+    }
+    Object.assign(runtime, {
+      pluginCapabilityCatalog: {
+        capabilities: () => [
+          {
+            id: 'org_experience_tips',
+            version: 1,
+            methods: [{ name: 'request', risk: 'write', annotations: { 'experience_tips.org_provider': true } }],
+          },
+        ],
+      },
+    })
+    Reflect.get(runtime, 'notifyExperienceTipsProviderChangedIfApplicable').call(runtime, edgePlugin)
+    expect(resetTips).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledWith({ type: 'experience.articles.changed' })
+    expect(emit).toHaveBeenCalledWith({ type: 'experience.comments.changed' })
+  })
 })

@@ -68,7 +68,7 @@ export default function App() {
     useSeed();
   const obsidian = useObsidianIntegration(Boolean(snapshot?.user));
   const { counts: experienceTipCounts, refreshCounts: refreshExperienceTipCounts, markSeen: markExperienceTipActivitySeen } =
-    useExperienceTipCounts(snapshot?.user?.id);
+    useExperienceTipCounts(snapshot?.user?.id, snapshot?.activeOrganizationId);
   const themePreference = snapshot?.themePreference ?? 'system';
   const presentationThemePreference = !snapshot?.user ? 'system' : themePreference;
   const { resolvedTheme, themeRevision } = useTheme(presentationThemePreference, {
@@ -1110,7 +1110,7 @@ export default function App() {
             )}
             {view === 'experience-tips' && (
               <ExperienceTipsPage
-                key={snapshot.user.id}
+                key={`${snapshot.user.id}:${snapshot.activeOrganizationId ?? ''}`}
                 dark={resolvedTheme === 'dark'}
                 actionsContainer={experienceTipsActions}
                 counts={experienceTipCounts}
