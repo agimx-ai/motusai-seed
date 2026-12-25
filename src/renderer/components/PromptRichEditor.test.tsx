@@ -164,7 +164,9 @@ describe('PromptRichEditor inline atomic entities', () => {
     const textbox = screen.getByRole('textbox');
     const editorChip = textbox.querySelector('[data-inline-entity="dataset"]') as HTMLElement | null;
     expect(editorChip?.className).toContain('inline');
-    expect(editorChip?.className).toContain('whitespace-nowrap');
+    expect(editorChip?.className).toContain('whitespace-normal');
+    expect(editorChip?.className).toContain('break-words');
+    expect(editorChip?.className).not.toContain('whitespace-nowrap');
     expect(editorChip?.className).not.toContain('inline-flex');
     expect(editorChip?.className).not.toContain('align-[-0.18em]');
     expect(editorChip?.className).toContain('text-[#007aff]');
@@ -177,6 +179,9 @@ describe('PromptRichEditor inline atomic entities', () => {
     expect(badgeChip?.getAttribute('data-entity-id')).toBe('oms_sales_order_header');
     expect(badgeChip?.getAttribute('data-entity-label')).toBe('销售订单头');
     expect(badgeChip?.className).toContain('inline');
+    expect(badgeChip?.className).toContain('whitespace-normal');
+    expect(badgeChip?.className).toContain('break-words');
+    expect(badgeChip?.className).not.toContain('whitespace-nowrap');
     expect(badgeChip?.className).toContain('text-[#007aff]');
     expect(badgeChip?.className).not.toContain('inline-flex');
     expect(badgeChip?.firstElementChild?.className).toContain('align-middle');

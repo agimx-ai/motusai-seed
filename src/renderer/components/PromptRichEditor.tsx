@@ -293,12 +293,12 @@ function createInlineEntityExtension(
                     : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
             dom.className =
               kind === 'workbench'
-                ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#4f46e5] select-none dark:text-[#818cf8]'
+                ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#4f46e5] select-none dark:text-[#818cf8]'
                 : kind === 'user'
-                  ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-emerald-700 select-none dark:text-emerald-400'
+                  ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-emerald-700 select-none dark:text-emerald-400'
                   : kind === 'resource'
-                    ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#6d28d9] select-none dark:text-[#c4b5fd]'
-                    : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
+                    ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#6d28d9] select-none dark:text-[#c4b5fd]'
+                    : 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
           }
           dom.setAttribute('data-inline-entity', kind);
           dom.setAttribute('data-entity-id', id);
@@ -458,14 +458,14 @@ export function InlineDatasetBadge({
       title={title}
       className={
         onDarkSurface
-          ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-white'
+          ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-white'
           : isWorkbench
-            ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#4f46e5] dark:text-[#818cf8]'
+            ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#4f46e5] dark:text-[#818cf8]'
             : isUser
-              ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-emerald-700 dark:text-emerald-400'
+              ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-emerald-700 dark:text-emerald-400'
               : isResource
-                ? 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#6d28d9] dark:text-[#c4b5fd]'
-                : 'inline whitespace-nowrap rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
+                ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#6d28d9] dark:text-[#c4b5fd]'
+                : 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
       }
     >
       <span
