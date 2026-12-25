@@ -481,8 +481,13 @@ describe('BrowserPopoverOverlay composer-options', () => {
     fireEvent.click(findMenuItem);
     expect(openPopoverMock).toHaveBeenCalledWith(
       'find',
-      expect.objectContaining({ width: 344, height: 72 }),
+      expect.objectContaining({ width: 344, height: 84 }),
     );
+    // Simulate synchronous popoverView shrink triggered by main process before state.popover updates to 'find'
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 344 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 84 });
+    fireEvent(window, new Event('resize'));
+    expect(closePopoverMock).not.toHaveBeenCalled();
 
     act(() => {
       emit({
@@ -530,6 +535,47 @@ describe('BrowserPopoverOverlay composer-options', () => {
         state: buildState({ popover: null, popoverAnchor: null }),
       });
     });
+  });
+
+  it('disables page-only more-menu items on blank tabs', async () => {
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      buildState({
+        popover: 'more-menu',
+        popoverAnchor: { x: 1180, y: 8, width: 28, height: 28 },
+        tabs: [
+          {
+            id: 'tab-blank',
+            title: '新标签页',
+            url: 'about:blank',
+            displayHost: '',
+            isLoading: false,
+            canGoBack: false,
+            canGoForward: false,
+            zoomFactor: 1,
+            devicePreset: 'desktop',
+            active: true,
+            isBlank: true,
+          },
+        ],
+      }),
+    );
+
+    render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserPopoverOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    const findItem = (await screen.findByRole('menuitem', { name: '在页面中查找' })) as HTMLButtonElement;
+    const printItem = screen.getByRole('menuitem', { name: '打印' }) as HTMLButtonElement;
+    const screenshotItem = screen.getByRole('menuitem', { name: '截取屏幕截图' }) as HTMLButtonElement;
+    const settingsItem = screen.getByRole('menuitem', { name: '浏览器设置' }) as HTMLButtonElement;
+    expect(findItem.disabled).toBe(true);
+    expect(printItem.disabled).toBe(true);
+    expect(screenshotItem.disabled).toBe(true);
+    expect(settingsItem.disabled).toBe(false);
   });
 
   it('plays animated exit on main-driven popoverClosing and keeps new popover alive when cross-switching', async () => {

@@ -696,6 +696,7 @@ export type SeedEvent =
   | { type: 'workmate.changed'; roomId?: string; receiptId?: string }
   | { type: 'browser_work.changed'; state: import('./browser-work').BrowserWorkStateSnapshot }
   | { type: 'browser_work.open_settings' }
+  | { type: 'browser_work.toast'; tone: 'success' | 'error'; message: string }
   | { type: 'home.changed' }
   | { type: 'home.navigate'; target: SeedAppNavigationTarget }
   | {

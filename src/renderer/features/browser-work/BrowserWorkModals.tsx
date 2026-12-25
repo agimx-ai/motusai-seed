@@ -368,6 +368,18 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
     }
   }, [panel, historyQuery]);
 
+  useEffect(() => {
+    if (!panel || panel === 'save-playbook') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        void window.motusSeed.browserWorkSetModalPanel(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [panel]);
+
   if (!panel) return null;
 
   if (panel === 'save-playbook') {

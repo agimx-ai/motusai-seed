@@ -195,6 +195,7 @@ export function BrowserPopoverOverlay() {
   const exitFallbackTimerRef = useRef<number | null>(null);
   const optionsCardRef = useRef<HTMLDivElement>(null);
   const omniboxListRef = useRef<HTMLDivElement>(null);
+  const pendingPopoverSwitchRef = useRef<BrowserWorkStateSnapshot['popover']>(null);
   const annotationVoiceActiveRef = useRef(false);
   const agentModelsCountRef = useRef(0);
   agentModelsCountRef.current = agentModels.length;
@@ -251,6 +252,12 @@ export function BrowserPopoverOverlay() {
   );
 
   useEffect(() => {
+    if (
+      pendingPopoverSwitchRef.current &&
+      (state?.popover === pendingPopoverSwitchRef.current || state?.popover === null)
+    ) {
+      pendingPopoverSwitchRef.current = null;
+    }
     if (state?.popoverClosing) return;
     if (exitFallbackTimerRef.current) {
       window.clearTimeout(exitFallbackTimerRef.current);
@@ -427,6 +434,7 @@ export function BrowserPopoverOverlay() {
       openedH = window.innerHeight;
     });
     const handleResize = () => {
+      if (pendingPopoverSwitchRef.current) return;
       if (openedW === 0 || openedH === 0) {
         openedW = window.innerWidth;
         openedH = window.innerHeight;
@@ -1289,6 +1297,7 @@ export function BrowserPopoverOverlay() {
       <DropdownMenuRoot
         open={state?.popover === 'more-menu' && Boolean(state.popoverAnchor)}
         onOpenChange={(nextOpen) => {
+          if (pendingPopoverSwitchRef.current) return;
           if (!nextOpen && state?.popover === 'more-menu') {
             close();
           }
@@ -1347,27 +1356,34 @@ export function BrowserPopoverOverlay() {
             <>
               <DropdownMenuItem
                 keepOpen
+                disabled={!activeTab || activeTab.isBlank}
                 icon={<Search size={14} strokeWidth={1.8} />}
                 onSelect={() => {
                   setSubMenu('root');
+                  pendingPopoverSwitchRef.current = 'find';
                   void window.motusSeed.browserWorkOpenPopover('find', {
                     x: Math.max(16, window.innerWidth - 360),
                     y: 88,
                     width: 344,
-                    height: 72,
+                    height: 84,
                   });
                 }}
               >
                 在页面中查找
               </DropdownMenuItem>
               <DropdownMenuItem
+                disabled={!activeTab || activeTab.isBlank}
                 icon={<Printer size={14} strokeWidth={1.8} />}
                 onSelect={() => void window.motusSeed.browserWorkPrint(activeTab?.id)}
               >
                 打印
               </DropdownMenuItem>
 
-              <div className="flex min-h-8 items-center justify-between gap-3 rounded-[9px] px-2.5 py-1 text-[13px] leading-5 text-popover-foreground select-none">
+              <div
+                className={`flex min-h-8 items-center justify-between gap-3 rounded-[9px] px-2.5 py-1 text-[13px] leading-5 text-popover-foreground select-none ${
+                  !activeTab || activeTab.isBlank ? 'opacity-50' : ''
+                }`}
+              >
                 <span className="flex items-center gap-2">
                   <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
                     <ZoomIn size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -1379,6 +1395,7 @@ export function BrowserPopoverOverlay() {
                     <Button
                       variant="ghost"
                       size="icon-xs"
+                      disabled={!activeTab || activeTab.isBlank}
                       aria-label="缩小"
                       onClick={() => void window.motusSeed.browserWorkSetZoom('out', activeTab?.id)}
                       className="size-5 rounded-md"
@@ -1391,6 +1408,7 @@ export function BrowserPopoverOverlay() {
                     <Button
                       variant="ghost"
                       size="icon-xs"
+                      disabled={!activeTab || activeTab.isBlank}
                       aria-label="放大"
                       onClick={() => void window.motusSeed.browserWorkSetZoom('in', activeTab?.id)}
                       className="size-5 rounded-md"
@@ -1401,6 +1419,7 @@ export function BrowserPopoverOverlay() {
                   <Button
                     variant="ghost"
                     size="icon-xs"
+                    disabled={!activeTab || activeTab.isBlank}
                     aria-label="重置缩放"
                     onClick={() => void window.motusSeed.browserWorkSetZoom('reset', activeTab?.id)}
                     className="size-6 rounded-md text-muted-foreground hover:text-foreground"
@@ -1414,6 +1433,7 @@ export function BrowserPopoverOverlay() {
 
               <DropdownMenuItem
                 keepOpen
+                disabled={!activeTab || activeTab.isBlank}
                 icon={<Smartphone size={14} strokeWidth={1.8} />}
                 onSelect={() => setSubMenu('device')}
               >
@@ -1428,8 +1448,13 @@ export function BrowserPopoverOverlay() {
                 </span>
               </DropdownMenuItem>
               <DropdownMenuItem
+                disabled={!activeTab || activeTab.isBlank}
                 icon={<Camera size={14} strokeWidth={1.8} />}
-                onSelect={() => void window.motusSeed.browserWorkCaptureScreenshot(activeTab?.id)}
+                onSelect={() =>
+                  void window.motusSeed
+                    .browserWorkCaptureScreenshot(activeTab?.id)
+                    .catch(() => undefined)
+                }
               >
                 截取屏幕截图
               </DropdownMenuItem>
@@ -1446,15 +1471,7 @@ export function BrowserPopoverOverlay() {
                 icon={<KeyRound size={14} strokeWidth={1.8} />}
                 onSelect={() => openModal('passwords')}
               >
-                <span className="flex w-full items-center justify-between gap-2">
-                  <span className="truncate">密码和自动填充</span>
-                  <ChevronRight
-                    size={13}
-                    strokeWidth={1.8}
-                    className="shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                </span>
+                密码和自动填充
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<Download size={14} strokeWidth={1.8} />}

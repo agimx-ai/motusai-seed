@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
-  ExternalLink,
   Globe,
   KeyRound,
   MoreHorizontal,
@@ -724,33 +723,6 @@ export function BrowserTopBar({
               className="rounded-full"
             >
               安全记住
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Optional compact external link quick indicator on device emulation */}
-      {activeTab && activeTab.devicePreset !== 'desktop' && (
-        <div className="flex items-center justify-between border-t border-border/50 bg-muted/40 px-3.5 py-1 text-[11.5px] text-muted-foreground">
-          <span>
-            设备模拟模式：{activeTab.devicePreset === 'mobile' ? '手机 (390×844)' : '平板 (820×1180)'}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => void window.motusSeed.browserWorkOpenExternal(activeTab.url)}
-              className="h-6 gap-1 rounded-full px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
-            >
-              <ExternalLink size={11} /> 外部打开
-            </Button>
-            <Button
-              variant="link"
-              size="xs"
-              onClick={() => void window.motusSeed.browserWorkSetDevicePreset('desktop', activeTab.id)}
-              className="h-6 px-1 text-[11.5px] text-foreground"
-            >
-              恢复桌面视图
             </Button>
           </div>
         </div>

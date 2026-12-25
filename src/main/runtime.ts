@@ -13366,8 +13366,24 @@ export class SeedRuntime {
     this.browserWorkspace.printPage(tabId);
   }
 
-  browserWorkCaptureScreenshot(tabId?: string) {
-    return this.browserWorkspace.captureScreenshotToDisk(tabId);
+  async browserWorkCaptureScreenshot(tabId?: string) {
+    try {
+      const res = await this.browserWorkspace.captureScreenshotToDisk(tabId);
+      this.emit({
+        type: 'browser_work.toast',
+        tone: 'success',
+        message: '截图已复制到剪贴板，并保存至「下载/MotusAI-Seed-Screenshots」',
+      });
+      return res;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '截取屏幕截图失败。';
+      this.emit({
+        type: 'browser_work.toast',
+        tone: 'error',
+        message,
+      });
+      throw error;
+    }
   }
 
   browserWorkSetComposerExpanded(expanded: boolean) {

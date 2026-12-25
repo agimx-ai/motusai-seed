@@ -172,4 +172,11 @@ describe('BrowserWorkModals save-playbook dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '放弃' }));
     expect(cancelRecordingMock).toHaveBeenCalledTimes(1);
   });
+
+  it('closes non-Radix browser utility modals on Escape key', async () => {
+    render(<BrowserWorkModals state={buildState({ modalPanel: 'import-passwords' })} />);
+    await screen.findByText('导入书签与浏览器密码 CSV');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(window.motusSeed.browserWorkSetModalPanel).toHaveBeenCalledWith(null);
+  });
 });

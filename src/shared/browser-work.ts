@@ -321,3 +321,66 @@ export type BrowserPageSnapshotResult = {
   elements: BrowserSnapshotElement[];
   text_excerpt: string;
 };
+
+export const BROWSER_DEVICE_PRESET_SIZES: Record<
+  Exclude<BrowserDevicePreset, 'desktop'>,
+  { width: number; height: number; deviceScaleFactor: number; label: string }
+> = {
+  mobile: { width: 390, height: 844, deviceScaleFactor: 2, label: '手机视口' },
+  tablet: { width: 820, height: 1180, deviceScaleFactor: 2, label: '平板视口' },
+};
+
+export type BrowserDeviceViewportLayout = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  deviceWidth: number;
+  deviceHeight: number;
+  scale: number;
+};
+
+/**
+ * Shared layout calculation used by both BrowserWorkPage (gray stage + centered framed device
+ * bezel) and BrowserWorkspaceManager (WebContentsView bounds + Chromium device emulation scale)
+ * so the rendered webpage sits pixel-locked inside the centered device frame without clipping.
+ */
+export function computeDeviceViewportLayout(
+  stageWidth: number,
+  stageHeight: number,
+  preset: BrowserDevicePreset,
+): BrowserDeviceViewportLayout {
+  if (preset === 'desktop' || stageWidth <= 0 || stageHeight <= 0) {
+    return {
+      x: 0,
+      y: 0,
+      width: Math.max(0, Math.round(stageWidth)),
+      height: Math.max(0, Math.round(stageHeight)),
+      deviceWidth: Math.max(0, Math.round(stageWidth)),
+      deviceHeight: Math.max(0, Math.round(stageHeight)),
+      scale: 1,
+    };
+  }
+  const spec = BROWSER_DEVICE_PRESET_SIZES[preset];
+  const padX = Math.min(48, Math.max(16, Math.round(stageWidth * 0.04)));
+  const padTop = 20;
+  // Reserve comfortable bottom clearance so the floating composer capsule never overlaps the simulated screen.
+  const padBottom = stageHeight >= 460 ? 80 : 20;
+  const availW = Math.max(120, stageWidth - padX * 2);
+  const availH = Math.max(120, stageHeight - padTop - padBottom);
+  const rawScale = Math.min(1, availW / spec.width, availH / spec.height);
+  const scale = Number(Math.max(0.25, rawScale).toFixed(4));
+  const width = Math.max(120, Math.round(spec.width * scale));
+  const height = Math.max(120, Math.round(spec.height * scale));
+  const x = Math.max(0, Math.round((stageWidth - width) / 2));
+  const y = Math.max(padTop, Math.round(padTop + Math.max(0, availH - height) / 2));
+  return {
+    x,
+    y,
+    width,
+    height,
+    deviceWidth: spec.width,
+    deviceHeight: spec.height,
+    scale,
+  };
+}

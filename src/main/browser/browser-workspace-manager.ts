@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   app,
+  clipboard,
+  ClipboardItem,
   dialog,
   session,
   shell,
@@ -11,8 +13,9 @@ import {
   type DownloadItem,
   type Session,
 } from 'electron';
-import type {
-  BrowserAgentActivityState,
+import {
+  computeDeviceViewportLayout,
+  type BrowserAgentActivityState,
   BrowserBookmarkImportResult,
   BrowserBookmarkItem,
   BrowserClearDataOptions,
@@ -71,6 +74,7 @@ type ManagedTab = {
   zoomFactor: number;
   devicePreset: BrowserDevicePreset;
   deviceEmulationActive: boolean;
+  lastEmulatedScale?: number;
   backgroundViewportEmulated?: boolean;
   isBlank: boolean;
   pendingLoadUrl?: string;
@@ -444,9 +448,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           win.contentView.addChildView(tab.view);
           attachedNewPage = true;
         }
-        tab.view.setBounds(this.roundBounds(this.pageBounds));
+        const tabBounds = this.computeTabViewBounds(tab.devicePreset);
+        tab.view.setBounds(tabBounds);
         tab.view.setVisible(true);
-        if (tab.backgroundViewportEmulated && tab.devicePreset === 'desktop') {
+        if (tab.devicePreset !== 'desktop') {
+          this.syncDeviceEmulationScale(tab);
+        } else if (tab.backgroundViewportEmulated) {
           tab.backgroundViewportEmulated = false;
           if (!tab.deviceEmulationActive && !tab.view.webContents.isDestroyed()) {
             void this.cdp.clearLogicalViewport(tab.view.webContents);
@@ -848,7 +855,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.emitState();
     });
     wc.on('focus', () => {
-      if (this.popover !== null || this.omnibox !== null) {
+      if (this.popover !== null || this.omnibox !== null || this.findInPage.active) {
+        if (this.findInPage.active) {
+          if (!wc.isDestroyed()) {
+            wc.stopFindInPage('clearSelection');
+          }
+          this.findInPage = { active: false, query: '', activeMatchOrdinal: 0, matches: 0 };
+        }
         this.popover = null;
         this.popoverAnchor = null;
         this.omnibox = null;
@@ -1448,6 +1461,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.lastClosedPopoverKind = closedKind;
       this.lastPopoverClosedAt = Date.now();
     }
+    if (closedKind === 'find' && this.findInPage.active) {
+      const active = this.getActiveTab();
+      if (active && !active.view.webContents.isDestroyed()) {
+        active.view.webContents.stopFindInPage('clearSelection');
+      }
+      this.findInPage = { active: false, query: '', activeMatchOrdinal: 0, matches: 0 };
+    }
     this.popover = null;
     this.popoverClosing = false;
     this.popoverAnchor = null;
@@ -1461,7 +1481,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   createTab(url?: string, activate = true): BrowserTabSnapshot {
-    const tab = this.createTabInternal(url, activate);
+    const effectiveUrl = url === undefined ? this.vault.getSettings().homeUrl || undefined : url;
+    const tab = this.createTabInternal(effectiveUrl, activate);
     return this.getState().tabs.find((item) => item.id === tab.id)!;
   }
 
@@ -1579,7 +1600,32 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const tab = (tabId ? this.tabs.get(tabId) : this.getActiveTab()) ?? null;
     if (!tab) return;
     this.applyDevicePresetToTab(tab, preset);
+    this.syncZOrderAndVisibility();
     this.emitState();
+  }
+
+  private computeTabViewBounds(preset: BrowserDevicePreset): BrowserOverlayBounds {
+    if (preset === 'desktop' || this.pageBounds.width <= 10 || this.pageBounds.height <= 10) {
+      return this.roundBounds(this.pageBounds);
+    }
+    const layout = computeDeviceViewportLayout(this.pageBounds.width, this.pageBounds.height, preset);
+    return this.roundBounds({
+      x: this.pageBounds.x + layout.x,
+      y: this.pageBounds.y + layout.y,
+      width: layout.width,
+      height: layout.height,
+    });
+  }
+
+  private syncDeviceEmulationScale(tab: ManagedTab): void {
+    if (tab.devicePreset === 'desktop' || tab.view.webContents.isDestroyed()) return;
+    const layout = computeDeviceViewportLayout(
+      this.pageBounds.width,
+      this.pageBounds.height,
+      tab.devicePreset,
+    );
+    if (tab.deviceEmulationActive && tab.lastEmulatedScale === layout.scale) return;
+    this.applyDevicePresetToTab(tab, tab.devicePreset);
   }
 
   private applyDevicePresetToTab(tab: ManagedTab, preset: BrowserDevicePreset): void {
@@ -1595,19 +1641,22 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           void this.cdp.clearLogicalViewport(tab.view.webContents);
         }
         tab.deviceEmulationActive = false;
+        tab.lastEmulatedScale = undefined;
         tab.backgroundViewportEmulated = false;
       }
     } else {
       tab.backgroundViewportEmulated = false;
+      const layout = computeDeviceViewportLayout(this.pageBounds.width, this.pageBounds.height, preset);
       tab.view.webContents.enableDeviceEmulation({
         screenPosition: cfg.screenPosition,
         screenSize: cfg.screenSize,
         viewPosition: { x: 0, y: 0 },
         deviceScaleFactor: cfg.deviceScaleFactor,
         viewSize: cfg.viewSize,
-        scale: 1,
+        scale: layout.scale,
       });
       tab.deviceEmulationActive = true;
+      tab.lastEmulatedScale = layout.scale;
     }
   }
 
@@ -1615,13 +1664,21 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const tab = this.getActiveTab();
     if (!tab || tab.isBlank || tab.view.webContents.isDestroyed()) return;
     const clean = query.trim();
-    this.findInPage = { ...this.findInPage, active: true, query: clean };
+    const isSameQuery = this.findInPage.active && this.findInPage.query === clean;
+    this.findInPage = {
+      ...this.findInPage,
+      active: true,
+      query: clean,
+      ...(isSameQuery ? {} : { matches: 0, activeMatchOrdinal: 0 }),
+    };
     if (!clean) {
       tab.view.webContents.stopFindInPage('clearSelection');
       this.findInPage.matches = 0;
       this.findInPage.activeMatchOrdinal = 0;
     } else {
-      tab.view.webContents.findInPage(clean, { forward, findNext: true });
+      // Electron's FindInPageOptions.findNext is inverted: `true` begins a new search session,
+      // `false` advances to the next/previous match within the existing session.
+      tab.view.webContents.findInPage(clean, { forward, findNext: !isSameQuery });
     }
     this.emitState();
   }
@@ -1648,6 +1705,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
     const img = await tab.view.webContents.capturePage();
     const pngBuffer = img.toPNG();
+    try {
+      await clipboard.write([
+        new ClipboardItem({
+          'image/png': new Blob([new Uint8Array(pngBuffer)], { type: 'image/png' }),
+        }),
+      ]);
+    } catch {
+      // Clipboard write is best-effort; still persist file to disk.
+    }
     const dir = join(app.getPath('downloads'), 'MotusAI-Seed-Screenshots');
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `screenshot-${Date.now()}.png`);
