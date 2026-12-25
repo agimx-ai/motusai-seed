@@ -250,13 +250,13 @@ export function BrowserRecordingPopoverBody({
             )}
           </Button>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
             onClick={() => {
               onActionClose?.();
               void window.motusSeed.browserWorkRecordingCancel();
             }}
-            className="h-8 rounded-full px-2 text-[12px] text-muted-foreground hover:bg-black/[0.055] hover:text-foreground dark:hover:bg-white/[0.10]"
+            className="h-8 rounded-full border-black/[0.09] bg-black/[0.03] px-2 text-[12px] text-muted-foreground shadow-none hover:bg-black/[0.06] hover:text-foreground dark:border-white/[0.12] dark:bg-white/[0.06] dark:hover:bg-white/[0.10]"
           >
             取消
           </Button>

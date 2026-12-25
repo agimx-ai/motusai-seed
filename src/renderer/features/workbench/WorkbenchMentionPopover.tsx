@@ -8,7 +8,7 @@ import {
   FolderOpen,
   LayoutGrid,
   Loader2,
-  SquareMousePointer,
+  ScrollText,
   Table2,
 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
@@ -332,7 +332,7 @@ function MentionSourceIcon({
   }
   if (sourceKey === 'builtin.browser/browser/playbooks') {
     return (
-      <SquareMousePointer
+      <ScrollText
         data-slot="mention-item-icon-playbook"
         className={`${sizeClass} shrink-0 opacity-65`}
       />

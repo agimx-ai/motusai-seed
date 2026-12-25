@@ -225,7 +225,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     approvalMode: '',
   };
   private popover: BrowserPopoverKind = null;
+  private popoverClosing = false;
+  private popoverCloseTimer: NodeJS.Timeout | null = null;
   private popoverAnchor: BrowserOverlayBounds | null = null;
+  private lastTopHeaderOffsetY = 36;
+  private lastClosedPopoverKind: BrowserPopoverKind = null;
+  private lastPopoverClosedAt = 0;
   private omnibox: BrowserOmniboxState | null = null;
   private sessionTabsRestored = false;
   private persistTabsTimer: NodeJS.Timeout | null = null;
@@ -488,16 +493,101 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         if (this.popover === 'find' || this.popover === 'omnibox') {
           this.popoverView.setBounds(this.roundBounds(this.popoverBounds));
         } else {
-          this.popoverView.setBounds(this.getFullContentBounds(win));
+          const offsetX = this.computePopoverViewportOffsetX(win);
+          const offsetY = this.computePopoverViewportOffsetY(win);
+          const full = this.getFullContentBounds(win);
+          this.popoverView.setBounds(
+            this.roundBounds({
+              x: offsetX,
+              y: offsetY,
+              width: Math.max(280, full.width - offsetX),
+              height: Math.max(120, full.height - offsetY),
+            }),
+          );
         }
         this.popoverView.setVisible(true);
       } else {
+        this.clearPopoverCloseTimer();
+        this.popoverClosing = false;
         if (this.hostVisible) {
-          this.popoverView.setBounds(this.getFullContentBounds(win));
+          // Keep popoverView pre-sized to the top-header popover area so opening a LiquidGlass
+          // popover never triggers a frame-1 horizontal width jump.
+          const full = this.getFullContentBounds(win);
+          const idleOffsetX = this.computeTopHeaderOffsetX(win);
+          const idleOffsetY = Math.min(this.lastTopHeaderOffsetY, Math.max(0, full.height - 120));
+          this.popoverView.setBounds(
+            this.roundBounds({
+              x: idleOffsetX,
+              y: idleOffsetY,
+              width: Math.max(280, full.width - idleOffsetX),
+              height: Math.max(120, full.height - idleOffsetY),
+            }),
+          );
         }
         this.popoverView.setVisible(false);
       }
     }
+  }
+
+  private isTopHeaderPopover(kind: BrowserPopoverKind): boolean {
+    return kind === 'vault' || kind === 'more-menu' || kind === 'playbooks' || kind === 'recording';
+  }
+
+  private isLiquidGlassPopover(kind: BrowserPopoverKind): boolean {
+    return kind === 'vault' || kind === 'playbooks' || kind === 'recording';
+  }
+
+  private clearPopoverCloseTimer(): void {
+    if (this.popoverCloseTimer) {
+      clearTimeout(this.popoverCloseTimer);
+      this.popoverCloseTimer = null;
+    }
+  }
+
+  private startAnimatedPopoverClose(): void {
+    if (!this.popover) return;
+    if (!this.isLiquidGlassPopover(this.popover)) {
+      this.closePopover();
+      return;
+    }
+    if (this.popoverClosing) return;
+    this.popoverClosing = true;
+    this.clearPopoverCloseTimer();
+    this.popoverCloseTimer = setTimeout(() => {
+      this.popoverCloseTimer = null;
+      if (this.popoverClosing) {
+        this.closePopover();
+      }
+    }, 240);
+    this.emitState();
+  }
+
+  private computeTopHeaderOffsetX(win: BrowserWindow | null): number {
+    if (!win || win.isDestroyed()) return 0;
+    const content = win.getContentBounds();
+    if (this.pageBounds.width <= 200 || this.pageBounds.x <= 0) return 0;
+    return Math.max(0, Math.min(Math.round(this.pageBounds.x), Math.max(0, content.width - 360)));
+  }
+
+  private computePopoverViewportOffsetX(win: BrowserWindow | null): number {
+    if (!this.isTopHeaderPopover(this.popover)) return 0;
+    return this.computeTopHeaderOffsetX(win);
+  }
+
+  private computePopoverViewportOffsetY(win: BrowserWindow | null): number {
+    if (!this.isTopHeaderPopover(this.popover) || !this.popoverAnchor || !win || win.isDestroyed()) {
+      return 0;
+    }
+    const content = win.getContentBounds();
+    const offsetY = Math.max(
+      0,
+      Math.min(
+        Math.round(this.popoverAnchor.y + this.popoverAnchor.height),
+        Math.max(0, content.height - 120),
+      ),
+    );
+    this.lastTopHeaderOffsetY = offsetY;
+    return offsetY;
   }
 
   private getFullContentBounds(win: BrowserWindow): BrowserOverlayBounds {
@@ -524,7 +614,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     // Leave an unobstructed 16px strip along the bottom edge of the guest WebContentsView
     // so native horizontal scrollbars remain directly clickable and draggable.
     const bottomClearance = 16;
-    const isCardExpanded = this.composer.expanded || Boolean(this.recording.draftPlaybook);
+    const isCardExpanded = this.composer.expanded;
     const maxWidth = Math.max(320, this.pageBounds.width - padX * 2);
     const desiredWidth = Math.min(isCardExpanded ? 704 : 644, maxWidth);
     const availableHeight = Math.max(82, this.pageBounds.height - bottomClearance);
@@ -1060,7 +1150,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         : null,
       composer: { ...this.composer },
       popover: this.popover,
+      popoverClosing: this.popoverClosing,
       popoverAnchor: this.popoverAnchor ? { ...this.popoverAnchor } : null,
+      popoverViewportOffsetX: this.computePopoverViewportOffsetX(this.getMainWindow()),
+      popoverViewportOffsetY: this.computePopoverViewportOffsetY(this.getMainWindow()),
       omnibox: this.omnibox
         ? {
             query: this.omnibox.query,
@@ -1144,6 +1237,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     } else if (!panel && !this.modalOccluded) {
       this.pagePlaceholderDataUrl = null;
     }
+    if (!panel && this.modalPanel === 'save-playbook' && this.recording.draftPlaybook) {
+      this.resetRecordingState();
+    }
     this.modalPanel = panel;
     if (panel) {
       this.popover = null;
@@ -1174,44 +1270,82 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   openPopover(kind: BrowserPopoverKind, anchorBounds?: BrowserOverlayBounds): void {
-    if (kind === null || this.popover === kind) {
-      this.popover = null;
-      this.popoverAnchor = null;
-      this.omnibox = null;
-      this.activeAnnotationId = null;
-    } else {
-      this.popover = kind;
-      if (kind !== 'omnibox') {
-        this.omnibox = null;
+    // Only guard Radix DropdownMenu (`more-menu`) blur-close race; never block LiquidGlass popovers.
+    if (
+      this.popover === null &&
+      kind === 'more-menu' &&
+      this.lastClosedPopoverKind === 'more-menu' &&
+      Date.now() - this.lastPopoverClosedAt < 250
+    ) {
+      this.lastClosedPopoverKind = null;
+      return;
+    }
+    this.lastClosedPopoverKind = null;
+
+    if (kind === null) {
+      if (this.popover && this.isLiquidGlassPopover(this.popover)) {
+        this.startAnimatedPopoverClose();
+        return;
       }
-      if (kind !== 'annotation-comment') {
-        this.activeAnnotationId = null;
-      }
-      if (kind === 'find') {
-        this.popoverAnchor = null;
+      this.closePopover();
+      return;
+    }
+
+    if (this.popover === kind) {
+      if (this.popoverClosing) {
+        this.clearPopoverCloseTimer();
+        this.popoverClosing = false;
         if (anchorBounds) {
-          this.popoverBounds = this.clampPopoverBounds(anchorBounds);
-        } else {
-          const win = this.getMainWindow();
-          const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
-          this.popoverBounds = this.clampPopoverBounds({
-            x: Math.max(16, content.width - 360),
-            y: 88,
-            width: 344,
-            height: 72,
-          });
+          this.popoverAnchor = this.roundBounds(anchorBounds);
         }
-      } else if ((kind === 'composer-options' || kind === 'annotations-preview') && anchorBounds) {
-        const comp = this.computeClampedComposerBounds();
-        this.popoverAnchor = this.roundBounds({
-          x: comp.x + anchorBounds.x,
-          y: comp.y + anchorBounds.y,
-          width: anchorBounds.width,
-          height: anchorBounds.height,
-        });
-      } else {
-        this.popoverAnchor = anchorBounds ? this.roundBounds(anchorBounds) : null;
+        this.syncZOrderAndVisibility();
+        if (this.popoverView && !this.popoverView.webContents.isDestroyed()) {
+          this.popoverView.webContents.focus();
+        }
+        this.emitState();
+        return;
       }
+      if (this.isLiquidGlassPopover(kind)) {
+        this.startAnimatedPopoverClose();
+        return;
+      }
+      this.closePopover();
+      return;
+    }
+
+    this.clearPopoverCloseTimer();
+    this.popoverClosing = false;
+    this.popover = kind;
+    if (kind !== 'omnibox') {
+      this.omnibox = null;
+    }
+    if (kind !== 'annotation-comment') {
+      this.activeAnnotationId = null;
+    }
+    if (kind === 'find') {
+      this.popoverAnchor = null;
+      if (anchorBounds) {
+        this.popoverBounds = this.clampPopoverBounds(anchorBounds);
+      } else {
+        const win = this.getMainWindow();
+        const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+        this.popoverBounds = this.clampPopoverBounds({
+          x: Math.max(16, content.width - 360),
+          y: 88,
+          width: 344,
+          height: 72,
+        });
+      }
+    } else if ((kind === 'composer-options' || kind === 'annotations-preview') && anchorBounds) {
+      const comp = this.computeClampedComposerBounds();
+      this.popoverAnchor = this.roundBounds({
+        x: comp.x + anchorBounds.x,
+        y: comp.y + anchorBounds.y,
+        width: anchorBounds.width,
+        height: anchorBounds.height,
+      });
+    } else {
+      this.popoverAnchor = anchorBounds ? this.roundBounds(anchorBounds) : null;
     }
     this.syncZOrderAndVisibility();
     if (
@@ -1298,8 +1432,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   closePopover(): void {
+    this.clearPopoverCloseTimer();
     if (
       this.popover === null &&
+      !this.popoverClosing &&
       this.popoverAnchor === null &&
       this.omnibox === null &&
       this.activeAnnotationId === null
@@ -1307,7 +1443,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       return;
     }
     const hadActiveAnnotation = this.activeAnnotationId !== null;
+    const closedKind = this.popover;
+    if (closedKind === 'more-menu') {
+      this.lastClosedPopoverKind = closedKind;
+      this.lastPopoverClosedAt = Date.now();
+    }
     this.popover = null;
+    this.popoverClosing = false;
     this.popoverAnchor = null;
     this.omnibox = null;
     this.activeAnnotationId = null;
@@ -1858,6 +2000,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       rawSnapshots: this.recording.snapshots,
     });
     const draftYaml = serializePlaybookYaml(draft);
+    if (!this.modalPanel && !this.modalOccluded) {
+      await this.capturePlaceholderBeforeHide();
+    }
     this.mode = 'idle';
     this.recording = {
       ...this.recording,
@@ -1867,15 +2012,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       draftPlaybook: draft,
       draftYaml,
     };
-    // Expand composer so user immediately sees the Playbook Review & Save Card with visual storyboard
-    if (this.popover === 'recording') {
-      this.popover = null;
-      this.popoverAnchor = null;
-    }
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
     this.composer.visible = true;
-    this.composer.expanded = true;
+    this.composer.expanded = false;
+    this.modalPanel = 'save-playbook';
     this.syncZOrderAndVisibility();
-    this.focusOverlay('composer');
+    this.getMainWindow()?.webContents.focus();
     void this.syncOverlayForTab(tab);
     this.emitState();
     return {
@@ -1892,6 +2036,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (this.popover === 'recording') {
       this.popover = null;
       this.popoverAnchor = null;
+    }
+    if (this.modalPanel === 'save-playbook') {
+      this.modalPanel = null;
+      if (!this.modalOccluded) {
+        this.pagePlaceholderDataUrl = null;
+      }
     }
     this.resetRecordingState();
     this.composer.expanded = false;
@@ -1938,6 +2088,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       if (this.popover === 'recording') {
         this.popover = null;
         this.popoverAnchor = null;
+      }
+      if (this.modalPanel === 'save-playbook') {
+        this.modalPanel = null;
+        if (!this.modalOccluded) {
+          this.pagePlaceholderDataUrl = null;
+        }
       }
       this.resetRecordingState();
       this.composer.expanded = false;
@@ -3003,6 +3159,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   dispose(): void {
     this.persistSessionTabsNow();
+    this.clearPopoverCloseTimer();
     if (this.handoverWaiter) {
       clearTimeout(this.handoverWaiter.timer);
       this.handoverWaiter = null;

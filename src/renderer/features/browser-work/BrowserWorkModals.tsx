@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   Copy,
@@ -7,18 +7,337 @@ import {
   Globe,
   History,
   KeyRound,
+  Loader2,
   Plus,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
-import { Button, Checkbox, Input, SearchInput } from '@motus-ai/seed-sdk/react';
+import {
+  Button,
+  Checkbox,
+  DialogContent,
+  DialogRoot,
+  DialogTitle,
+  Input,
+  SearchInput,
+} from '@motus-ai/seed-sdk/react';
 import type {
   BrowserCredentialSummary,
   BrowserHistoryEntry,
+  BrowserPlaybook,
+  BrowserPlaybookStepSnapshot,
   BrowserWorkStateSnapshot,
 } from '../../../shared/browser-work';
+import { PlaybookStepThumbnail } from './PlaybookStepThumbnail';
+
+function SavePlaybookDialog({
+  draftPlaybook,
+  snapshots,
+}: {
+  draftPlaybook: BrowserPlaybook;
+  snapshots: Record<string, BrowserPlaybookStepSnapshot>;
+}) {
+  const [name, setName] = useState(draftPlaybook.name);
+  const [description, setDescription] = useState(draftPlaybook.description || '');
+  const [saveWithSnapshots, setSaveWithSnapshots] = useState(true);
+  const [previewStepId, setPreviewStepId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const lastDraftIdRef = useRef(draftPlaybook.id);
+
+  useEffect(() => {
+    if (lastDraftIdRef.current !== draftPlaybook.id) {
+      lastDraftIdRef.current = draftPlaybook.id;
+      setName(draftPlaybook.name);
+      setDescription(draftPlaybook.description || '');
+      setSaveWithSnapshots(true);
+      setPreviewStepId(null);
+      setSaving(false);
+      setError('');
+    }
+  }, [draftPlaybook.description, draftPlaybook.id, draftPlaybook.name]);
+
+  const hasAnySnapshot = Object.values(snapshots).some((s) => Boolean(s.data_url || s.redacted_reason));
+  const zoomedStep = previewStepId
+    ? draftPlaybook.steps.find((s) => s.id === previewStepId) ?? null
+    : null;
+  const hasMetadataPills =
+    draftPlaybook.inputs.length > 0 ||
+    draftPlaybook.outputs.length > 0 ||
+    draftPlaybook.steps.some((s) => s.action === 'handover_login');
+
+  const handleDiscard = () => {
+    if (saving) return;
+    void window.motusSeed.browserWorkRecordingCancel();
+  };
+
+  const handleSave = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('请输入剧本名称。');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await window.motusSeed.browserWorkPlaybookSave({
+        playbook: {
+          ...draftPlaybook,
+          name: trimmedName,
+          description: description.trim() || draftPlaybook.description,
+        },
+        includeSnapshots: saveWithSnapshots,
+      });
+      toast.success('代劳剧本已保存');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存剧本失败，请重试。');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <DialogRoot
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) handleDiscard();
+      }}
+    >
+      <DialogContent
+        hideClose
+        aria-describedby={undefined}
+        className="max-w-lg gap-0 bg-card p-5"
+        onEscapeKeyDown={(event) => {
+          if (saving) {
+            event.preventDefault();
+            return;
+          }
+          if (previewStepId) {
+            event.preventDefault();
+            setPreviewStepId(null);
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (saving) event.preventDefault();
+        }}
+      >
+        <form onSubmit={(event) => void handleSave(event)} className="flex min-h-0 flex-col">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <DialogTitle className="m-0 text-sm font-semibold text-foreground">
+                保存代劳剧本
+              </DialogTitle>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                  draftPlaybook.risk_level === 'external_impact'
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : draftPlaybook.risk_level === 'write'
+                      ? 'bg-blue-500/12 text-blue-700 dark:text-blue-300'
+                      : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {draftPlaybook.risk_level === 'external_impact'
+                  ? '含提交/发送'
+                  : draftPlaybook.risk_level === 'write'
+                    ? '含页面写入'
+                    : '只读抓取'}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleDiscard}
+              aria-label="关闭"
+              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          <div className="mt-3.5 max-h-[calc(88vh-132px)] space-y-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="space-y-2.5">
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">剧本名称</span>
+                <Input
+                  type="text"
+                  autoFocus
+                  maxLength={80}
+                  disabled={saving}
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="例如：每日抓取待发货订单"
+                />
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  用途说明
+                  <span className="ml-1 font-normal text-muted-foreground/70">（选填）</span>
+                </span>
+                <Input
+                  type="text"
+                  maxLength={200}
+                  disabled={saving}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  placeholder="简述这个流程做什么、产出什么数据"
+                />
+              </label>
+            </div>
+
+            {hasMetadataPills && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {draftPlaybook.inputs.map((param) => (
+                  <span
+                    key={param.key}
+                    className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-muted/60 px-2 py-0.5 text-[11px] text-foreground/85"
+                  >
+                    <span className="text-muted-foreground">参数</span>
+                    <code className="font-mono text-[10.5px]">{`{{${param.key}}}`}</code>
+                  </span>
+                ))}
+                {draftPlaybook.outputs.map((out) => (
+                  <span
+                    key={out.key}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300"
+                  >
+                    <span>
+                      输出 · {out.kind === 'file' ? '下载文件' : out.kind === 'table' ? '结构化表格' : '文本/回执'}
+                    </span>
+                  </span>
+                ))}
+                {draftPlaybook.steps.some((s) => s.action === 'handover_login') && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-blue-500/25 bg-blue-500/10 px-2 py-0.5 text-[11px] text-blue-700 dark:text-blue-300">
+                    <ShieldCheck size={11.5} />
+                    <span>密码已脱敏隔离，回放时由你安全登录</span>
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
+              <div className="mb-2 text-xs font-medium text-muted-foreground">
+                已提纯步骤（共 {draftPlaybook.steps.length} 步）
+              </div>
+              <div className="space-y-2">
+                {zoomedStep && (
+                  <div className="rounded-xl border border-border/75 bg-background p-2">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-medium text-foreground">{zoomedStep.intent}</span>
+                      <button
+                        type="button"
+                        aria-label="收起预览"
+                        onClick={() => setPreviewStepId(null)}
+                        className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                    <PlaybookStepThumbnail
+                      step={zoomedStep}
+                      snapshot={snapshots[zoomedStep.id]}
+                      size="lg"
+                    />
+                  </div>
+                )}
+
+                {hasAnySnapshot ? (
+                  <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {draftPlaybook.steps.map((step, idx) => {
+                      const snap = snapshots[step.id];
+                      const activeZoom = previewStepId === step.id;
+                      return (
+                        <button
+                          key={step.id}
+                          type="button"
+                          onClick={() =>
+                            setPreviewStepId((prev) => (prev === step.id ? null : step.id))
+                          }
+                          className={`flex w-[138px] shrink-0 cursor-pointer flex-col gap-1.5 rounded-xl border bg-background p-1.5 text-left transition-colors ${
+                            activeZoom
+                              ? 'border-foreground/45 ring-1 ring-foreground/20'
+                              : 'border-border/70 hover:border-foreground/25'
+                          }`}
+                        >
+                          <PlaybookStepThumbnail step={step} snapshot={snap} size="sm" />
+                          <div className="flex items-start gap-1 px-0.5">
+                            <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-muted-foreground">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            <span className="line-clamp-2 min-w-0 flex-1 text-[11px] leading-snug text-foreground/90">
+                              {step.intent}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <ol className="m-0 max-h-[148px] space-y-1.5 overflow-y-auto p-0 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {draftPlaybook.steps.map((step, idx) => (
+                      <li key={step.id} className="flex items-start gap-2 text-foreground/90">
+                        <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-[10px] font-semibold tabular-nums text-foreground/75">
+                          {idx + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 leading-snug">{step.intent}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                {hasAnySnapshot && (
+                  <div className="pt-1">
+                    <Checkbox
+                      checked={saveWithSnapshots}
+                      disabled={saving}
+                      onCheckedChange={(checked) => setSaveWithSnapshots(Boolean(checked))}
+                      label="随剧本保存步骤快照图（可随时清除）"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                {error}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
+              disabled={saving}
+              onClick={handleDiscard}
+            >
+              放弃
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-[33px] rounded-[9px] px-[15px]"
+              disabled={saving || !name.trim()}
+            >
+              {saving && <Loader2 size={13} className="animate-spin" />}
+              <span>{saving ? '保存中…' : '保存剧本'}</span>
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </DialogRoot>
+  );
+}
 
 export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }) {
   const panel = state.modalPanel;
@@ -50,6 +369,17 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
   }, [panel, historyQuery]);
 
   if (!panel) return null;
+
+  if (panel === 'save-playbook') {
+    const draftPlaybook = !state.recording?.active ? (state.recording?.draftPlaybook ?? null) : null;
+    if (!draftPlaybook) return null;
+    return (
+      <SavePlaybookDialog
+        draftPlaybook={draftPlaybook}
+        snapshots={state.recording?.snapshots ?? {}}
+      />
+    );
+  }
 
   const close = () => void window.motusSeed.browserWorkSetModalPanel(null);
 

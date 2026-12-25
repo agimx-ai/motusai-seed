@@ -1160,7 +1160,15 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.browserWorkSetModalPanel, (_event, panel) =>
     runtime.browserWorkSetModalPanel(
       z
-        .enum(['import-bookmarks', 'import-passwords', 'passwords', 'downloads', 'history', 'clear-data'])
+        .enum([
+          'import-bookmarks',
+          'import-passwords',
+          'passwords',
+          'downloads',
+          'history',
+          'clear-data',
+          'save-playbook',
+        ])
         .nullable()
         .parse(panel),
     ),

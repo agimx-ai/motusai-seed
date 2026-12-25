@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Globe, Play, Search, SquareMousePointer } from 'lucide-react';
+import { Globe, ScrollText, Search } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
 import { Input } from '@motus-ai/seed-sdk/react';
 import type { BrowserOmniboxSuggestion, BrowserPlaybookSummary } from '../../../shared/browser-work';
@@ -148,15 +148,9 @@ export function BrowserBlankStartPage({
     >
       <div className="w-full max-w-[600px] -translate-y-8">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-border/70 bg-muted/60 text-foreground shadow-sm">
-            <SquareMousePointer size={20} strokeWidth={1.8} />
-          </div>
-          <h1 className="text-[20px] font-semibold tracking-tight">
-            {t('nav.browserWork', '代劳')}
-          </h1>
-          <p className="mt-1.5 text-[13.5px] text-muted-foreground">
+          <h1 className="m-0 text-[24px] font-semibold tracking-[-0.025em] text-foreground">
             {t('browserWork.welcomeSubtitle', '你教一遍，重复操作交给小黑。')}
-          </p>
+          </h1>
         </div>
 
         <div ref={anchorRef} className="relative">
@@ -177,7 +171,7 @@ export function BrowserBlankStartPage({
               onBlur={() => setFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="输入网址（如 oa.company.com）或直接搜索..."
+              placeholder="搜索或输入网址"
               className="h-11 rounded-full border-input/80 pl-10 pr-4 text-[13.5px] shadow-none"
             />
           </form>
@@ -277,7 +271,7 @@ export function BrowserBlankStartPage({
                     }}
                     className="inline-flex h-8 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-background px-3 text-[12.5px] font-medium text-foreground/85 transition-colors hover:border-foreground/30 hover:bg-muted/60 hover:text-foreground disabled:opacity-55"
                   >
-                    <Play size={11} strokeWidth={2.2} className="shrink-0 fill-current text-foreground/70" />
+                    <ScrollText size={13} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span className="truncate">{busy ? '正在启动…' : pb.name}</span>
                     {host && (
                       <span className="hidden shrink-0 text-[11px] font-normal text-muted-foreground sm:inline">

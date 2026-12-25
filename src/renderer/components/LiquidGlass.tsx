@@ -344,6 +344,7 @@ export type LiquidGlassPopoverProps = {
   headerRight?: ReactNode;
   ariaLabel?: string;
   onClose: () => void;
+  onExitComplete?: () => void;
   className?: string;
   bodyClassName?: string;
   children: ReactNode;
@@ -372,6 +373,7 @@ export function LiquidGlassPopover({
   headerRight,
   ariaLabel,
   onClose,
+  onExitComplete,
   className,
   bodyClassName,
   children,
@@ -703,7 +705,7 @@ const NESTED_FLOATING_TARGET_SELECTOR =
       };
 
   const popoverContent = (
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={onExitComplete}>
         {open && (
           <motion.div
             ref={dialogRef}

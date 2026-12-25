@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TooltipProvider } from '@motus-ai/seed-sdk/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
@@ -109,6 +109,7 @@ describe('BrowserPopoverOverlay composer-options', () => {
   }));
   const playbookClearSnapshotsMock = vi.fn(async () => true);
   const playbookDeleteMock = vi.fn(async () => true);
+  const recordingStartMock = vi.fn(async () => ({ active: true }));
   const healApplyMock = vi.fn(async () => null);
   const healDismissMock = vi.fn(async () => undefined);
 
@@ -122,6 +123,7 @@ describe('BrowserPopoverOverlay composer-options', () => {
     playbookGetMock.mockClear();
     playbookClearSnapshotsMock.mockClear();
     playbookDeleteMock.mockClear();
+    recordingStartMock.mockClear();
     healApplyMock.mockClear();
     healDismissMock.mockClear();
     Object.defineProperty(window, 'matchMedia', {
@@ -152,6 +154,7 @@ describe('BrowserPopoverOverlay composer-options', () => {
         browserWorkPlaybookGet: playbookGetMock,
         browserWorkPlaybookClearSnapshots: playbookClearSnapshotsMock,
         browserWorkPlaybookDelete: playbookDeleteMock,
+        browserWorkRecordingStart: recordingStartMock,
         browserWorkPlaybookHealApply: healApplyMock,
         browserWorkPlaybookHealDismiss: healDismissMock,
         agentSettingsSnapshot: vi.fn(async () => ({
@@ -234,7 +237,7 @@ describe('BrowserPopoverOverlay composer-options', () => {
     expect(closePopoverMock).toHaveBeenCalledTimes(1);
   });
 
-  it('renders saved playbooks popover with inline parameter run, YAML preview, and two-step delete', async () => {
+  it('renders saved playbooks popover with storyboard preview, inline parameter run, and two-step delete without code viewer', async () => {
     (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
       buildState({
         popover: 'playbooks',
@@ -269,15 +272,25 @@ describe('BrowserPopoverOverlay composer-options', () => {
     expect(screen.getByText(/oa\.company\.com/)).toBeTruthy();
     expect(screen.getByText(/2 张图/)).toBeTruthy();
 
+    // Primary 运行 button is anchored at the far right, after secondary icons
+    const storyboardBtn = screen.getByRole('button', { name: '查看步骤分镜图' });
+    const deleteBtn = screen.getByRole('button', { name: '删除剧本' });
+    const runBtn = screen.getByRole('button', { name: '运行' });
+    expect(
+      storyboardBtn.compareDocumentPosition(runBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      deleteBtn.compareDocumentPosition(runBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     // Preview visual storyboard gallery & clear snapshots cleanly
-    fireEvent.click(screen.getByRole('button', { name: '查看步骤分镜图' }));
+    fireEvent.click(storyboardBtn);
     await screen.findByText('点击导出报表');
     fireEvent.click(screen.getByRole('button', { name: /清除截图/ }));
     expect(playbookClearSnapshotsMock).toHaveBeenCalledWith('pb-1');
 
-    // Preview YAML
-    fireEvent.click(screen.getByRole('button', { name: '查看 YAML 剧本' }));
-    await screen.findByText(/pb-1\.yaml/);
+    // Code/YAML viewer button is removed
+    expect(screen.queryByRole('button', { name: '查看 YAML 剧本' })).toBeNull();
     expect(playbookGetMock).toHaveBeenCalledWith('pb-1');
 
     // Click 运行 -> opens inline parameter form with default value, then execute
@@ -295,6 +308,70 @@ describe('BrowserPopoverOverlay composer-options', () => {
     expect(playbookDeleteMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '确认删除剧本' }));
     expect(playbookDeleteMock).toHaveBeenCalledWith('pb-1');
+
+    // Start recording directly from the unified playbooks popover header
+    fireEvent.click(screen.getByRole('button', { name: '开始录制' }));
+    expect(closePopoverMock).toHaveBeenCalled();
+    expect(recordingStartMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows primary start-recording CTA in empty playbooks popover and disables it on blank tabs', async () => {
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      buildState({
+        popover: 'playbooks',
+        popoverAnchor: { x: 900, y: 36, width: 56, height: 28 },
+        playbooks: [],
+      }),
+    );
+
+    const view = render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserPopoverOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    const startBtn = await screen.findByRole('button', { name: '开始录制' });
+    expect((startBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(startBtn);
+    expect(closePopoverMock).toHaveBeenCalledTimes(1);
+    expect(recordingStartMock).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      buildState({
+        popover: 'playbooks',
+        popoverAnchor: { x: 900, y: 36, width: 56, height: 28 },
+        playbooks: [],
+        tabs: [
+          {
+            id: 'tab-blank',
+            title: '新标签页',
+            url: 'about:blank',
+            displayHost: '',
+            isLoading: false,
+            canGoBack: false,
+            canGoForward: false,
+            zoomFactor: 1,
+            devicePreset: 'desktop',
+            active: true,
+            isBlank: true,
+          },
+        ],
+      }),
+    );
+
+    render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserPopoverOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    const disabledStartBtn = await screen.findByRole('button', { name: '开始录制' });
+    expect((disabledStartBtn as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('reuses shared CanvasCommentPill and CanvasAnnotationsPreviewCard for browser annotations', async () => {
@@ -363,5 +440,169 @@ describe('BrowserPopoverOverlay composer-options', () => {
     expect(focusAnnotationMock).toHaveBeenCalledWith('ann-1');
     fireEvent.click(screen.getByRole('button', { name: /删除注释 1/ }));
     expect(removeAnnotationMock).toHaveBeenCalledWith('ann-1');
+  });
+
+  it('transitions cleanly from more-menu to find and omnibox popovers without hook-order crashes', async () => {
+    const listeners = new Set<(ev: { type: string; state?: BrowserWorkStateSnapshot }) => void>();
+    const findInPageMock = vi.fn(async () => undefined);
+    const stopFindInPageMock = vi.fn(async () => undefined);
+    const openPopoverMock = vi.fn(async () => undefined);
+
+    (window.motusSeed.subscribe as ReturnType<typeof vi.fn>).mockImplementation(
+      (cb: (ev: { type: string; state?: BrowserWorkStateSnapshot }) => void) => {
+        listeners.add(cb);
+        return () => {
+          listeners.delete(cb);
+        };
+      },
+    );
+    const emit = (ev: { type: string; state?: BrowserWorkStateSnapshot }) => {
+      for (const cb of listeners) cb(ev);
+    };
+    (window.motusSeed as Record<string, unknown>).browserWorkFindInPage = findInPageMock;
+    (window.motusSeed as Record<string, unknown>).browserWorkStopFindInPage = stopFindInPageMock;
+    (window.motusSeed as Record<string, unknown>).browserWorkOpenPopover = openPopoverMock;
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      buildState({
+        popover: 'more-menu',
+        popoverAnchor: { x: 1180, y: 8, width: 28, height: 28 },
+      }),
+    );
+
+    render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserPopoverOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    const findMenuItem = await screen.findByText('在页面中查找');
+    fireEvent.click(findMenuItem);
+    expect(openPopoverMock).toHaveBeenCalledWith(
+      'find',
+      expect.objectContaining({ width: 344, height: 72 }),
+    );
+
+    act(() => {
+      emit({
+        type: 'browser_work.changed',
+        state: buildState({
+          popover: 'find',
+          popoverAnchor: null,
+          findInPage: { active: true, query: '', activeMatchOrdinal: 0, matches: 0 },
+        }),
+      });
+    });
+
+    const findInput = await screen.findByPlaceholderText('在页面中查找...');
+    fireEvent.change(findInput, { target: { value: '飞书' } });
+    expect(findInPageMock).toHaveBeenCalledWith('飞书', true);
+
+    act(() => {
+      emit({
+        type: 'browser_work.changed',
+        state: buildState({
+          popover: 'omnibox',
+          popoverAnchor: null,
+          omnibox: {
+            query: 'feishu',
+            activeIndex: 0,
+            suggestions: [
+              {
+                id: 's1',
+                title: '飞书官网',
+                url: 'https://www.feishu.cn/',
+                displayUrl: 'feishu.cn',
+                source: 'history',
+              },
+            ],
+          },
+        }),
+      });
+    });
+
+    await screen.findByText('飞书官网');
+
+    act(() => {
+      emit({
+        type: 'browser_work.changed',
+        state: buildState({ popover: null, popoverAnchor: null }),
+      });
+    });
+  });
+
+  it('plays animated exit on main-driven popoverClosing and keeps new popover alive when cross-switching', async () => {
+    const listeners = new Set<(ev: { type: string; state?: BrowserWorkStateSnapshot }) => void>();
+    (window.motusSeed.subscribe as ReturnType<typeof vi.fn>).mockImplementation(
+      (cb: (ev: { type: string; state?: BrowserWorkStateSnapshot }) => void) => {
+        listeners.add(cb);
+        return () => {
+          listeners.delete(cb);
+        };
+      },
+    );
+    const emit = (ev: { type: string; state?: BrowserWorkStateSnapshot }) => {
+      for (const cb of listeners) cb(ev);
+    };
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      buildState({
+        popover: 'playbooks',
+        popoverClosing: false,
+        popoverAnchor: { x: 960, y: 8, width: 64, height: 28 },
+        popoverViewportOffsetX: 220,
+        popoverViewportOffsetY: 36,
+      }),
+    );
+
+    render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserPopoverOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    await screen.findByRole('dialog', { name: '代劳剧本' });
+
+    // 1. Cross-switch from playbooks -> vault: playbooks exits while vault opens and MUST NOT close vault
+    act(() => {
+      emit({
+        type: 'browser_work.changed',
+        state: buildState({
+          popover: 'vault',
+          popoverClosing: false,
+          popoverAnchor: { x: 1040, y: 8, width: 28, height: 28 },
+          popoverViewportOffsetX: 220,
+          popoverViewportOffsetY: 36,
+        }),
+      });
+    });
+
+    await screen.findByRole('dialog', { name: '密码与书签' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '代劳剧本' })).toBeNull();
+    });
+    expect(closePopoverMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: '密码与书签' })).toBeTruthy();
+
+    // 2. Main-driven popoverClosing (e.g. clicking the header trigger again or clicking outside on top bar)
+    act(() => {
+      emit({
+        type: 'browser_work.changed',
+        state: buildState({
+          popover: 'vault',
+          popoverClosing: true,
+          popoverAnchor: { x: 1040, y: 8, width: 28, height: 28 },
+          popoverViewportOffsetX: 220,
+          popoverViewportOffsetY: 36,
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '密码与书签' })).toBeNull();
+      expect(closePopoverMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

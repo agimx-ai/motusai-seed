@@ -239,6 +239,7 @@ export type BrowserWorkModalPanel =
   | 'downloads'
   | 'history'
   | 'clear-data'
+  | 'save-playbook'
   | null;
 
 export type BrowserWorkStateSnapshot = {
@@ -259,7 +260,10 @@ export type BrowserWorkStateSnapshot = {
   pendingPlaybookHealUpdate: BrowserPlaybookHealProposal | null;
   composer: BrowserComposerUiState;
   popover: BrowserPopoverKind;
+  popoverClosing?: boolean;
   popoverAnchor: BrowserOverlayBounds | null;
+  popoverViewportOffsetX?: number;
+  popoverViewportOffsetY?: number;
   omnibox: BrowserOmniboxState | null;
   modalPanel: BrowserWorkModalPanel;
   findInPage: BrowserFindInPageState;

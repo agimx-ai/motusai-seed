@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildGlassPopoverPath,
@@ -748,5 +748,41 @@ describe('LiquidGlass client component suite', () => {
         delete (document as unknown as { hidden?: boolean }).hidden;
       }
     }
+  });
+
+  it('invokes onExitComplete after the closing animation completes', async () => {
+    const onExitComplete = vi.fn();
+    const { rerender } = render(
+      <LiquidGlassPopover
+        open
+        width={320}
+        anchor={{ top: 8, left: 880, right: 908, bottom: 36, width: 28, height: 28 }}
+        ariaLabel="Exit Callback"
+        onClose={vi.fn()}
+        onExitComplete={onExitComplete}
+      >
+        <div>Body</div>
+      </LiquidGlassPopover>,
+    );
+
+    expect(screen.getByRole('dialog', { name: 'Exit Callback' })).toBeTruthy();
+
+    rerender(
+      <LiquidGlassPopover
+        open={false}
+        width={320}
+        anchor={{ top: 8, left: 880, right: 908, bottom: 36, width: 28, height: 28 }}
+        ariaLabel="Exit Callback"
+        onClose={vi.fn()}
+        onExitComplete={onExitComplete}
+      >
+        <div>Body</div>
+      </LiquidGlassPopover>,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Exit Callback' })).toBeNull();
+      expect(onExitComplete).toHaveBeenCalledTimes(1);
+    });
   });
 });

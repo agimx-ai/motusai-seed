@@ -4,15 +4,14 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
-  CircleDot,
   ExternalLink,
   Globe,
   KeyRound,
   MoreHorizontal,
-  Play,
   Plus,
   RotateCw,
   ScanSearch,
+  ScrollText,
   Star,
   X,
 } from 'lucide-react';
@@ -79,7 +78,6 @@ export function BrowserTopBar({
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const vaultBtnRef = useRef<HTMLButtonElement>(null);
   const playbooksBtnRef = useRef<HTMLButtonElement>(null);
-  const recordingStepsBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!urlFocused) {
@@ -166,6 +164,44 @@ export function BrowserTopBar({
       height: Math.round(rect.height),
     });
   };
+
+  const isTopHeaderPopoverOpen =
+    active &&
+    !state.popoverClosing &&
+    (state.popover === 'playbooks' ||
+      state.popover === 'recording' ||
+      state.popover === 'vault' ||
+      state.popover === 'more-menu');
+
+  // Mirror Workbench's single-click outside dismiss: clicks anywhere on the unobstructed top bar
+  // or left sidebar (outside our 3 trigger buttons) smoothly close the open popover without
+  // swallowing the user's click, and Escape works even while focus stays in the main window.
+  useEffect(() => {
+    if (!isTopHeaderPopoverOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (
+        target &&
+        (playbooksBtnRef.current?.contains(target) ||
+          vaultBtnRef.current?.contains(target) ||
+          moreBtnRef.current?.contains(target))
+      ) {
+        return;
+      }
+      void window.motusSeed.browserWorkOpenPopover(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      void window.motusSeed.browserWorkOpenPopover(null);
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isTopHeaderPopoverOpen]);
 
   const handleSubmitUrl = (event: React.FormEvent) => {
     event.preventDefault();
@@ -373,109 +409,98 @@ export function BrowserTopBar({
       {/* Flexible empty drag spacer so macOS window stays draggable from the top header */}
       <div className="min-w-[16px] flex-1" />
 
-      <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-        {!isBlankTab && (
-          <>
-            {state.mode === 'recording' ? (
-              <Tooltip
-                content={state.popover === 'recording' ? '' : '查看录制步骤与控制'}
-                side="bottom"
+      <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+        {(() => {
+          const isRecording = state.mode === 'recording';
+          const hasPlaybooks = state.playbooks.length > 0;
+          const isPopoverOpen =
+            !state.popoverClosing && (state.popover === 'playbooks' || state.popover === 'recording');
+          const tooltipText = isPopoverOpen
+            ? ''
+            : isRecording
+              ? '查看录制步骤与控制'
+              : hasPlaybooks
+                ? `已保存 ${state.playbooks.length} 个剧本 · 点击运行或录制新剧本`
+                : '录制并管理可复用的代劳剧本';
+          const ariaLabel = isRecording
+            ? `${state.recording.paused ? '录制已暂停' : '正在录制'}，共 ${recordingStepCount} 步`
+            : hasPlaybooks
+              ? `代劳剧本（${state.playbooks.length}）`
+              : '代劳剧本';
+          return (
+            <Tooltip content={tooltipText} side="bottom">
+              <Button
+                ref={playbooksBtnRef}
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-label={ariaLabel}
+                aria-haspopup="dialog"
+                aria-expanded={isPopoverOpen}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  openAnchoredPopover(isRecording ? 'recording' : 'playbooks', playbooksBtnRef.current);
+                }}
+                className={
+                  isRecording || hasPlaybooks
+                    ? 'h-7 gap-1.5 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
+                    : isPopoverOpen
+                      ? 'h-7 gap-1.5 rounded-[8px] bg-black/[0.06] px-2 text-xs text-foreground dark:bg-white/[0.12]'
+                      : 'h-7 gap-1.5 rounded-[8px] px-2 text-xs text-muted-foreground hover:text-foreground'
+                }
               >
-                <Button
-                  ref={recordingStepsBtnRef}
-                  variant="ghost"
-                  size="xs"
-                  aria-label={`${state.recording.paused ? '录制已暂停' : '正在录制'}，共 ${recordingStepCount} 步`}
-                  aria-haspopup="dialog"
-                  aria-expanded={state.popover === 'recording'}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    openAnchoredPopover('recording', recordingStepsBtnRef.current);
-                  }}
-                  className={`h-7 gap-1.5 rounded-full px-2.5 text-xs ${
-                    state.popover === 'recording'
-                      ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
-                      : 'text-foreground/85 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 shrink-0 rounded-full ${
-                      state.recording.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
-                    }`}
-                  />
-                  <span>{state.recording.paused ? '已暂停' : '录制中'}</span>
-                  <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
-                    {recordingStepCount}
-                  </span>
-                </Button>
-              </Tooltip>
-            ) : (
-              <Tooltip
-                content="录制操作生成自动化剧本"
-                side="bottom"
-              >
-                <span className="inline-flex shrink-0">
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={
-                      !activeTab ||
-                      activeTab.isBlank ||
-                      state.mode === 'agent_driving' ||
-                      state.mode === 'waiting_user' ||
-                      state.mode === 'annotating'
-                    }
-                    onClick={() => void window.motusSeed.browserWorkRecordingStart()}
-                    className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
-                  >
-                    <CircleDot size={14} strokeWidth={1.85} aria-hidden="true" />
-                    <span>开始录制</span>
-                  </Button>
-                </span>
-              </Tooltip>
-            )}
-            <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border/80" />
-          </>
-        )}
-        {state.playbooks.length > 0 && (
-          <Tooltip content={state.popover === 'playbooks' ? '' : `代劳剧本（${state.playbooks.length}）`} side="bottom">
-            <HeaderActionButton
-              ref={playbooksBtnRef}
-              compact
-              aria-label="代劳剧本"
-              aria-haspopup="dialog"
-              aria-expanded={state.popover === 'playbooks'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                openAnchoredPopover('playbooks', playbooksBtnRef.current);
-              }}
-              className={`relative ${
-                state.popover === 'playbooks'
-                  ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
-                  : ''
-              }`}
-            >
-              <Play size={13.5} strokeWidth={1.9} aria-hidden="true" />
-              <span className="absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-foreground px-1 text-[9.5px] font-semibold text-background">
-                {state.playbooks.length}
-              </span>
-            </HeaderActionButton>
-          </Tooltip>
-        )}
-        <Tooltip content={state.popover === 'vault' ? '' : '密码、书签与凭据自动填充'} side="bottom">
+                {isRecording ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        state.recording.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
+                      }`}
+                    />
+                    <span>{state.recording.paused ? '已暂停' : '录制中'}</span>
+                    <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
+                      {recordingStepCount}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ScrollText
+                      size={14}
+                      strokeWidth={hasPlaybooks ? 1.9 : 1.8}
+                      aria-hidden="true"
+                    />
+                    <span>剧本</span>
+                    {hasPlaybooks && (
+                      <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
+                        {state.playbooks.length}
+                      </span>
+                    )}
+                  </>
+                )}
+              </Button>
+            </Tooltip>
+          );
+        })()}
+        <span
+          aria-hidden="true"
+          className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.12]"
+        />
+        <Tooltip
+          content={state.popover === 'vault' && !state.popoverClosing ? '' : '密码、书签与凭据自动填充'}
+          side="bottom"
+        >
           <HeaderActionButton
             ref={vaultBtnRef}
             compact
             aria-label="密码与自动填充"
             aria-haspopup="dialog"
-            aria-expanded={state.popover === 'vault'}
+            aria-expanded={state.popover === 'vault' && !state.popoverClosing}
             onClick={(e) => {
               e.currentTarget.blur();
               openAnchoredPopover('vault', vaultBtnRef.current);
             }}
             className={`relative ${
-              state.popover === 'vault'
+              state.popover === 'vault' && !state.popoverClosing
                 ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
                 : ''
             }`}
@@ -492,19 +517,22 @@ export function BrowserTopBar({
             )}
           </HeaderActionButton>
         </Tooltip>
-        <Tooltip content={state.popover === 'more-menu' ? '' : '更多浏览器选项'} side="bottom">
+        <Tooltip
+          content={state.popover === 'more-menu' && !state.popoverClosing ? '' : '更多浏览器选项'}
+          side="bottom"
+        >
           <HeaderActionButton
             ref={moreBtnRef}
             compact
             aria-label="更多浏览器选项"
             aria-haspopup="menu"
-            aria-expanded={state.popover === 'more-menu'}
+            aria-expanded={state.popover === 'more-menu' && !state.popoverClosing}
             onClick={(e) => {
               e.currentTarget.blur();
               openAnchoredPopover('more-menu', moreBtnRef.current);
             }}
             className={
-              state.popover === 'more-menu'
+              state.popover === 'more-menu' && !state.popoverClosing
                 ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
                 : undefined
             }
@@ -616,7 +644,7 @@ export function BrowserTopBar({
                 size="sm"
                 type="text"
                 value={urlFocused ? urlDraft : activeTab?.displayHost || ''}
-                placeholder="输入网址或搜索内容..."
+                placeholder="搜索或输入网址"
                 onFocus={() => {
                   if (blurCloseTimerRef.current) {
                     window.clearTimeout(blurCloseTimerRef.current);

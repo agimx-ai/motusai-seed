@@ -1,3 +1,4 @@
+import { motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -5,8 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Code2,
-  Copy,
+  CircleDot,
   Download,
   Eraser,
   Globe,
@@ -20,13 +20,13 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  ScrollText,
   Search,
   Settings,
   Shield,
   ShieldAlert,
   Smartphone,
   Sparkles,
-  SquareMousePointer,
   Tablet,
   Trash2,
   Upload,
@@ -40,8 +40,10 @@ import {
   DropdownMenuRoot,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Input,
   ModelPicker,
   resolvePreferredThinkingLevel,
+  Tooltip,
 } from '@motus-ai/seed-sdk/react';
 import {
   buildAgentCapabilityLabels,
@@ -50,6 +52,7 @@ import {
 } from '../../components/agent-model-picker';
 import { CanvasAnnotationsPreviewCard } from '../../components/CanvasAnnotationsTray';
 import { CanvasCommentPill } from '../../components/CanvasCommentPill';
+import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { useTheme } from '../../hooks/use-theme';
 import {
   getLiquidGlassFloatingStyle,
@@ -155,6 +158,7 @@ export function BrowserPopoverOverlay() {
     plugins,
   });
   const glassAppearance = useResolvedGlassAppearance();
+  const reducedMotion = useReducedMotion();
   const floatingGlassPillStyle = useMemo(
     () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
     [glassAppearance],
@@ -170,8 +174,6 @@ export function BrowserPopoverOverlay() {
   const [defaultApprovalMode, setDefaultApprovalMode] =
     useState<BuiltinAgentApprovalMode>('request_approval');
   const [findQuery, setFindQuery] = useState('');
-  const [expandedPlaybookId, setExpandedPlaybookId] = useState<string | null>(null);
-  const [expandedPlaybookYaml, setExpandedPlaybookYaml] = useState<string>('');
   const [storyboardPlaybookId, setStoryboardPlaybookId] = useState<string | null>(null);
   const [storyboardDetail, setStoryboardDetail] = useState<{
     playbook: BrowserPlaybook;
@@ -182,11 +184,15 @@ export function BrowserPopoverOverlay() {
     step: BrowserPlaybookStep;
     snapshot?: BrowserPlaybookStepSnapshot;
   } | null>(null);
-  const [copiedPlaybookId, setCopiedPlaybookId] = useState<string | null>(null);
   const [paramRunPlaybookId, setParamRunPlaybookId] = useState<string | null>(null);
   const [paramDrafts, setParamDrafts] = useState<Record<string, string>>({});
   const [confirmDeletePlaybookId, setConfirmDeletePlaybookId] = useState<string | null>(null);
   const [recordingPreviewIndex, setRecordingPreviewIndex] = useState<number | null>(null);
+  const [exitingPopover, setExitingPopover] = useState<'recording' | 'playbooks' | 'vault' | null>(null);
+  const exitingPopoverRef = useRef<'recording' | 'playbooks' | 'vault' | null>(null);
+  const stateRef = useRef<BrowserWorkStateSnapshot | null>(null);
+  stateRef.current = state;
+  const exitFallbackTimerRef = useRef<number | null>(null);
   const optionsCardRef = useRef<HTMLDivElement>(null);
   const omniboxListRef = useRef<HTMLDivElement>(null);
   const annotationVoiceActiveRef = useRef(false);
@@ -194,10 +200,14 @@ export function BrowserPopoverOverlay() {
   agentModelsCountRef.current = agentModels.length;
 
   const close = useCallback(() => {
+    if (exitFallbackTimerRef.current) {
+      window.clearTimeout(exitFallbackTimerRef.current);
+      exitFallbackTimerRef.current = null;
+    }
+    exitingPopoverRef.current = null;
+    setExitingPopover(null);
     setSubMenu('root');
     setOptionsSubMenu('root');
-    setExpandedPlaybookId(null);
-    setExpandedPlaybookYaml('');
     setStoryboardPlaybookId(null);
     setStoryboardDetail(null);
     setLightboxPreview(null);
@@ -205,6 +215,58 @@ export function BrowserPopoverOverlay() {
     setConfirmDeletePlaybookId(null);
     setRecordingPreviewIndex(null);
     void window.motusSeed.browserWorkClosePopover();
+  }, []);
+
+  const requestAnimatedClose = useCallback(
+    (kind: 'recording' | 'playbooks' | 'vault') => {
+      if (reducedMotion) {
+        close();
+        return;
+      }
+      if (exitingPopoverRef.current === kind) return;
+      exitingPopoverRef.current = kind;
+      setExitingPopover(kind);
+      void window.motusSeed.browserWorkOpenPopover?.(null);
+      if (exitFallbackTimerRef.current) {
+        window.clearTimeout(exitFallbackTimerRef.current);
+      }
+      exitFallbackTimerRef.current = window.setTimeout(() => {
+        exitFallbackTimerRef.current = null;
+        if (exitingPopoverRef.current === kind) {
+          close();
+        }
+      }, 240);
+    },
+    [close, reducedMotion],
+  );
+
+  const handleGlassExitComplete = useCallback(
+    (kind: 'recording' | 'playbooks' | 'vault') => {
+      const isMainClosingThis =
+        stateRef.current?.popover === kind && Boolean(stateRef.current?.popoverClosing);
+      if (exitingPopoverRef.current !== kind && !isMainClosingThis) return;
+      close();
+    },
+    [close],
+  );
+
+  useEffect(() => {
+    if (state?.popoverClosing) return;
+    if (exitFallbackTimerRef.current) {
+      window.clearTimeout(exitFallbackTimerRef.current);
+      exitFallbackTimerRef.current = null;
+    }
+    exitingPopoverRef.current = null;
+    setExitingPopover(null);
+  }, [state?.popover, state?.popoverClosing]);
+
+  useEffect(() => {
+    return () => {
+      if (exitFallbackTimerRef.current) {
+        window.clearTimeout(exitFallbackTimerRef.current);
+        exitFallbackTimerRef.current = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -237,6 +299,9 @@ export function BrowserPopoverOverlay() {
         if (ev.state.popover === null) {
           setSubMenu('root');
           setOptionsSubMenu('root');
+        }
+        if (ev.state.popover !== 'find' && !ev.state.findInPage.active) {
+          setFindQuery('');
         }
       }
     });
@@ -304,23 +369,28 @@ export function BrowserPopoverOverlay() {
   }, [close, optionsSubMenu, state?.popover]);
 
   useEffect(() => {
-    if (!lightboxPreview) return;
+    if (!lightboxPreview && recordingPreviewIndex === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        setLightboxPreview(null);
+        if (lightboxPreview) {
+          setLightboxPreview(null);
+        } else if (recordingPreviewIndex !== null) {
+          setRecordingPreviewIndex(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [lightboxPreview]);
+  }, [lightboxPreview, recordingPreviewIndex]);
 
   useEffect(() => {
     if (state?.popover !== 'find') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        setFindQuery('');
         void window.motusSeed.browserWorkStopFindInPage();
         void window.motusSeed.browserWorkClosePopover();
         void window.motusSeed.browserWorkFocusOverlay('page');
@@ -350,8 +420,12 @@ export function BrowserPopoverOverlay() {
     ) {
       return;
     }
-    let openedW = window.innerWidth;
-    let openedH = window.innerHeight;
+    let openedW = 0;
+    let openedH = 0;
+    const rafId = requestAnimationFrame(() => {
+      openedW = window.innerWidth;
+      openedH = window.innerHeight;
+    });
     const handleResize = () => {
       if (openedW === 0 || openedH === 0) {
         openedW = window.innerWidth;
@@ -363,26 +437,37 @@ export function BrowserPopoverOverlay() {
       }
     };
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleResize);
+    };
   }, [close, state?.popover]);
+
+  const viewportOffsetX = state?.popoverViewportOffsetX ?? 0;
+  const viewportOffsetY = state?.popoverViewportOffsetY ?? 0;
 
   const liquidAnchor = useMemo<LiquidGlassAnchor | null>(() => {
     const a = state?.popoverAnchor;
     if (!a) return null;
+    const adjustedX = a.x - viewportOffsetX;
+    const adjustedY = a.y - viewportOffsetY;
+    // Leave 2px extra headroom below the clipped top edge of popoverView so the caret apex and
+    // spring overshoot (`y: -2`) never get sliced flat at `y = 0`.
+    const topClipHeadroom = viewportOffsetY > 0 ? 2 : 0;
     return {
-      top: a.y,
-      left: a.x,
-      right: a.x + a.width,
-      bottom: a.y + a.height,
+      top: adjustedY + topClipHeadroom,
+      left: adjustedX,
+      right: adjustedX + a.width,
+      bottom: adjustedY + a.height + topClipHeadroom,
       width: a.width,
       height: a.height,
     };
-  }, [state?.popoverAnchor]);
+  }, [state?.popoverAnchor, viewportOffsetX, viewportOffsetY]);
 
   const anchorBoxStyle: CSSProperties = state?.popoverAnchor
     ? {
-        left: state.popoverAnchor.x,
-        top: state.popoverAnchor.y,
+        left: state.popoverAnchor.x - viewportOffsetX,
+        top: state.popoverAnchor.y - viewportOffsetY,
         width: state.popoverAnchor.width,
         height: state.popoverAnchor.height,
       }
@@ -390,6 +475,27 @@ export function BrowserPopoverOverlay() {
 
   const activeTab = state?.tabs.find((t) => t.active) ?? state?.tabs[0] ?? null;
   const zoomPct = Math.round((activeTab?.zoomFactor ?? 1) * 100);
+  const canStartRecording = Boolean(
+    activeTab &&
+      !activeTab.isBlank &&
+      state &&
+      state.mode !== 'recording' &&
+      state.mode !== 'agent_driving' &&
+      state.mode !== 'waiting_user' &&
+      state.mode !== 'annotating',
+  );
+  const startRecordingTooltip = !activeTab || activeTab.isBlank
+    ? '打开任意网页后即可录制'
+    : state?.mode === 'agent_driving' || state?.mode === 'waiting_user'
+      ? '任务执行完成后可开始录制'
+      : state?.mode === 'annotating'
+        ? '退出圈点后可开始录制'
+        : '录制操作生成自动化剧本';
+  const handleStartRecording = () => {
+    if (!canStartRecording) return;
+    close();
+    void window.motusSeed.browserWorkRecordingStart();
+  };
 
   const selectedModelId = state?.composer.modelId || '';
   const activeAgentModel = useMemo(
@@ -485,8 +591,18 @@ export function BrowserPopoverOverlay() {
     const idx = state.omnibox?.activeIndex ?? -1;
     if (idx < 0) return;
     const el = omniboxListRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[idx];
-    el?.scrollIntoView({ block: 'nearest' });
+    el?.scrollIntoView?.({ block: 'nearest' });
   }, [state?.popover, state?.omnibox?.activeIndex]);
+
+  const recordingSlides = useMemo(
+    () =>
+      state?.recording?.active
+        ? buildRecordingStoryboardSlides(state.recording, activeTab?.title)
+        : [],
+    [state?.recording, activeTab?.title],
+  );
+  const recordingPreviewSlide =
+    recordingPreviewIndex !== null ? (recordingSlides[recordingPreviewIndex] ?? null) : null;
 
   if (state?.popover === 'omnibox') {
     const suggestions = state.omnibox?.suggestions ?? [];
@@ -607,25 +723,22 @@ export function BrowserPopoverOverlay() {
     );
   }
 
-  const recordingSlides = useMemo(
-    () =>
-      state?.recording?.active
-        ? buildRecordingStoryboardSlides(state.recording, activeTab?.title)
-        : [],
-    [state?.recording, activeTab?.title],
-  );
-  const recordingPreviewSlide =
-    recordingPreviewIndex !== null ? (recordingSlides[recordingPreviewIndex] ?? null) : null;
-
   return (
     <>
       <LiquidGlassPopover
-        open={state?.popover === 'recording' && Boolean(state?.recording?.active) && Boolean(liquidAnchor)}
-        anchor={liquidAnchor}
+        open={
+          state?.popover === 'recording' &&
+          !state?.popoverClosing &&
+          exitingPopover !== 'recording' &&
+          Boolean(state?.recording?.active) &&
+          Boolean(liquidAnchor)
+        }
+        anchor={state?.popover === 'recording' ? liquidAnchor : null}
         align="right"
-        width={recordingPreviewSlide ? 520 : 340}
+        width={recordingPreviewSlide ? 520 : 348}
         closeOnResize={false}
-        onClose={close}
+        onClose={() => requestAnimatedClose('recording')}
+        onExitComplete={() => handleGlassExitComplete('recording')}
         ariaLabel="录制步骤"
         headerLeft={
           recordingPreviewSlide ? (
@@ -703,471 +816,474 @@ export function BrowserPopoverOverlay() {
       </LiquidGlassPopover>
 
       <LiquidGlassPopover
-        open={state?.popover === 'playbooks' && Boolean(liquidAnchor)}
-        anchor={liquidAnchor}
+        open={
+          state?.popover === 'playbooks' &&
+          !state?.popoverClosing &&
+          exitingPopover !== 'playbooks' &&
+          Boolean(liquidAnchor)
+        }
+        anchor={state?.popover === 'playbooks' ? liquidAnchor : null}
         align="right"
-        width={376}
+        width={lightboxPreview ? 520 : 348}
         closeOnResize={false}
-        onClose={close}
+        onClose={() => requestAnimatedClose('playbooks')}
+        onExitComplete={() => handleGlassExitComplete('playbooks')}
         ariaLabel="代劳剧本"
         headerLeft={
-          <>
-            <SquareMousePointer size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-              代劳剧本
-            </span>
-            <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
-              {state?.playbooks.length ?? 0}
-            </span>
-          </>
-        }
-        bodyClassName="space-y-2.5 p-3"
-      >
-        {state?.pendingPlaybookHealUpdate && (
-          <div className="rounded-xl border border-blue-500/25 bg-blue-500/[0.08] px-3 py-2.5 text-[12px] dark:border-blue-400/25 dark:bg-blue-400/[0.10]">
-            <div className="flex items-start gap-2">
-              <Sparkles size={13.5} className="mt-0.5 shrink-0 text-blue-600 dark:text-blue-400" />
-              <div className="min-w-0 flex-1">
-                <div className="font-medium text-foreground">
-                  「{state.pendingPlaybookHealUpdate.playbook_name}」检测到页面改版
-                </div>
-                <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                  刚才已语义自愈跑通，可一键把新按钮定位写回 YAML，下次继续 0 Token 极速运行。
-                </div>
-              </div>
-            </div>
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => void window.motusSeed.browserWorkPlaybookHealDismiss()}
-                className="h-6 cursor-pointer rounded-full px-2.5 text-[11px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
-              >
-                暂不更新
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void window.motusSeed.browserWorkPlaybookHealApply(
-                    state.pendingPlaybookHealUpdate?.id,
-                  )
-                }
-                className="h-6 cursor-pointer rounded-full bg-foreground px-3 text-[11px] font-medium text-background hover:opacity-88"
-              >
-                一键更新定位
-              </button>
-            </div>
-          </div>
-        )}
-        <LiquidGlassSection divided padded={false} className="max-h-[400px] overflow-y-auto">
-          {state && state.playbooks.length > 0 ? (
-            state.playbooks.map((pb) => {
-              const host = (() => {
-                try {
-                  return new URL(pb.site_origin).host || pb.site_origin;
-                } catch {
-                  return pb.site_origin;
-                }
-              })();
-              const isYamlOpen = expandedPlaybookId === pb.id;
-              const isStoryboardOpen = storyboardPlaybookId === pb.id;
-              const isParamOpen = paramRunPlaybookId === pb.id;
-              const isConfirmDelete = confirmDeletePlaybookId === pb.id;
-              return (
-                <div key={pb.id} className="px-3 py-2.5 text-[12.5px]">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium text-foreground">{pb.name}</div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                        {host && <span className="truncate">{host}</span>}
-                        <span>· {pb.step_count} 步</span>
-                        {pb.snapshot_count && pb.snapshot_count > 0 && (
-                          <span>· {pb.snapshot_count} 张图</span>
-                        )}
-                        {pb.inputs.length > 0 && <span>· {pb.inputs.length} 个参数</span>}
-                        {pb.outputs.length > 0 && (
-                          <span className="rounded bg-emerald-500/12 px-1 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
-                            可取数
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        title="运行此剧本"
-                        onClick={() => {
-                          if (pb.inputs.length > 0 && !isParamOpen) {
-                            const defaults: Record<string, string> = {};
-                            for (const inp of pb.inputs) {
-                              defaults[inp.key] = inp.default || '';
-                            }
-                            setParamDrafts(defaults);
-                            setParamRunPlaybookId(pb.id);
-                            setExpandedPlaybookId(null);
-                            setStoryboardPlaybookId(null);
-                            return;
-                          }
-                          close();
-                          void window.motusSeed.browserWorkPlaybookRun({
-                            playbookId: pb.id,
-                            ...(isParamOpen ? { params: paramDrafts } : {}),
-                          });
-                        }}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-88"
-                      >
-                        <Play size={10.5} className="fill-current" />
-                        <span>运行</span>
-                      </button>
-                      <button
-                        type="button"
-                        title="查看步骤分镜图"
-                        aria-label="查看步骤分镜图"
-                        onClick={() => {
-                          if (isStoryboardOpen) {
-                            setStoryboardPlaybookId(null);
-                            setStoryboardDetail(null);
-                            return;
-                          }
-                          setParamRunPlaybookId(null);
-                          setExpandedPlaybookId(null);
-                          setStoryboardPlaybookId(pb.id);
-                          setStoryboardDetail(null);
-                          void window.motusSeed
-                            .browserWorkPlaybookGet(pb.id)
-                            .then((res) => {
-                              if (res?.playbook) {
-                                setStoryboardDetail({
-                                  playbook: res.playbook,
-                                  snapshots: res.snapshots ?? {},
-                                });
-                              }
-                            })
-                            .catch(() => setStoryboardDetail(null));
-                        }}
-                        className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                          isStoryboardOpen
-                            ? 'bg-black/[0.08] text-foreground dark:bg-white/[0.14]'
-                            : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        <Images size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        title="查看 YAML 剧本"
-                        aria-label="查看 YAML 剧本"
-                        onClick={() => {
-                          if (isYamlOpen) {
-                            setExpandedPlaybookId(null);
-                            setExpandedPlaybookYaml('');
-                            return;
-                          }
-                          setParamRunPlaybookId(null);
-                          setStoryboardPlaybookId(null);
-                          setExpandedPlaybookId(pb.id);
-                          setExpandedPlaybookYaml('加载中…');
-                          void window.motusSeed
-                            .browserWorkPlaybookGet(pb.id)
-                            .then((res) => setExpandedPlaybookYaml(res?.yaml || ''))
-                            .catch(() => setExpandedPlaybookYaml(''));
-                        }}
-                        className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                          isYamlOpen
-                            ? 'bg-black/[0.08] text-foreground dark:bg-white/[0.14]'
-                            : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        <Code2 size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        title={isConfirmDelete ? '再次点击确认删除' : '删除剧本'}
-                        aria-label={isConfirmDelete ? '确认删除剧本' : '删除剧本'}
-                        onClick={() => {
-                          if (!isConfirmDelete) {
-                            setConfirmDeletePlaybookId(pb.id);
-                            return;
-                          }
-                          setConfirmDeletePlaybookId(null);
-                          void window.motusSeed.browserWorkPlaybookDelete(pb.id);
-                        }}
-                        className={`inline-flex h-7 cursor-pointer items-center justify-center rounded-full px-1.5 transition-colors ${
-                          isConfirmDelete
-                            ? 'bg-destructive/15 text-[11px] font-medium text-destructive'
-                            : 'w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
-                        }`}
-                      >
-                        {isConfirmDelete ? '确认删除' : <Trash2 size={13} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {isParamOpen && pb.inputs.length > 0 && (
-                    <div className="mt-2.5 space-y-2 rounded-xl border border-border/65 bg-background/70 p-2.5">
-                      {pb.inputs.map((inp) => (
-                        <label key={inp.key} className="flex flex-col gap-1">
-                          <span className="text-[11px] font-medium text-muted-foreground">
-                            {inp.label}
-                          </span>
-                          <input
-                            type="text"
-                            value={paramDrafts[inp.key] ?? ''}
-                            placeholder={inp.default || `输入 ${inp.label}`}
-                            onChange={(e) =>
-                              setParamDrafts((prev) => ({ ...prev, [inp.key]: e.target.value }))
-                            }
-                            className="h-7 rounded-lg border border-input/80 bg-background px-2 text-[12px] text-foreground outline-none focus:border-foreground/40"
-                          />
-                        </label>
-                      ))}
-                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setParamRunPlaybookId(null)}
-                          className="h-6 cursor-pointer rounded-full px-2.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const params = { ...paramDrafts };
-                            close();
-                            void window.motusSeed.browserWorkPlaybookRun({
-                              playbookId: pb.id,
-                              params,
-                            });
-                          }}
-                          className="h-6 cursor-pointer rounded-full bg-foreground px-3 text-[11px] font-medium text-background hover:opacity-88"
-                        >
-                          立即执行
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {isStoryboardOpen && (
-                    <div className="mt-2.5 rounded-xl border border-border/65 bg-background/85 p-2.5">
-                      {!storyboardDetail ? (
-                        <div className="py-4 text-center text-[11.5px] text-muted-foreground">
-                          正在加载步骤分镜…
-                        </div>
-                      ) : (
-                        <>
-                          <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                            <span>
-                              步骤分镜（{storyboardDetail.playbook.steps.length} 步
-                              {Object.keys(storyboardDetail.snapshots).length > 0
-                                ? ` · ${Object.keys(storyboardDetail.snapshots).length} 张图`
-                                : ' · 纯文本流程'}
-                              ）
-                            </span>
-                            {Object.keys(storyboardDetail.snapshots).length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void window.motusSeed
-                                    .browserWorkPlaybookClearSnapshots(pb.id)
-                                    .then(() => {
-                                      setStoryboardDetail((prev) =>
-                                        prev ? { ...prev, snapshots: {} } : null,
-                                      );
-                                    });
-                                }}
-                                className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-destructive"
-                              >
-                                <Eraser size={11} />
-                                <span>清除截图</span>
-                              </button>
-                            )}
-                          </div>
-                          <div className="grid max-h-[220px] grid-cols-2 gap-2 overflow-y-auto pr-0.5">
-                            {storyboardDetail.playbook.steps.map((step, idx) => {
-                              const snap = storyboardDetail.snapshots[step.id];
-                              const indexLabel = String(idx + 1).padStart(2, '0');
-                              return (
-                                <button
-                                  key={step.id}
-                                  type="button"
-                                  onClick={() =>
-                                    setLightboxPreview({ indexLabel, step, snapshot: snap })
-                                  }
-                                  className="flex cursor-pointer flex-col gap-1 rounded-lg border border-border/65 bg-card p-1.5 text-left transition-colors hover:border-foreground/25"
-                                >
-                                  <PlaybookStepThumbnail step={step} snapshot={snap} size="sm" />
-                                  <div className="flex items-start gap-1">
-                                    <span className="shrink-0 font-mono text-[9.5px] font-semibold tabular-nums text-muted-foreground">
-                                      {indexLabel}
-                                    </span>
-                                    <span
-                                      className="line-clamp-2 min-w-0 flex-1 text-[10.5px] leading-snug text-foreground/90"
-                                      title={step.intent}
-                                    >
-                                      {step.intent}
-                                    </span>
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {isYamlOpen && (
-                    <div className="mt-2.5 rounded-xl border border-border/65 bg-background/80 p-2">
-                      <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span className="font-mono">{pb.id}.yaml</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(expandedPlaybookYaml);
-                            setCopiedPlaybookId(pb.id);
-                            window.setTimeout(() => setCopiedPlaybookId(null), 1600);
-                          }}
-                          className="inline-flex cursor-pointer items-center gap-1 text-foreground/75 hover:text-foreground"
-                        >
-                          {copiedPlaybookId === pb.id ? <Check size={11.5} /> : <Copy size={11.5} />}
-                          <span>{copiedPlaybookId === pb.id ? '已复制' : '复制 YAML'}</span>
-                        </button>
-                      </div>
-                      <pre className="m-0 max-h-[160px] overflow-auto whitespace-pre-wrap break-all font-mono text-[10.5px] leading-relaxed text-foreground/85">
-                        {expandedPlaybookYaml}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              );
-            })
+          lightboxPreview ? (
+            <button
+              type="button"
+              onClick={() => setLightboxPreview(null)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <ChevronLeft size={15} />
+              <span className="tabular-nums">步骤 {lightboxPreview.indexLabel}</span>
+            </button>
           ) : (
-            <div className="px-3 py-4 text-center text-[12px] leading-relaxed text-muted-foreground">
-              还没有保存的代劳剧本。打开任意网页后点击右上角「带我做一遍」即可录制。
-            </div>
-          )}
-        </LiquidGlassSection>
-        <div className="px-1 text-[11px] leading-relaxed text-muted-foreground">
-          保存后的剧本可在代劳首页一键运行，也可在任意工作台输入框敲 <code className="rounded bg-black/[0.06] px-1 dark:bg-white/[0.1]">@</code> 直接引用。
-        </div>
-      </LiquidGlassPopover>
-
-      {lightboxPreview && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`步骤 ${lightboxPreview.indexLabel} 快照放大预览`}
-          className="seed-preview-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-6 backdrop-blur-xs"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setLightboxPreview(null);
-          }}
-        >
-          <div className="w-full max-w-[740px] overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl dark:bg-[#14171d]">
-            <div className="flex items-center justify-between gap-3 border-b border-border/65 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="rounded-md bg-foreground/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-foreground">
-                  {lightboxPreview.indexLabel}
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+              <span>代劳剧本</span>
+              {(state?.playbooks.length ?? 0) > 0 && (
+                <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium tabular-nums text-foreground dark:bg-white/[0.12]">
+                  {state?.playbooks.length}
                 </span>
-                <span className="truncate text-[13px] font-semibold text-foreground">
-                  {lightboxPreview.step.intent}
-                </span>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭大图预览"
-                onClick={() => setLightboxPreview(null)}
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <div className="p-4">
+              )}
+            </span>
+          )
+        }
+        headerRight={
+          !lightboxPreview && (state?.playbooks.length ?? 0) > 0 ? (
+            <Tooltip content={startRecordingTooltip} side="bottom">
+              <span className="inline-flex shrink-0">
+                <button
+                  type="button"
+                  disabled={!canStartRecording}
+                  onClick={handleStartRecording}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.08]"
+                >
+                  <CircleDot size={12.5} strokeWidth={1.85} aria-hidden="true" />
+                  <span>开始录制</span>
+                </button>
+              </span>
+            </Tooltip>
+          ) : undefined
+        }
+        bodyClassName="p-0"
+      >
+        <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3.5 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {lightboxPreview ? (
+            <div className="space-y-2.5">
+              <div className="text-[12.5px] font-medium text-foreground">{lightboxPreview.step.intent}</div>
               <PlaybookStepThumbnail
                 step={lightboxPreview.step}
                 snapshot={lightboxPreview.snapshot}
                 size="lg"
               />
             </div>
-          </div>
+          ) : !state || state.playbooks.length === 0 ? (
+            /* Empty State — Direct Floating Layout on Liquid Glass (matches Workbench Publish popover) */
+            <div className="space-y-3 px-0.5 py-0.5">
+              <div className="flex items-start gap-2.5">
+                <ScrollText size={16} strokeWidth={1.8} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold text-foreground">暂无代劳剧本</div>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                    {!activeTab || activeTab.isBlank
+                      ? '打开网页后即可录制自动化剧本'
+                      : '录制网页操作，生成可复用剧本'}
+                  </p>
+                </div>
+              </div>
+              <Tooltip content={startRecordingTooltip} side="bottom">
+                <span className="block w-full">
+                  <Button
+                    type="button"
+                    size="default"
+                    disabled={!canStartRecording}
+                    onClick={handleStartRecording}
+                    className="w-full"
+                  >
+                    <CircleDot size={14} strokeWidth={1.85} aria-hidden="true" />
+                    <span>开始录制</span>
+                  </Button>
+                </span>
+              </Tooltip>
+            </div>
+          ) : (
+            <>
+              {state.pendingPlaybookHealUpdate && (
+                <LiquidGlassSection className="space-y-2 p-3 text-[12px]">
+                  <div className="flex items-start gap-2">
+                    <Sparkles size={13.5} className="mt-0.5 shrink-0 text-foreground/75" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-foreground">
+                        「{state.pendingPlaybookHealUpdate.playbook_name}」检测到页面改版
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                        刚才已语义自愈跑通，可一键更新按钮定位，下次继续极速运行。
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => void window.motusSeed.browserWorkPlaybookHealDismiss()}
+                      className="h-6 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      暂不更新
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void window.motusSeed.browserWorkPlaybookHealApply(
+                          state.pendingPlaybookHealUpdate?.id,
+                        )
+                      }
+                      className="inline-flex h-[24px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
+                    >
+                      一键更新定位
+                    </button>
+                  </div>
+                </LiquidGlassSection>
+              )}
+              <LiquidGlassSection divided padded={false} className="overflow-hidden">
+                {state.playbooks.map((pb) => {
+                  const host = (() => {
+                    try {
+                      return new URL(pb.site_origin).host || pb.site_origin;
+                    } catch {
+                      return pb.site_origin;
+                    }
+                  })();
+                  const isStoryboardOpen = storyboardPlaybookId === pb.id;
+                  const isParamOpen = paramRunPlaybookId === pb.id;
+                  const isConfirmDelete = confirmDeletePlaybookId === pb.id;
+                  const showSecondaryActions = isStoryboardOpen || isConfirmDelete;
+                  const toggleStoryboard = () => {
+                    if (isStoryboardOpen) {
+                      setStoryboardPlaybookId(null);
+                      setStoryboardDetail(null);
+                      return;
+                    }
+                    setParamRunPlaybookId(null);
+                    setConfirmDeletePlaybookId(null);
+                    setStoryboardPlaybookId(pb.id);
+                    setStoryboardDetail(null);
+                    void window.motusSeed
+                      .browserWorkPlaybookGet(pb.id)
+                      .then((res) => {
+                        if (res?.playbook) {
+                          setStoryboardDetail({
+                            playbook: res.playbook,
+                            snapshots: res.snapshots ?? {},
+                          });
+                        }
+                      })
+                      .catch(() => setStoryboardDetail(null));
+                  };
+                  return (
+                    <div
+                      key={pb.id}
+                      className="group/playbook px-3 py-2.5 text-[12px] transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.04]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleStoryboard}
+                          className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/30"
+                        >
+                          <div className="truncate font-medium text-foreground">{pb.name}</div>
+                          <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
+                            {host && <span className="truncate">{host}</span>}
+                            <span className="shrink-0">· {pb.step_count} 步</span>
+                            {pb.snapshot_count && pb.snapshot_count > 0 && (
+                              <span className="shrink-0">· {pb.snapshot_count} 张图</span>
+                            )}
+                            {pb.inputs.length > 0 && (
+                              <span className="shrink-0">· {pb.inputs.length} 参数</span>
+                            )}
+                          </div>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <div
+                            className={`flex items-center gap-0.5 overflow-hidden transition-[max-width,opacity] duration-150 motion-reduce:transition-none ${
+                              showSecondaryActions
+                                ? 'max-w-[132px] opacity-100'
+                                : 'pointer-events-none max-w-0 opacity-0 group-hover/playbook:pointer-events-auto group-hover/playbook:max-w-[132px] group-hover/playbook:opacity-100 group-focus-within/playbook:pointer-events-auto group-focus-within/playbook:max-w-[132px] group-focus-within/playbook:opacity-100'
+                            }`}
+                          >
+                            <Tooltip content="查看步骤分镜图" side="top">
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label="查看步骤分镜图"
+                                onClick={toggleStoryboard}
+                                className={`size-6 shrink-0 rounded-md ${
+                                  isStoryboardOpen
+                                    ? 'bg-black/[0.08] text-foreground dark:bg-white/[0.14]'
+                                    : 'text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                <Images size={13} aria-hidden="true" />
+                              </Button>
+                            </Tooltip>
+                            <Tooltip content={isConfirmDelete ? '再次点击确认删除' : '删除剧本'} side="top">
+                              <Button
+                                variant="ghost"
+                                size={isConfirmDelete ? 'xs' : 'icon-xs'}
+                                aria-label={isConfirmDelete ? '确认删除剧本' : '删除剧本'}
+                                onClick={() => {
+                                  if (!isConfirmDelete) {
+                                    setConfirmDeletePlaybookId(pb.id);
+                                    return;
+                                  }
+                                  setConfirmDeletePlaybookId(null);
+                                  void window.motusSeed.browserWorkPlaybookDelete(pb.id);
+                                }}
+                                className={`shrink-0 rounded-md ${
+                                  isConfirmDelete
+                                    ? 'h-6 bg-destructive/15 px-2 text-[11px] font-medium text-destructive hover:bg-destructive/20 hover:text-destructive'
+                                    : 'size-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
+                                }`}
+                              >
+                                {isConfirmDelete ? '确认删除' : <Trash2 size={13} aria-hidden="true" />}
+                              </Button>
+                            </Tooltip>
+                          </div>
+                          <Tooltip content="运行此剧本" side="top">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (pb.inputs.length > 0 && !isParamOpen) {
+                                  const defaults: Record<string, string> = {};
+                                  for (const inp of pb.inputs) {
+                                    defaults[inp.key] = inp.default || '';
+                                  }
+                                  setParamDrafts(defaults);
+                                  setParamRunPlaybookId(pb.id);
+                                  setStoryboardPlaybookId(null);
+                                  setConfirmDeletePlaybookId(null);
+                                  return;
+                                }
+                                close();
+                                void window.motusSeed.browserWorkPlaybookRun({
+                                  playbookId: pb.id,
+                                  ...(isParamOpen ? { params: paramDrafts } : {}),
+                                });
+                              }}
+                              className={`inline-flex h-[24px] shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium leading-none shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/30 ${
+                                isParamOpen
+                                  ? 'bg-[#007aff] text-white hover:bg-[#007aff]/90 dark:bg-[#0a84ff] dark:hover:bg-[#0a84ff]/90'
+                                  : 'bg-white/90 text-[#007aff] hover:bg-white dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]'
+                              }`}
+                            >
+                              <Play size={10} className="fill-current" aria-hidden="true" />
+                              <span>运行</span>
+                            </button>
+                          </Tooltip>
+                        </div>
+                      </div>
+
+                      {isParamOpen && pb.inputs.length > 0 && (
+                        <div className="mt-2.5 space-y-2 rounded-[10px] bg-black/[0.04] p-2.5 dark:bg-white/[0.06]">
+                          {pb.inputs.map((inp) => (
+                            <label key={inp.key} className="flex flex-col gap-1">
+                              <span className="text-[11px] font-medium text-muted-foreground">
+                                {inp.label}
+                              </span>
+                              <Input
+                                size="xs"
+                                type="text"
+                                value={paramDrafts[inp.key] ?? ''}
+                                placeholder={inp.default || `输入 ${inp.label}`}
+                                onChange={(e) =>
+                                  setParamDrafts((prev) => ({ ...prev, [inp.key]: e.target.value }))
+                                }
+                              />
+                            </label>
+                          ))}
+                          <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setParamRunPlaybookId(null)}
+                              className="h-6 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              取消
+                            </Button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const params = { ...paramDrafts };
+                                close();
+                                void window.motusSeed.browserWorkPlaybookRun({
+                                  playbookId: pb.id,
+                                  params,
+                                });
+                              }}
+                              className="inline-flex h-[24px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2.5 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
+                            >
+                              立即执行
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {isStoryboardOpen && (
+                        <div className="mt-2.5 rounded-[10px] bg-black/[0.04] p-2.5 dark:bg-white/[0.06]">
+                          {!storyboardDetail ? (
+                            <div className="py-4 text-center text-[11.5px] text-muted-foreground">
+                              正在加载步骤分镜…
+                            </div>
+                          ) : (
+                            <>
+                              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                                <span>
+                                  步骤分镜（{storyboardDetail.playbook.steps.length} 步
+                                  {Object.keys(storyboardDetail.snapshots).length > 0
+                                    ? ` · ${Object.keys(storyboardDetail.snapshots).length} 张图`
+                                    : ' · 纯文本流程'}
+                                  ）
+                                </span>
+                                {Object.keys(storyboardDetail.snapshots).length > 0 && (
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={() => {
+                                      void window.motusSeed
+                                        .browserWorkPlaybookClearSnapshots(pb.id)
+                                        .then(() => {
+                                          setStoryboardDetail((prev) =>
+                                            prev ? { ...prev, snapshots: {} } : null,
+                                          );
+                                        });
+                                    }}
+                                    className="h-6 gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:text-destructive"
+                                  >
+                                    <Eraser size={11} aria-hidden="true" />
+                                    <span>清除截图</span>
+                                  </Button>
+                                )}
+                              </div>
+                              <div className="grid max-h-[220px] grid-cols-2 gap-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                                {storyboardDetail.playbook.steps.map((step, idx) => {
+                                  const snap = storyboardDetail.snapshots[step.id];
+                                  const indexLabel = String(idx + 1).padStart(2, '0');
+                                  return (
+                                    <button
+                                      key={step.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxPreview({ indexLabel, step, snapshot: snap })
+                                      }
+                                      className="flex cursor-pointer flex-col gap-1 rounded-lg bg-black/[0.035] p-1.5 text-left transition-colors hover:bg-black/[0.065] dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+                                    >
+                                      <PlaybookStepThumbnail step={step} snapshot={snap} size="sm" />
+                                      <div className="flex items-start gap-1">
+                                        <span className="shrink-0 font-mono text-[9.5px] font-semibold tabular-nums text-muted-foreground">
+                                          {indexLabel}
+                                        </span>
+                                        <span className="line-clamp-2 min-w-0 flex-1 text-[10.5px] leading-snug text-foreground/90">
+                                          {step.intent}
+                                        </span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </LiquidGlassSection>
+            </>
+          )}
         </div>
-      )}
+      </LiquidGlassPopover>
 
       <LiquidGlassPopover
-        open={state?.popover === 'vault' && Boolean(liquidAnchor)}
-        anchor={liquidAnchor}
+        open={
+          state?.popover === 'vault' &&
+          !state?.popoverClosing &&
+          exitingPopover !== 'vault' &&
+          Boolean(liquidAnchor)
+        }
+        anchor={state?.popover === 'vault' ? liquidAnchor : null}
         align="right"
-        width={320}
+        width={348}
         closeOnResize={false}
-        onClose={close}
+        onClose={() => requestAnimatedClose('vault')}
+        onExitComplete={() => handleGlassExitComplete('vault')}
         ariaLabel="密码与书签"
         headerLeft={
-          <>
-            <KeyRound size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-              密码与书签
-            </span>
-          </>
+          <span className="text-[13px] font-semibold text-foreground">密码与书签</span>
         }
-        bodyClassName="space-y-2.5 p-3"
+        bodyClassName="p-0"
       >
-        <LiquidGlassSection divided padded={false} className="overflow-hidden">
+        <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3.5 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {state && state.activeOriginCredentials.length > 0 ? (
-            state.activeOriginCredentials.map((cred) => (
-              <button
-                key={cred.id}
-                type="button"
-                onClick={() => {
-                  close();
-                  void window.motusSeed.browserWorkAutofillManual(cred.id);
-                }}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-[12.5px] font-medium text-foreground">
-                    {cred.username || cred.label}
+            <LiquidGlassSection divided padded={false} className="overflow-hidden">
+              {state.activeOriginCredentials.map((cred) => (
+                <button
+                  key={cred.id}
+                  type="button"
+                  onClick={() => {
+                    close();
+                    void window.motusSeed.browserWorkAutofillManual(cred.id);
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[12px] font-medium text-foreground">
+                      {cred.username || cred.label}
+                    </div>
+                    <div className="truncate text-[11px] text-muted-foreground">{cred.origin}</div>
                   </div>
-                  <div className="truncate text-[11px] text-muted-foreground">{cred.origin}</div>
-                </div>
-                <span className="shrink-0 rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-medium text-foreground dark:bg-white/[0.12]">
-                  自动填充
-                </span>
-              </button>
-            ))
+                  <span className="inline-flex h-[22px] shrink-0 items-center rounded-[6px] bg-white/90 px-2 text-[11px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] dark:bg-white/[0.12] dark:text-[#0a84ff]">
+                    自动填充
+                  </span>
+                </button>
+              ))}
+            </LiquidGlassSection>
           ) : (
-            <div className="px-3 py-3 text-[12px] leading-relaxed text-muted-foreground">
-              当前网站暂无已保存密码。登录后会自动询问记住，或通过下方 CSV 批量导入。
+            <div className="px-1 py-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+              当前网站暂无已保存密码，登录后自动询问记住或通过下方导入。
             </div>
           )}
-        </LiquidGlassSection>
 
-        <LiquidGlassSection divided padded={false} className="overflow-hidden">
-          <button
-            type="button"
-            onClick={() => openModal('passwords')}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-          >
-            <KeyRound size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="flex-1 truncate">管理全部已保存密码</span>
-            <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
-              {state?.credentialsCount ?? 0}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openModal('import-passwords')}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-          >
-            <Upload size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate">导入浏览器密码 CSV...</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openModal('import-bookmarks')}
-            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-          >
-            <Download size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate">导入 Chrome / Edge 书签...</span>
-          </button>
-        </LiquidGlassSection>
+          <LiquidGlassSection divided padded={false} className="overflow-hidden">
+            <button
+              type="button"
+              onClick={() => openModal('passwords')}
+              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <KeyRound size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="flex-1 truncate">管理全部已保存密码</span>
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {state?.credentialsCount ?? 0}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openModal('import-passwords')}
+              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <Upload size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">导入浏览器密码 CSV...</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openModal('import-bookmarks')}
+              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <Download size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">导入 Chrome / Edge 书签...</span>
+            </button>
+          </LiquidGlassSection>
+        </div>
       </LiquidGlassPopover>
 
       <DropdownMenuRoot
@@ -1380,19 +1496,26 @@ export function BrowserPopoverOverlay() {
       {/* Compact Floating Options Card directly above the bottom capsule's SlidersHorizontal button,
           reusing the canonical SDK <ModelPicker> directly (no custom model list). */}
       {state?.popover === 'composer-options' && (
-        <div
+        <motion.div
           ref={optionsCardRef}
           role="dialog"
           aria-label="模型与操作权限"
+          initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={
+            reducedMotion
+              ? { duration: 0 }
+              : { type: 'spring', stiffness: 460, damping: 32, mass: 0.78 }
+          }
           style={{ ...floatingGlassPanelStyle, ...optionsCardStyle }}
-          className="home-slot-panel-enter fixed z-[100] w-[280px] max-w-[calc(100vw-24px)] rounded-[18px] p-1.5 text-popover-foreground"
+          className="fixed z-[100] w-[280px] max-w-[calc(100vw-24px)] rounded-[14px] p-1.5 text-popover-foreground"
         >
           {optionsSubMenu === 'approval' ? (
             <div className="flex flex-col">
               <button
                 type="button"
                 onClick={() => setOptionsSubMenu('root')}
-                className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[12px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.055] hover:text-foreground dark:hover:bg-white/[0.10]"
+                className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left text-[12px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.055] hover:text-foreground dark:hover:bg-white/[0.10]"
               >
                 <ChevronLeft size={14} strokeWidth={1.8} />
                 <span>返回选项</span>
@@ -1411,7 +1534,7 @@ export function BrowserPopoverOverlay() {
                       });
                       setOptionsSubMenu('root');
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[11px] px-2.5 py-2 text-left text-[13px] text-popover-foreground transition-colors hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13px] text-popover-foreground transition-colors hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
                   >
                     <OptIcon size={15} strokeWidth={1.85} className={`shrink-0 ${opt.iconClass}`} />
                     <span className="min-w-0 flex-1">
@@ -1439,7 +1562,7 @@ export function BrowserPopoverOverlay() {
                 thinkingValue={activeThinkingLevel}
                 thinkingLabels={thinkingLabels}
                 className="w-full"
-                triggerClassName="h-9 w-full rounded-[11px] border-0 bg-transparent px-2.5 text-[13.5px] font-medium text-foreground shadow-none hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
+                triggerClassName="h-9 w-full rounded-[9px] border-0 bg-transparent px-2.5 text-[13px] font-medium text-foreground shadow-none hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
                 onSelectionChange={(modelId, thinkingLevel) => {
                   void window.motusSeed.browserWorkUpdateComposerOptions({
                     modelId,
@@ -1468,7 +1591,7 @@ export function BrowserPopoverOverlay() {
               <button
                 type="button"
                 onClick={() => setOptionsSubMenu('approval')}
-                className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-[11px] px-2.5 text-left text-[13.5px] font-medium text-foreground transition-colors hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
+                className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 text-left text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.055] dark:hover:bg-white/[0.10]"
               >
                 <span className="grid size-4 shrink-0 place-items-center">
                   <ActiveApprovalIcon size={15} strokeWidth={1.85} className={activeApprovalOption.iconClass} />
@@ -1478,7 +1601,7 @@ export function BrowserPopoverOverlay() {
               </button>
             </div>
           )}
-        </div>
+        </motion.div>
       )}
 
       {/* Shared Workbench Frosted Voice Comment Pill anchored next to the active teardrop pin */}
