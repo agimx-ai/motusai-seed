@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Bookmark,
   CircleDot,
-  CircleStop,
   ExternalLink,
   Globe,
   KeyRound,
@@ -378,55 +377,42 @@ export function BrowserTopBar({
         {!isBlankTab && (
           <>
             {state.mode === 'recording' ? (
-              <div className="flex shrink-0 items-center gap-1">
-                <Tooltip
-                  content={state.popover === 'recording' ? '' : '查看已录制的步骤分镜与控制'}
-                  side="bottom"
+              <Tooltip
+                content={state.popover === 'recording' ? '' : '查看录制步骤与控制'}
+                side="bottom"
+              >
+                <Button
+                  ref={recordingStepsBtnRef}
+                  variant="ghost"
+                  size="xs"
+                  aria-label={`${state.recording.paused ? '录制已暂停' : '正在录制'}，共 ${recordingStepCount} 步`}
+                  aria-haspopup="dialog"
+                  aria-expanded={state.popover === 'recording'}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    openAnchoredPopover('recording', recordingStepsBtnRef.current);
+                  }}
+                  className={`h-7 gap-1.5 rounded-full px-2.5 text-xs ${
+                    state.popover === 'recording'
+                      ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
+                      : 'text-foreground/85 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+                  }`}
                 >
-                  <Button
-                    ref={recordingStepsBtnRef}
-                    variant="ghost"
-                    size="xs"
-                    aria-label={`录制步骤，共 ${recordingStepCount} 步`}
-                    aria-haspopup="dialog"
-                    aria-expanded={state.popover === 'recording'}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      openAnchoredPopover('recording', recordingStepsBtnRef.current);
-                    }}
-                    className={`h-7 gap-1.5 rounded-full px-2.5 text-xs ${
-                      state.popover === 'recording'
-                        ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
-                        : 'text-foreground/85 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+                  <span
+                    aria-hidden="true"
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      state.recording.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
                     }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 shrink-0 rounded-full ${
-                        state.recording.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
-                      }`}
-                    />
-                    <span>录制步骤</span>
-                    <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
-                      {recordingStepCount}
-                    </span>
-                  </Button>
-                </Tooltip>
-                <Tooltip content="结束录制并生成可复用 YAML 自动化剧本" side="bottom">
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => void window.motusSeed.browserWorkRecordingStop()}
-                    className="h-7 gap-1.5 rounded-full border-red-500/40 bg-red-500/10 px-2.5 text-xs font-medium text-red-600 shadow-none hover:bg-red-500/15 hover:text-red-700 dark:border-red-400/35 dark:bg-red-500/15 dark:text-red-400 dark:hover:bg-red-500/20"
-                  >
-                    <CircleStop size={14} strokeWidth={1.85} aria-hidden="true" />
-                    <span>结束录制</span>
-                  </Button>
-                </Tooltip>
-              </div>
+                  />
+                  <span>{state.recording.paused ? '已暂停' : '录制中'}</span>
+                  <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
+                    {recordingStepCount}
+                  </span>
+                </Button>
+              </Tooltip>
             ) : (
               <Tooltip
-                content="带我做一遍：记录你的每一步操作，固化为可在跑腿首页和工作台复用的自动化剧本"
+                content="录制操作生成自动化剧本"
                 side="bottom"
               >
                 <span className="inline-flex shrink-0">
