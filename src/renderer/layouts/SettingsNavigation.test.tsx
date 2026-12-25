@@ -10,12 +10,18 @@ function renderNavigation(
   view: SettingsView,
   locale: SeedLocale,
   user?: { name?: string | null; avatar?: string | null },
+  options?: { delegateEnabled?: boolean },
 ) {
   const instance = i18next.createInstance()
   void instance.init({ resources: seedI18nResources, defaultNS: 'app', lng: locale, initAsync: false })
   return renderToStaticMarkup(
     <I18nextProvider i18n={instance}>
-      <SettingsNavigation view={view} user={user} onNavigate={() => {}} />
+      <SettingsNavigation
+        view={view}
+        user={user}
+        delegateEnabled={options?.delegateEnabled}
+        onNavigate={() => {}}
+      />
     </I18nextProvider>,
   )
 }
@@ -100,5 +106,14 @@ describe('Settings navigation categories', () => {
 
   it.each(['workbench', 'plugins', 'experience-tips'] as const)('keeps the main %s view outside settings', (view) => {
     expect(isSettingsView(view)).toBe(false)
+  })
+
+  it('hides browser settings when delegate feature flag is disabled', () => {
+    const html = renderNavigation('settings', 'zh-CN', { name: 'Smart David' }, { delegateEnabled: false })
+    const labels = seedI18nResources['zh-CN'].app.nav
+    expect(html).not.toContain(labels.browser)
+    expect(html).toContain(labels.agent)
+    expect(html).toContain(labels.plugins)
+    expect(html).toContain(labels.externalAgents)
   })
 })

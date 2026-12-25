@@ -49,6 +49,7 @@ export function AgentSettingsPage({
   agentApprovalMode = 'request_approval',
   agentApprovalModeBusy = false,
   onAgentApprovalModeChange,
+  delegateEnabled = true,
 }: {
   resolvedTheme?: 'light' | 'dark';
   builtinTerminalEnabled?: boolean;
@@ -57,6 +58,7 @@ export function AgentSettingsPage({
   agentApprovalMode?: BuiltinAgentApprovalMode;
   agentApprovalModeBusy?: boolean;
   onAgentApprovalModeChange?: (mode: BuiltinAgentApprovalMode) => void;
+  delegateEnabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<BuiltinAgentSettingsSnapshot | null>(null);
@@ -79,7 +81,7 @@ export function AgentSettingsPage({
     try {
       const next = await window.motusSeed.agentSettingsSnapshot();
       setSnapshot(next);
-      if (typeof window.motusSeed?.browserWorkGetState === 'function') {
+      if (delegateEnabled && typeof window.motusSeed?.browserWorkGetState === 'function') {
         void window.motusSeed
           .browserWorkGetState()
           .then((browserState) => {
@@ -92,7 +94,7 @@ export function AgentSettingsPage({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [delegateEnabled]);
 
   useEffect(() => {
     void load();
@@ -492,26 +494,28 @@ export function AgentSettingsPage({
               />
             </>
           )}
-          <SettingsRow
-            title={t('agentSettings.browserExecutorModel')}
-            description={t('agentSettings.browserExecutorModelDesc')}
-            action={
-              pickerModels.length ? (
-                <ModelPicker
-                  size="form"
-                  className="max-w-[260px]"
-                  models={pickerModels}
-                  value={resolvedBrowserExecutorModelId}
-                  disabled={busyAction === 'browser-executor-model'}
-                  ariaLabelPrefix={t('agentSettings.browserExecutorModel')}
-                  appearance={resolvedTheme}
-                  onChange={(value) => void handleSelectBrowserExecutorModel(value)}
-                />
-              ) : (
-                <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
-              )
-            }
-          />
+          {delegateEnabled && (
+            <SettingsRow
+              title={t('agentSettings.browserExecutorModel')}
+              description={t('agentSettings.browserExecutorModelDesc')}
+              action={
+                pickerModels.length ? (
+                  <ModelPicker
+                    size="form"
+                    className="max-w-[260px]"
+                    models={pickerModels}
+                    value={resolvedBrowserExecutorModelId}
+                    disabled={busyAction === 'browser-executor-model'}
+                    ariaLabelPrefix={t('agentSettings.browserExecutorModel')}
+                    appearance={resolvedTheme}
+                    onChange={(value) => void handleSelectBrowserExecutorModel(value)}
+                  />
+                ) : (
+                  <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
+                )
+              }
+            />
+          )}
           {addingCustom && (
             <div className="grid gap-3 border-b border-border py-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

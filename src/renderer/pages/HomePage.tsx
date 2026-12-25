@@ -234,15 +234,19 @@ export function HomePage({
 
   // Live sync whenever Workmate receipts, scheduled tasks, background browser handovers, or Personal Agent navigation happen
   useEffect(() => {
-    void window.motusSeed
-      .browserWorkGetState?.()
-      .then((s) => setBrowserHandover(s?.handover ?? null))
-      .catch(() => undefined);
+    if (!onOpenBrowserWork) {
+      setBrowserHandover(null);
+    } else {
+      void window.motusSeed
+        .browserWorkGetState?.()
+        .then((s) => setBrowserHandover(s?.handover ?? null))
+        .catch(() => undefined);
+    }
     return window.motusSeed.subscribe((event) => {
       if (event.type === 'workmate.changed' || event.type === 'home.changed') {
         void loadBriefing(true);
       } else if (event.type === 'browser_work.changed') {
-        setBrowserHandover(event.state.handover ?? null);
+        setBrowserHandover(onOpenBrowserWork ? (event.state.handover ?? null) : null);
       } else if (event.type === 'home.navigate') {
         if (event.target.destination === 'workbench') {
           onOpenWorkbench(event.target.appId, event.target.handoffPrompt);

@@ -15,6 +15,11 @@
       "key": "workmate",
       "name": "搭子",
       "default_value": false
+    },
+    {
+      "key": "delegate",
+      "name": "代劳",
+      "default_value": false
     }
   ]
 }

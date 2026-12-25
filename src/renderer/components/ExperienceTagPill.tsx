@@ -1,5 +1,5 @@
 import { cn } from '@motus-ai/seed-sdk/react';
-import { AppWindow, Blocks, BookOpen, Hash, LayoutGrid, Mic, Sparkles, Users } from 'lucide-react';
+import { AppWindow, Blocks, BookOpen, Hash, LayoutGrid, Mic, Sparkles, SquareMousePointer, Users } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { ExperienceTag, ExperienceTagTarget } from '../../shared/experience-tips';
 
@@ -23,6 +23,8 @@ export function ExperienceFeatureIcon({
       return <Sparkles className={className} aria-hidden="true" />;
     case 'workmate':
       return <Users className={className} aria-hidden="true" />;
+    case 'delegate':
+      return <SquareMousePointer className={className} aria-hidden="true" />;
     case 'obsidian':
       return <BookOpen className={className} aria-hidden="true" />;
     default:

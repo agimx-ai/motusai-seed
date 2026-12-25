@@ -56,8 +56,8 @@ export class BuiltinCapabilityRegistry {
     this.recordingService.setBridge(bridge);
   }
 
-  setBrowserBridge(bridge: BuiltinBrowserBridge | null): void {
-    this.browserService.setBridge(bridge);
+  setBrowserBridge(bridge: BuiltinBrowserBridge | null, isEnabled?: () => boolean): void {
+    this.browserService.setBridge(bridge, isEnabled);
   }
 
   isBuiltin(packageId: string): boolean {

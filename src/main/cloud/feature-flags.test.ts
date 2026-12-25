@@ -39,6 +39,7 @@ describe('FeatureFlagsFeed', () => {
     expect(feed.isEnabled('xiaohei')).toBe(false);
     expect(feed.isEnabled('meeting')).toBe(false);
     expect(feed.isEnabled('workmate')).toBe(false);
+    expect(feed.isEnabled('delegate')).toBe(false);
 
     currentUserId = 'user-a';
     await feed.refresh();
@@ -47,6 +48,7 @@ describe('FeatureFlagsFeed', () => {
     expect(feed.isEnabled('meeting')).toBe(true);
     expect(feed.isEnabled('xiaohei')).toBe(false);
     expect(feed.isEnabled('workmate')).toBe(false);
+    expect(feed.isEnabled('delegate')).toBe(false);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(cache).toContain('"ownerUserId":"user-a"');
   });
@@ -203,7 +205,7 @@ describe('FeatureFlagsFeed', () => {
     let cache: string | undefined = JSON.stringify({
       ownerUserId: 'user-a',
       evaluatedAt: '2026-12-22T09:00:00.000Z',
-      flags: { xiaohei: false, meeting: false, workmate: false },
+      flags: { xiaohei: false, meeting: false, workmate: false, delegate: false },
     });
     const changed = vi.fn();
     const feed = new FeatureFlagsFeed({

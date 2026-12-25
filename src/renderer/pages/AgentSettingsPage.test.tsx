@@ -109,6 +109,31 @@ describe('AgentSettingsPage', () => {
     expect(page.getByText('Browser fast executor model')).toBeTruthy();
   });
 
+  it('hides the browser fast executor model row when delegate feature flag is disabled', async () => {
+    const browserWorkGetState = vi.fn();
+    vi.stubGlobal('motusSeed', {
+      snapshot: async () => ({ locale: 'en-US' as SeedLocale, languagePreference: 'en-US' as SeedLocale }),
+      subscribe: () => () => {},
+      agentSettingsSnapshot: async () => makeAgentSnapshot(),
+      browserWorkGetState,
+    });
+
+    const page = render(
+      <SeedI18nProvider>
+        <AgentSettingsPage
+          builtinTerminalEnabled={true}
+          delegateEnabled={false}
+          onBuiltinTerminalChange={() => {}}
+        />
+      </SeedI18nProvider>,
+    );
+
+    expect(await page.findByText('Built-in tools')).toBeTruthy();
+    expect(page.getByText('Enable built-in terminal')).toBeTruthy();
+    expect(page.queryByText('Browser fast executor model')).toBeNull();
+    expect(browserWorkGetState).not.toHaveBeenCalled();
+  });
+
   it('filters out virtual router model from physical pickers and toggles dual model routing', async () => {
     const user = userEvent.setup();
     let currentDualRouting = {

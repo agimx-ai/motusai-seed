@@ -457,12 +457,19 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
 
 export class BuiltinBrowserService {
   private bridge: BuiltinBrowserBridge | null = null;
+  private isEnabled: (() => boolean) | null = null;
 
-  setBridge(bridge: BuiltinBrowserBridge | null): void {
+  setBridge(bridge: BuiltinBrowserBridge | null, isEnabled?: () => boolean): void {
     this.bridge = bridge;
+    this.isEnabled = isEnabled ?? null;
   }
 
   async invoke(method: string, invocation: SeedInvocation): Promise<unknown> {
+    if (this.isEnabled && !this.isEnabled()) {
+      throw Object.assign(new Error('当前账号暂未开放「代劳」灰度功能。'), {
+        code: 'feature_disabled',
+      });
+    }
     if (!this.bridge) {
       throw Object.assign(new Error('内置浏览器尚未就绪，请先打开「代劳」页面。'), {
         code: 'browser_unavailable',

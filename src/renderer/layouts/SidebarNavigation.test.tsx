@@ -706,13 +706,14 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(actions).toEqual([{ type: 'import', archivePath: '/tmp/demo.seedapp' }]);
   });
 
-  it('hides xiaohei, meeting, and workmate entries independently when their flags are false', () => {
+  it('hides xiaohei, meeting, workmate, and delegate entries independently when their flags are false', () => {
     const first = render(
       <SidebarNavigation
         view="workbench"
         xiaoheiEnabled={false}
         meetingEnabled={false}
         workmateEnabled={false}
+        delegateEnabled={false}
         onNavigate={vi.fn()}
         onOpenPlugin={vi.fn()}
       />,
@@ -720,6 +721,7 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(first.queryByText('nav.home')).toBeNull();
     expect(first.queryByText('nav.meeting')).toBeNull();
     expect(first.queryByText('nav.workmate')).toBeNull();
+    expect(first.queryByText('nav.browserWork')).toBeNull();
     first.unmount();
 
     const second = render(
@@ -728,6 +730,7 @@ describe('host-rendered plugin and workbench navigation', () => {
         xiaoheiEnabled={true}
         meetingEnabled={true}
         workmateEnabled={false}
+        delegateEnabled={false}
         onNavigate={vi.fn()}
         onOpenPlugin={vi.fn()}
       />,
@@ -735,6 +738,7 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(second.getByText('nav.home')).toBeTruthy();
     expect(second.getByText('nav.meeting')).toBeTruthy();
     expect(second.queryByText('nav.workmate')).toBeNull();
+    expect(second.queryByText('nav.browserWork')).toBeNull();
     second.unmount();
 
     const third = render(
@@ -743,6 +747,7 @@ describe('host-rendered plugin and workbench navigation', () => {
         xiaoheiEnabled={false}
         meetingEnabled={false}
         workmateEnabled={true}
+        delegateEnabled={true}
         onNavigate={vi.fn()}
         onOpenPlugin={vi.fn()}
       />,
@@ -750,6 +755,7 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(third.queryByText('nav.home')).toBeNull();
     expect(third.queryByText('nav.meeting')).toBeNull();
     expect(third.getByText('nav.workmate')).toBeTruthy();
+    expect(third.getByText('nav.browserWork')).toBeTruthy();
   });
 
   it('clears workmate unread badge immediately when activeOrganizationId changes', async () => {

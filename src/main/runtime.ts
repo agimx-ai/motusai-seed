@@ -1489,6 +1489,13 @@ export class SeedRuntime {
         } else {
           this.appNotifications.resetWorkmateState();
         }
+        if (!this.isFeatureEnabled('delegate')) {
+          this.browserWorkspace.cancelRecording();
+          this.browserWorkspace.dismissPlaybookHealUpdate();
+          this.browserWorkspace.closePopover();
+          this.browserWorkspace.setHostVisibility(false);
+        }
+        this.workbenchMentionSourcesCache = null;
         void this.publishSnapshot();
       },
     });
@@ -1717,7 +1724,9 @@ export class SeedRuntime {
       join(app.getPath('userData'), 'browser-work'),
       (state) => this.emit({ type: 'browser_work.changed', state }),
     );
-    this.builtinCapabilities.setBrowserBridge(this.browserWorkspace);
+    this.builtinCapabilities.setBrowserBridge(this.browserWorkspace, () =>
+      this.isFeatureEnabled('delegate'),
+    );
     this.workmateManager = new WorkmateManager({
       userDataPath: app.getPath('userData'),
       seedCloudUrl: this.seedCloudUrl,
@@ -8116,6 +8125,9 @@ export class SeedRuntime {
     query: string,
     includeWhenEmpty: boolean,
   ): import('../shared/contracts').WorkbenchMentionSourceResult | null {
+    if (!this.isFeatureEnabled('delegate')) {
+      return null;
+    }
     this.syncBrowserWorkScope();
     const allPlaybooks = this.browserWorkspace.listPlaybooks();
     if (allPlaybooks.length === 0 && !includeWhenEmpty) {
@@ -11682,6 +11694,9 @@ export class SeedRuntime {
       return { ok: true, opened_app_id: appId, handed_off: Boolean(handoffPrompt) };
     }
     if (action === 'browser_work.open') {
+      if (!this.isFeatureEnabled('delegate')) {
+        return { ok: false, error: '当前账号暂未开放「代劳」灰度功能。' };
+      }
       const tabId = typeof args.tab_id === 'string' && args.tab_id.trim() ? args.tab_id.trim() : undefined;
       const url = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : undefined;
       if (tabId) {
@@ -13270,7 +13285,7 @@ export class SeedRuntime {
 
   browserWorkSetHostVisibility(visible: boolean) {
     this.syncBrowserWorkScope();
-    if (visible && !this.store.cloudSession()?.user) {
+    if (visible && (!this.store.cloudSession()?.user || !this.isFeatureEnabled('delegate'))) {
       this.browserWorkspace.setHostVisibility(false);
       return;
     }

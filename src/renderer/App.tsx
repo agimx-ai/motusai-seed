@@ -135,6 +135,7 @@ export default function App() {
   const xiaoheiEnabled = useFeatureFlag(snapshot?.featureFlags, 'xiaohei');
   const meetingEnabled = useFeatureFlag(snapshot?.featureFlags, 'meeting');
   const workmateEnabled = useFeatureFlag(snapshot?.featureFlags, 'workmate');
+  const delegateEnabled = useFeatureFlag(snapshot?.featureFlags, 'delegate');
   const fallbackView: 'home' | 'workbench' = xiaoheiEnabled ? 'home' : 'workbench';
   const [minimumStartupElapsed, setMinimumStartupElapsed] = useState(false);
   const [featureFlagsGraceElapsed, setFeatureFlagsGraceElapsed] = useState(false);
@@ -166,11 +167,17 @@ export default function App() {
     }
   }, [history.pages.length, view, xiaoheiEnabled]);
   useEffect(() => {
+    if (!delegateEnabled && browserWorkMounted) {
+      setBrowserWorkMounted(false);
+    }
+  }, [browserWorkMounted, delegateEnabled]);
+  useEffect(() => {
     if (!snapshot?.user || startupVisible) return;
     if (
       (view === 'home' && !xiaoheiEnabled) ||
       (view === 'meeting' && !meetingEnabled) ||
-      (view === 'workmate' && !workmateEnabled)
+      (view === 'workmate' && !workmateEnabled) ||
+      ((view === 'browser-work' || view === 'browser-settings') && !delegateEnabled)
     ) {
       if (view === 'home' && !xiaoheiEnabled && history.pages.length === 1 && history.index === 0) {
         autoFallbackFromHomeRef.current = true;
@@ -181,11 +188,13 @@ export default function App() {
         matches: (entry) =>
           (entry.view === 'home' && !xiaoheiEnabled) ||
           (entry.view === 'meeting' && !meetingEnabled) ||
-          (entry.view === 'workmate' && !workmateEnabled),
+          (entry.view === 'workmate' && !workmateEnabled) ||
+          ((entry.view === 'browser-work' || entry.view === 'browser-settings') && !delegateEnabled),
         fallback: { view: fallbackView },
       });
     }
   }, [
+    delegateEnabled,
     fallbackView,
     history.index,
     history.pages.length,
@@ -274,11 +283,13 @@ export default function App() {
         dispatchHistory({ type: 'open', page: { view: 'home' } });
       } else if (target.id === 'workmate' && workmateEnabled) {
         dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+      } else if (target.id === 'delegate' && delegateEnabled) {
+        dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
       } else if (target.id === 'obsidian') {
         dispatchHistory({ type: 'open', page: { view: 'plugins', query: 'obsidian' } });
       }
     },
-    [meetingEnabled, workmateEnabled, xiaoheiEnabled],
+    [delegateEnabled, meetingEnabled, workmateEnabled, xiaoheiEnabled],
   );
   const [pluginSearchResults, setPluginSearchResults] = useState<{
     query: string;
@@ -427,13 +438,13 @@ export default function App() {
 
   useEffect(() => {
     const api = window.motusSeed;
-    if (!api) return undefined;
+    if (!api || !delegateEnabled) return undefined;
     return api.subscribe((event) => {
       if (event.type === 'browser_work.open_settings') {
         dispatchHistory({ type: 'open', page: { view: 'browser-settings' } });
       }
     });
-  }, []);
+  }, [delegateEnabled]);
 
   useEffect(() => {
     if (resizingSidebar) return;
@@ -471,7 +482,8 @@ export default function App() {
         request.destination === 'activity' ||
         request.destination === 'workbench' ||
         request.destination === 'workmate' ||
-        request.destination === 'meeting') &&
+        request.destination === 'meeting' ||
+        request.destination === 'browser-work') &&
       !snapshot?.user
     ) {
       return;
@@ -510,14 +522,16 @@ export default function App() {
     } else if (request.destination === 'activity') {
       dispatchHistory({ type: 'open', page: { view: 'activity' } });
     } else if (request.destination === 'browser-work') {
-      if (request.tabId) {
-        void window.motusSeed.browserWorkTabSwitch(request.tabId);
+      if (delegateEnabled) {
+        if (request.tabId) {
+          void window.motusSeed.browserWorkTabSwitch(request.tabId);
+        }
+        dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
       }
-      dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
     } else {
       navigateToTip(request.tipId);
     }
-  }, [meetingEnabled, navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user, workmateEnabled, xiaoheiEnabled]);
+  }, [delegateEnabled, meetingEnabled, navigateToTip, openDiagnosticDialog, snapshot?.navigationRequest, snapshot?.user, workmateEnabled, xiaoheiEnabled]);
 
   useEffect(() => {
     const query = pluginQuery.trim();
@@ -767,6 +781,7 @@ export default function App() {
     if (candidate.view === 'home') return xiaoheiEnabled;
     if (candidate.view === 'meeting') return meetingEnabled;
     if (candidate.view === 'workmate') return workmateEnabled;
+    if (candidate.view === 'browser-work' || candidate.view === 'browser-settings') return delegateEnabled;
     if (candidate.view !== 'plugin-view') return true;
     const route = candidate.pluginRoute;
     const pluginReady = snapshot.plugins.some(
@@ -893,6 +908,7 @@ export default function App() {
           xiaoheiEnabled={xiaoheiEnabled}
           meetingEnabled={meetingEnabled}
           workmateEnabled={workmateEnabled}
+          delegateEnabled={delegateEnabled}
           meetingLive={meetingLive}
           onSelectOrganization={(organizationId) => {
             if (switchingOrganization) return;
@@ -1000,7 +1016,7 @@ export default function App() {
                 </PluginToolDisplayNamesProvider>
               </div>
             )}
-            {browserWorkMounted && (
+            {browserWorkMounted && delegateEnabled && (
               <div
                 data-slot="browser-work-view-host"
                 data-state={view === 'browser-work' ? 'active' : 'hidden'}
@@ -1057,12 +1073,16 @@ export default function App() {
                       if (meetingId) setMeetingInitialId(meetingId);
                       dispatchHistory({ type: 'open', page: { view: 'meeting' } });
                     }}
-                    onOpenBrowserWork={(tabId) => {
-                      if (tabId) {
-                        void window.motusSeed.browserWorkTabSwitch(tabId);
-                      }
-                      dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
-                    }}
+                    onOpenBrowserWork={
+                      delegateEnabled
+                        ? (tabId) => {
+                            if (tabId) {
+                              void window.motusSeed.browserWorkTabSwitch(tabId);
+                            }
+                            dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
+                          }
+                        : undefined
+                    }
                   />
                 </PluginToolDisplayNamesProvider>
               </main>
@@ -1204,6 +1224,7 @@ export default function App() {
             {view === 'agent-settings' && (
               <AgentSettingsPage
                 resolvedTheme={resolvedTheme}
+                delegateEnabled={delegateEnabled}
                 builtinTerminalEnabled={snapshot.builtinTerminalEnabled}
                 builtinTerminalBusy={busy === 'builtin-terminal'}
                 onBuiltinTerminalChange={() =>
@@ -1224,7 +1245,7 @@ export default function App() {
                 }
               />
             )}
-            {view === 'browser-settings' && <BrowserSettingsPage />}
+            {view === 'browser-settings' && delegateEnabled && <BrowserSettingsPage />}
             {view === 'external-agent-settings' && (
               <ExternalAgentSettingsPage
                 workbenchMcpEnabled={Boolean(snapshot.workbenchMcpEnabled)}

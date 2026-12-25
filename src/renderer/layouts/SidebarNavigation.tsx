@@ -86,6 +86,7 @@ export function SidebarNavigation({
   xiaoheiEnabled = true,
   meetingEnabled = true,
   workmateEnabled = true,
+  delegateEnabled = true,
   meetingLive = null,
   onNavigate,
   onOpenPlugin,
@@ -97,6 +98,7 @@ export function SidebarNavigation({
   xiaoheiEnabled?: boolean;
   meetingEnabled?: boolean;
   workmateEnabled?: boolean;
+  delegateEnabled?: boolean;
   meetingLive?: { status: 'recording' | 'paused'; durationMs: number } | null;
   onNavigate(view: Exclude<View, 'plugin-view'>): void;
   onOpenPlugin(entry: PluginSidebarEntry): void;
@@ -120,6 +122,8 @@ export function SidebarNavigation({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    setBrowserWorkStatus('idle');
+    if (!delegateEnabled) return;
     if (!window.motusSeed?.browserWorkGetState || !window.motusSeed?.subscribe) return;
     let active = true;
     const applyState = (s?: { mode?: string; handover?: unknown; agentActivity?: { status?: string } } | null) => {
@@ -144,7 +148,7 @@ export function SidebarNavigation({
       active = false;
       unsub();
     };
-  }, []);
+  }, [delegateEnabled]);
 
   useEffect(() => {
     // Immediately clear previous organization's badge when switching orgs or disabling Workmate
@@ -573,48 +577,50 @@ export function SidebarNavigation({
             </button>
           </li>
         )}
-        <li className="min-w-0 list-none">
-          <button
-            type="button"
-            onClick={() => onNavigate('browser-work')}
-            aria-current={view === 'browser-work' ? 'page' : undefined}
-            className={cx(
-              'group/browser flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-              view === 'browser-work'
-                ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-            )}
-          >
-            <span
+        {delegateEnabled && (
+          <li className="min-w-0 list-none">
+            <button
+              type="button"
+              onClick={() => onNavigate('browser-work')}
+              aria-current={view === 'browser-work' ? 'page' : undefined}
               className={cx(
-                'inline-flex shrink-0 items-center transition-colors',
+                'group/browser flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
                 view === 'browser-work'
-                  ? 'text-foreground'
-                  : 'text-foreground/55 group-hover/browser:text-foreground/80',
+                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
               )}
             >
-              <SquareMousePointer size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-            </span>
-            <span className="flex-1 truncate">{t('nav.browserWork')}</span>
-            {browserWorkStatus === 'handover' && (
-              <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-                待接管
+              <span
+                className={cx(
+                  'inline-flex shrink-0 items-center transition-colors',
+                  view === 'browser-work'
+                    ? 'text-foreground'
+                    : 'text-foreground/55 group-hover/browser:text-foreground/80',
+                )}
+              >
+                <SquareMousePointer size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
               </span>
-            )}
-            {browserWorkStatus === 'recording' && (
-              <span
-                title="正在录制「带我做一遍」"
-                className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"
-              />
-            )}
-            {browserWorkStatus === 'running' && view !== 'browser-work' && (
-              <span
-                title="后台运行中"
-                className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]"
-              />
-            )}
-          </button>
-        </li>
+              <span className="flex-1 truncate">{t('nav.browserWork')}</span>
+              {browserWorkStatus === 'handover' && (
+                <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
+                  待接管
+                </span>
+              )}
+              {browserWorkStatus === 'recording' && (
+                <span
+                  title="正在录制「带我做一遍」"
+                  className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"
+                />
+              )}
+              {browserWorkStatus === 'running' && view !== 'browser-work' && (
+                <span
+                  title="后台运行中"
+                  className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]"
+                />
+              )}
+            </button>
+          </li>
+        )}
         {builtin('plugins', <Blocks size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {builtin('experience-tips', <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />)}
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}

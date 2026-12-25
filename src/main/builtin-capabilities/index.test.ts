@@ -72,6 +72,9 @@ describe('builtin capabilities registry (files + terminal)', () => {
       'read',
       'autofill',
       'handover',
+      'list_playbooks',
+      'run_playbook',
+      'propose_playbook_heal',
     ]);
     expect(browserCap?.methods.every((m) => m.annotations?.['browser.only'] === true)).toBe(true);
 
@@ -490,5 +493,47 @@ describe('builtin capabilities registry (files + terminal)', () => {
       registry.stopAll();
       broker.dispose();
     }
+  });
+
+  it('blocks builtin.browser capability calls when delegate feature flag is disabled', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'seed-builtin-browser-flag-'));
+    tempDirs.push(dir);
+    const broker = new FileBroker(
+      () => ({ backup_root: join(dir, 'backups') }),
+      async () => undefined,
+    );
+    const registry = new BuiltinCapabilityRegistry({ fileBroker: broker, dataRoot: dir });
+    await registry.start(BUILTIN_BROWSER_PLUGIN_ID);
+
+    let enabled = false;
+    const calls: string[] = [];
+    registry.setBrowserBridge(
+      {
+        handleCapabilityInvoke: async (method) => {
+          calls.push(method);
+          return { ok: true, method };
+        },
+      },
+      () => enabled,
+    );
+
+    await expect(
+      registry.invoke(BUILTIN_BROWSER_PLUGIN_ID, 'browser', 'list_playbooks', {
+        request_id: 'b-disabled',
+        arguments: {},
+      } as SeedInvocation),
+    ).rejects.toMatchObject({ code: 'feature_disabled' });
+    expect(calls).toEqual([]);
+
+    enabled = true;
+    const res = await registry.invoke(BUILTIN_BROWSER_PLUGIN_ID, 'browser', 'list_playbooks', {
+      request_id: 'b-enabled',
+      arguments: {},
+    } as SeedInvocation);
+    expect(res).toEqual({ ok: true, method: 'list_playbooks' });
+    expect(calls).toEqual(['list_playbooks']);
+
+    registry.stopAll();
+    broker.dispose();
   });
 });

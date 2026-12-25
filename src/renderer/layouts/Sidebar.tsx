@@ -40,6 +40,7 @@ type SidebarProps = {
   xiaoheiEnabled?: boolean;
   meetingEnabled?: boolean;
   workmateEnabled?: boolean;
+  delegateEnabled?: boolean;
   meetingLive?: { status: 'recording' | 'paused'; durationMs: number } | null;
   onSelectOrganization?: (organizationId: string) => void;
   onLogout: () => void;
@@ -71,6 +72,7 @@ export function Sidebar({
   xiaoheiEnabled = true,
   meetingEnabled = true,
   workmateEnabled = true,
+  delegateEnabled = true,
   meetingLive = null,
   onSelectOrganization,
   onLogout,
@@ -363,6 +365,7 @@ export function Sidebar({
           <SettingsNavigation
             view={view}
             user={{ name: displayName, avatar }}
+            delegateEnabled={delegateEnabled}
             onNavigate={navigate}
             onBack={onBackFromSettings}
           />
@@ -376,6 +379,7 @@ export function Sidebar({
               xiaoheiEnabled={xiaoheiEnabled}
               meetingEnabled={meetingEnabled}
               workmateEnabled={workmateEnabled}
+              delegateEnabled={delegateEnabled}
               meetingLive={meetingLive}
               onNavigate={navigate}
               onOpenPlugin={onOpenPlugin}
