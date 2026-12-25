@@ -889,4 +889,73 @@ describe('WorkbenchMentionPopover', () => {
     expect(screen.getAllByRole('option')).toHaveLength(1);
     expect(screen.getAllByRole('option')[0]?.textContent).toContain('工作资料');
   });
+
+  it('renders built-in Errands Playbooks mention tab with dedicated icon and selection callback', async () => {
+    const i18n = await createTestI18n();
+    const sourceKey = 'builtin.browser/browser/playbooks';
+    const onSelectResource = vi.fn();
+    const mentionSources: WorkbenchMentionSourceResult[] = [
+      {
+        source: {
+          sourceKey,
+          providerPluginId: 'builtin.browser',
+          providerName: '跑腿浏览器',
+          capability: 'browser',
+          listMethod: 'list_playbooks',
+          resolveMethod: 'get_playbook',
+          tabLabel: '跑腿剧本',
+          supportsSearch: true,
+        },
+        status: 'ready',
+        items: [
+          {
+            sourceKey,
+            providerPluginId: 'builtin.browser',
+            providerName: '跑腿浏览器',
+            tabLabel: '跑腿剧本',
+            itemId: 'pb-erp-orders',
+            label: '抓取每日待发货订单',
+            subtitle: 'erp.company.com',
+            badge: '4 步',
+          },
+        ],
+      },
+    ];
+
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <WorkbenchMentionPopover
+            open={true}
+            query=""
+            catalog={{ status: 'no_provider', datasets: [], fetchedAt: '2026-12-25T00:00:00Z' }}
+            loading={false}
+            selectedDatasetIds={new Set()}
+            workbenches={[]}
+            mentionSources={mentionSources}
+            selectedResourceRefIds={new Set()}
+            onSelectResource={onSelectResource}
+            activeTab={toPluginMentionTab(sourceKey)}
+            onActiveTabChange={vi.fn()}
+            activeIndex={0}
+            onActiveIndexChange={vi.fn()}
+            onSelect={vi.fn()}
+            onRefresh={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: /跑腿剧本/ })).toBeTruthy();
+    expect(container.querySelector('[data-slot="mention-item-icon-playbook"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: /抓取每日待发货订单/ }));
+    expect(onSelectResource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceKey,
+        itemId: 'pb-erp-orders',
+        label: '抓取每日待发货订单',
+      }),
+    );
+  });
 });

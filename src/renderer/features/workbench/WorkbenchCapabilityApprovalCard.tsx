@@ -76,6 +76,10 @@ const SKIPPED_TECHNICAL_KEYS = new Set([
   'after_path',
   'before_path',
   'second_path',
+  'tab_id',
+  'ref',
+  'clear_first',
+  'credential_id',
 ]);
 
 const BODY_CONTENT_KEYS = ['text', 'body', 'content', 'markdown', 'message', 'summary', 'description', 'note'] as const;
@@ -105,6 +109,7 @@ const META_KEY_LABELS_ZH: Record<string, string> = {
   source_path: '源文件',
   from_path: '原位置',
   operation: '操作',
+  action: '动作',
   room: '会话',
   room_name: '会话',
   channel: '频道',
@@ -134,6 +139,7 @@ const META_KEY_LABELS_EN: Record<string, string> = {
   source_path: 'Source',
   from_path: 'From',
   operation: 'Action',
+  action: 'Action',
   room: 'Room',
   room_name: 'Room',
   channel: 'Channel',
@@ -161,6 +167,12 @@ const OPERATION_LABELS_ZH: Record<string, string> = {
   render: '渲染输出',
   import: '导入内容',
   extract: '提取内容',
+  click: '点击按钮',
+  double_click: '双击元素',
+  fill: '填写表单',
+  type: '输入内容',
+  select: '选择选项',
+  upload: '上传文件',
 };
 
 const OPERATION_LABELS_EN: Record<string, string> = {
@@ -176,6 +188,12 @@ const OPERATION_LABELS_EN: Record<string, string> = {
   render: 'Render output',
   import: 'Import content',
   extract: 'Extract content',
+  click: 'Click button',
+  double_click: 'Double-click element',
+  fill: 'Fill form field',
+  type: 'Type text',
+  select: 'Select option',
+  upload: 'Upload file',
 };
 
 const SEND_LIKE_METHOD_RE = /(^|_)(send|reply|forward|post|publish|broadcast|notify|dispatch)($|_)/i;
@@ -229,7 +247,7 @@ function formatScalarHumanValue(key: string, val: unknown, isZh: boolean): { val
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!trimmed) return null;
-    if (key === 'operation') {
+    if (key === 'operation' || key === 'action') {
       const lower = trimmed.toLowerCase();
       const mapped = (isZh ? OPERATION_LABELS_ZH : OPERATION_LABELS_EN)[lower];
       return { value: mapped ?? trimmed };

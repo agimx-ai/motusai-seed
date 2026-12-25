@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, type Session } from 'electron';
 import type { WorkbenchPublishedBundle } from '../../shared/workbench';
+import { CANVAS_SELECTION_ENGINE_JS } from '../../shared/canvas-selection-engine.js';
 import { WORKBENCH_SANDBOX_INDEX_HTML } from '../../shared/workbench-sandbox-document.js';
 import { WORKBENCH_DRAW_ENGINE_SCRIPT } from './workbench-draw-engine.js';
 import { WORKBENCH_SANDBOX_CSP } from './workbench-sandbox-csp.js';
@@ -420,16 +421,6 @@ const SANDBOX_BOOTSTRAP_JS = `
       };
     });
 
-    let selectMode = false;
-    let hoveredElement = null;
-    let selectedStates = []; // [{ id, mode, selector, rect, baseRect, scrollOrigin, label, anchor }]
-    let activeSelectionId = null;
-    const selectedBoxMap = new Map();
-    let dragOrigin = null;
-    let isDraggingMarquee = false;
-    let suppressClickUntil = 0;
-    let selectionSyncRaf = 0;
-
     let aiActivity = { active: false, phase: 'idle', label: '' };
     let aiDoneTimer = null;
     let aiLastSeq = -1;
@@ -506,383 +497,44 @@ const SANDBOX_BOOTSTRAP_JS = `
       }
     });
 
-    function clampRect(rect) {
-      const vw = Math.max(1, window.innerWidth);
-      const vh = Math.max(1, window.innerHeight);
-      const x = Math.max(0, Math.min(vw, rect.left ?? rect.x ?? 0));
-      const y = Math.max(0, Math.min(vh, rect.top ?? rect.y ?? 0));
-      const w = Math.max(4, Math.min(vw - x, rect.width ?? 0));
-      const h = Math.max(4, Math.min(vh - y, rect.height ?? 0));
-      return { x, y, width: w, height: h, viewportWidth: vw, viewportHeight: vh };
-    }
+    ${CANVAS_SELECTION_ENGINE_JS}
 
-    function positionBox(boxEl, tagEl, rect, tagText) {
-      if (!boxEl || !rect || rect.width < 2 || rect.height < 2) {
-        if (boxEl) boxEl.style.opacity = '0';
-        return;
-      }
-      boxEl.style.transform = \`translate3d(\${Math.round(rect.x)}px, \${Math.round(rect.y)}px, 0)\`;
-      boxEl.style.width = \`\${Math.round(rect.width)}px\`;
-      boxEl.style.height = \`\${Math.round(rect.height)}px\`;
-      boxEl.style.opacity = '1';
-      if (tagEl && typeof tagText === 'string') {
-        tagEl.textContent = tagText;
-        tagEl.classList.toggle('inside-top', rect.y < 30);
-      }
-    }
-
-    function hideBox(boxEl) {
-      if (boxEl) boxEl.style.opacity = '0';
-    }
-
-    function isInspectableElement(el) {
-      if (!el || el.nodeType !== 1) return false;
-      if (el === document.documentElement || el === document.body || el === rootEl) return false;
-      if (overlayEl && overlayEl.contains(el)) return false;
-      if (!rootEl || !rootEl.contains(el)) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width < 6 || r.height < 6) return false;
-      return true;
-    }
-
-    function computeCssSelector(el) {
-      if (!el || el.nodeType !== 1) return '';
-      if (el.id) return '#' + CSS.escape(el.id);
-      const testId = el.getAttribute('data-testid');
-      if (testId) return \`[data-testid="\${testId.replace(/"/g, '\\\\"')}"]\`;
-      const parts = [];
-      let cur = el;
-      while (cur && cur.nodeType === 1 && cur !== rootEl && cur !== document.body && parts.length < 6) {
-        const tag = cur.tagName.toLowerCase();
-        if (cur.id) {
-          parts.unshift('#' + CSS.escape(cur.id));
-          break;
-        }
-        const parent = cur.parentElement;
-        if (!parent) {
-          parts.unshift(tag);
-          break;
-        }
-        const sameTagSiblings = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
-        if (sameTagSiblings.length > 1) {
-          const idx = sameTagSiblings.indexOf(cur) + 1;
-          parts.unshift(\`\${tag}:nth-of-type(\${idx})\`);
-        } else {
-          parts.unshift(tag);
-        }
-        cur = parent;
-      }
-      return parts.join(' > ');
-    }
-
-    function cleanText(text, maxLen = 120) {
-      return String(text || '').replace(/\\s+/g, ' ').trim().slice(0, maxLen);
-    }
-
-    function findNearbyHeading(el) {
-      let cur = el;
-      for (let depth = 0; cur && cur !== rootEl && depth < 5; depth++) {
-        const heading = cur.querySelector?.('h1, h2, h3, h4');
-        if (heading && heading !== el) {
-          const t = cleanText(heading.textContent, 48);
-          if (t) return t;
-        }
-        let sib = cur.previousElementSibling;
-        while (sib) {
-          if (/^H[1-4]$/.test(sib.tagName)) {
-            const t = cleanText(sib.textContent, 48);
-            if (t) return t;
-          }
-          sib = sib.previousElementSibling;
-        }
-        cur = cur.parentElement;
-      }
-      return undefined;
-    }
-
-    function describeElementLabel(el) {
-      const aria = cleanText(el.getAttribute('aria-label'), 28);
-      if (aria) return aria;
-      const placeholder = cleanText(el.getAttribute('placeholder'), 28);
-      if (placeholder) return placeholder;
-      const directText = cleanText(el.innerText || el.textContent, 28);
-      if (directText) return directText;
-      const heading = el.querySelector?.('h1, h2, h3, h4');
-      if (heading) {
-        const hText = cleanText(heading.textContent, 28);
-        if (hText) return hText;
-      }
-      return el.tagName.toLowerCase();
-    }
-
-    function sanitizeHtmlSnippet(el) {
-      try {
-        const clone = el.cloneNode(true);
-        clone.querySelectorAll?.('svg').forEach((s) => {
-          s.innerHTML = '';
-        });
-        const raw = (clone.outerHTML || '').replace(/\\s+/g, ' ').trim();
-        return raw.length > 360 ? raw.slice(0, 360) + '…' : raw;
-      } catch {
-        return '';
-      }
-    }
-
-    function buildElementSelection(el) {
-      const rect = clampRect(el.getBoundingClientRect());
-      const tagName = el.tagName.toLowerCase();
-      const label = describeElementLabel(el);
-      const className = typeof el.className === 'string' ? cleanText(el.className, 160) : '';
-      return {
-        mode: 'element',
-        label,
-        selector: computeCssSelector(el),
-        tagName,
-        textSnippet: cleanText(el.innerText || el.textContent, 120),
-        className,
-        rect,
-        htmlSnippet: sanitizeHtmlSnippet(el),
-        nearbyHeading: findNearbyHeading(el),
-      };
-    }
-
-    function buildRegionSelection(x1, y1, x2, y2) {
-      const left = Math.min(x1, x2);
-      const top = Math.min(y1, y2);
-      const width = Math.abs(x2 - x1);
-      const height = Math.abs(y2 - y1);
-      const rect = clampRect({ left, top, width, height });
-      const right = left + width;
-      const bottom = top + height;
-
-      const candidates = rootEl
-        ? Array.from(rootEl.querySelectorAll('h1, h2, h3, h4, button, a, input, select, textarea, table, form, section, article, [role="button"], [role="region"]'))
-        : [];
-      const inside = [];
-      for (const el of candidates) {
-        if (!isInspectableElement(el)) continue;
-        const r = el.getBoundingClientRect();
-        const overlapX = Math.max(0, Math.min(right, r.right) - Math.max(left, r.left));
-        const overlapY = Math.max(0, Math.min(bottom, r.bottom) - Math.max(top, r.top));
-        if (overlapX * overlapY > Math.min(r.width * r.height, width * height) * 0.2) {
-          const desc = \`\${el.tagName.toLowerCase()}: \${describeElementLabel(el)}\`;
-          if (!inside.includes(desc)) inside.push(desc);
-          if (inside.length >= 8) break;
-        }
-      }
-      const label = inside.length
-        ? \`区域 · \${inside[0].split(': ')[1] || inside[0]}\`
-        : \`画布区域 (\${Math.round(rect.width)}×\${Math.round(rect.height)})\`;
-      return {
-        mode: 'region',
-        label,
-        selector: '',
-        tagName: 'region',
-        textSnippet: inside.join(' | ').slice(0, 140),
-        className: '',
-        rect,
-        htmlSnippet: '',
-        childSummary: inside,
-      };
-    }
-
-    function ensureSelectedBoxEl(id) {
-      let box = selectedBoxMap.get(id);
-      if (!box && selectedBoxesHost) {
-        box = document.createElement('div');
-        box.className = 'wb-ov-box wb-selected-item';
-        selectedBoxesHost.appendChild(box);
-        selectedBoxMap.set(id, box);
-      }
-      return box;
-    }
-
-    function computeStateLiveRect(state) {
-      const vw = Math.max(1, window.innerWidth);
-      const vh = Math.max(1, window.innerHeight);
-      if (state.mode === 'element' && state.selector) {
-        try {
-          const el = rootEl?.querySelector(state.selector);
-          if (el && isInspectableElement(el)) {
-            const raw = el.getBoundingClientRect();
-            const visible = raw.width >= 2 && raw.height >= 2 && raw.bottom > 4 && raw.top < vh - 4 && raw.right > 4 && raw.left < vw - 4;
-            const rect = clampRect(raw);
-            state.rect = rect;
-            return { rect, visible };
-          }
-        } catch {
-          // Fall back to scroll-adjusted rect
-        }
-      }
-      if (state.baseRect && state.scrollOrigin) {
-        const dx = state.scrollOrigin.x - window.scrollX;
-        const dy = state.scrollOrigin.y - window.scrollY;
-        const shiftedLeft = state.baseRect.x + dx;
-        const shiftedTop = state.baseRect.y + dy;
-        const visible =
-          shiftedTop + state.baseRect.height > 4 &&
-          shiftedTop < vh - 4 &&
-          shiftedLeft + state.baseRect.width > 4 &&
-          shiftedLeft < vw - 4;
-        const rect = clampRect({
-          left: shiftedLeft,
-          top: shiftedTop,
-          width: state.baseRect.width,
-          height: state.baseRect.height,
-        });
-        state.rect = rect;
-        return { rect, visible };
-      }
-      return { rect: state.rect, visible: Boolean(state.rect) };
-    }
-
-    function refreshSelectedOverlay(notifyHost = false) {
-      const activeIds = new Set();
-      const updatedRects = [];
-      for (const state of selectedStates) {
-        if (!state || !state.id) continue;
-        activeIds.add(state.id);
-        const box = ensureSelectedBoxEl(state.id);
-        const { rect, visible } = computeStateLiveRect(state);
-        if (box) {
-          box.classList.toggle('wb-selected-active', state.id === activeSelectionId);
-          if (visible && rect) {
-            positionBox(box, null, rect);
-          } else {
-            hideBox(box);
-          }
-        }
-        if (notifyHost && rect) {
-          updatedRects.push({ id: state.id, rect, visible });
-        }
-      }
-      for (const [id, box] of selectedBoxMap.entries()) {
-        if (!activeIds.has(id)) {
-          box.remove();
-          selectedBoxMap.delete(id);
-        }
-      }
-      if (notifyHost && updatedRects.length > 0) {
-        window.parent.postMessage({ channel: 'seed-workbench:selections-rects', rects: updatedRects }, '*');
-      }
-    }
-
-    function scheduleSelectedOverlaySync() {
-      if (selectedStates.length === 0 || selectionSyncRaf) return;
-      selectionSyncRaf = window.requestAnimationFrame(() => {
-        selectionSyncRaf = 0;
-        refreshSelectedOverlay(true);
-      });
-    }
-
-    window.addEventListener('scroll', scheduleSelectedOverlaySync, true);
-    window.addEventListener('resize', scheduleSelectedOverlaySync);
-
-    function setSelectMode(enabled) {
-      selectMode = Boolean(enabled);
-      document.documentElement.classList.toggle('wb-select-mode', selectMode);
-      if (!selectMode) {
-        hoveredElement = null;
-        dragOrigin = null;
-        isDraggingMarquee = false;
-        hideBox(hoverBox);
-        hideBox(marqueeBox);
-      }
-    }
-
-    function pickElementAt(clientX, clientY) {
-      const els = document.elementsFromPoint(clientX, clientY);
-      for (const el of els) {
-        if (isInspectableElement(el)) return el;
-      }
-      return null;
-    }
-
-    window.addEventListener('pointermove', (event) => {
-      if (!selectMode) return;
-      if (dragOrigin) {
-        const dx = event.clientX - dragOrigin.x;
-        const dy = event.clientY - dragOrigin.y;
-        if (Math.hypot(dx, dy) > 8) {
-          isDraggingMarquee = true;
-          hideBox(hoverBox);
-          const rect = clampRect({
-            left: Math.min(dragOrigin.x, event.clientX),
-            top: Math.min(dragOrigin.y, event.clientY),
-            width: Math.abs(dx),
-            height: Math.abs(dy),
-          });
-          positionBox(marqueeBox, null, rect);
-          return;
-        }
-      }
-      const el = pickElementAt(event.clientX, event.clientY);
-      hoveredElement = el;
-      if (el) {
-        const rect = clampRect(el.getBoundingClientRect());
-        const tag = el.tagName.toLowerCase();
-        const label = describeElementLabel(el);
-        positionBox(hoverBox, hoverTag, rect, label === tag ? tag : \`\${tag} · \${label}\`);
-      } else {
-        hideBox(hoverBox);
-      }
-    }, true);
-
-    window.addEventListener('pointerdown', (event) => {
-      if (!selectMode || event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      dragOrigin = { x: event.clientX, y: event.clientY };
-      isDraggingMarquee = false;
-    }, true);
-
-    window.addEventListener('pointerup', (event) => {
-      if (!selectMode || !dragOrigin) return;
-      event.preventDefault();
-      event.stopPropagation();
-      suppressClickUntil = Date.now() + 250;
-      const origin = dragOrigin;
-      const dragged = isDraggingMarquee;
-      dragOrigin = null;
-      isDraggingMarquee = false;
-      hideBox(marqueeBox);
-      hideBox(hoverBox);
-
-      let selection = null;
-      if (dragged && Math.abs(event.clientX - origin.x) >= 16 && Math.abs(event.clientY - origin.y) >= 16) {
-        selection = buildRegionSelection(origin.x, origin.y, event.clientX, event.clientY);
-        selection.anchor = {
-          x: Math.round(selection.rect.x + Math.min(selection.rect.width - 12, Math.max(16, selection.rect.width * 0.25))),
-          y: Math.round(selection.rect.y + Math.min(selection.rect.height - 12, Math.max(16, selection.rect.height * 0.35))),
-        };
-      } else {
-        const el = pickElementAt(event.clientX, event.clientY) || hoveredElement;
-        if (el) {
-          selection = buildElementSelection(el);
-          selection.anchor = { x: Math.round(event.clientX), y: Math.round(event.clientY) };
-        }
-      }
-
-      if (selection) {
+    const selectionEngine = createCanvasSelectionEngine({
+      getScopeRoot: () => rootEl,
+      isIgnoredElement: (el) => Boolean(overlayEl && overlayEl.contains(el)),
+      hoverBox,
+      hoverTag,
+      marqueeBox,
+      selectedBoxesHost,
+      pinsHost: null,
+      onElementSelected: (selection) => {
         window.parent.postMessage({ channel: 'seed-workbench:element-selected', selection }, '*');
-      }
-    }, true);
+      },
+      onSelectModeChanged: (enabled) => {
+        window.parent.postMessage({ channel: 'seed-workbench:select-mode-changed', enabled }, '*');
+      },
+      onSelectionCleared: () => {
+        window.parent.postMessage({ channel: 'seed-workbench:selection-cleared' }, '*');
+      },
+      onSelectionsRects: (rects) => {
+        window.parent.postMessage({ channel: 'seed-workbench:selections-rects', rects }, '*');
+      },
+    });
 
-    window.addEventListener('click', (event) => {
-      if (selectMode || Date.now() < suppressClickUntil) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }, true);
+    const {
+      clampRect,
+      positionBox,
+      hideBox,
+      isInspectableElement,
+      computeCssSelector,
+      cleanText,
+      setSelectMode,
+      refreshSelectedOverlay,
+    } = selectionEngine;
 
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
-        if (selectMode) {
-          setSelectMode(false);
-          window.parent.postMessage({ channel: 'seed-workbench:select-mode-changed', enabled: false }, '*');
-          return;
-        } else if (!activeSelectionId && selectedStates.length > 0) {
-          window.parent.postMessage({ channel: 'seed-workbench:selection-cleared' }, '*');
+        if (selectionEngine.handleEscapeKey()) {
           return;
         }
       }
@@ -1185,7 +837,7 @@ const SANDBOX_BOOTSTRAP_JS = `
     }
 
     function resolveCursorTarget(cursorSpec, slotIndex, usedElements) {
-      const primarySelection = selectedStates[0] || null;
+      const primarySelection = selectionEngine.getSelectedStates()[0] || null;
       // 1. Explicit or user-selected element selector (100% real DOM target)
       const selector = cursorSpec.targetSelector || (slotIndex === 0 && primarySelection?.mode === 'element' ? primarySelection.selector : '');
       if (selector && rootEl) {
@@ -1409,9 +1061,7 @@ const SANDBOX_BOOTSTRAP_JS = `
       activeBundleSource = normalizedSource;
       if (switchedApp) {
         activeBundleHash = '';
-        selectedStates = [];
-        activeSelectionId = null;
-        refreshSelectedOverlay(false);
+        selectionEngine.clearSelections();
         setSelectMode(false);
         hideAiOverlay();
         userScrolledManually = false;
@@ -1999,57 +1649,16 @@ const SANDBOX_BOOTSTRAP_JS = `
       } else if (data.channel === 'seed-workbench:select-mode') {
         setSelectMode(Boolean(data.enabled));
       } else if (data.channel === 'seed-workbench:sync-selections') {
-        const prevMap = new Map(selectedStates.map((s) => [s.id, s]));
-        const nextList = Array.isArray(data.selections) ? data.selections : [];
-        selectedStates = nextList
-          .filter((item) => item && typeof item.id === 'string')
-          .map((item) => {
-            const existing = prevMap.get(item.id);
-            return {
-              id: item.id,
-              mode: item.mode === 'region' ? 'region' : 'element',
-              selector: typeof item.selector === 'string' ? item.selector : '',
-              label: typeof item.label === 'string' ? item.label : '',
-              rect: item.rect,
-              baseRect: existing?.baseRect ?? item.rect,
-              scrollOrigin: existing?.scrollOrigin ?? { x: window.scrollX, y: window.scrollY },
-            };
-          });
-        activeSelectionId = typeof data.activeId === 'string' ? data.activeId : null;
-        refreshSelectedOverlay(false);
+        selectionEngine.syncSelections(
+          Array.isArray(data.selections) ? data.selections : [],
+          typeof data.activeId === 'string' ? data.activeId : null,
+          false,
+        );
       } else if (data.channel === 'seed-workbench:focus-selection') {
         const targetId = typeof data.id === 'string' ? data.id : '';
-        const target = selectedStates.find((item) => item.id === targetId);
-        if (target) {
-          activeSelectionId = target.id;
-          let scrolled = false;
-          if (target.mode === 'element' && target.selector) {
-            try {
-              const el = rootEl?.querySelector(target.selector);
-              if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-                scrolled = true;
-              }
-            } catch {
-              // Ignore selector parse issues and fall back to rect scrolling
-            }
-          }
-          if (!scrolled && target.baseRect && target.scrollOrigin) {
-            const targetTop = Math.max(0, target.scrollOrigin.y + target.baseRect.y - Math.round(window.innerHeight * 0.35));
-            try {
-              window.scrollTo({ top: targetTop, behavior: 'smooth' });
-            } catch {
-              window.scrollTo(0, targetTop);
-            }
-          }
-          refreshSelectedOverlay(true);
-          window.setTimeout(() => refreshSelectedOverlay(true), 180);
-          window.setTimeout(() => refreshSelectedOverlay(true), 420);
-        }
+        selectionEngine.focusSelection(targetId);
       } else if (data.channel === 'seed-workbench:clear-selection') {
-        selectedStates = [];
-        activeSelectionId = null;
-        refreshSelectedOverlay(false);
+        selectionEngine.clearSelections();
       } else if (data.channel === 'seed-workbench:ai-activity') {
         applyAiActivity(data.activity);
       } else if (data.channel === 'seed-workbench:shortcuts') {

@@ -35,6 +35,7 @@ import { HomePage } from './pages/HomePage';
 import { WorkmatePage } from './pages/WorkmatePage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
 import { MeetingPage } from './pages/MeetingPage';
+import { BrowserWorkPage } from './pages/BrowserWorkPage';
 import { WorkbenchHomeSkeleton } from './features/workbench/WorkbenchHomeSkeleton';
 import { PluginToolDisplayNamesProvider } from './features/workbench/ai-elements/tool-presentation';
 import { PluginsPage } from './pages/PluginsPage';
@@ -42,6 +43,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { NotificationSettingsPage } from './pages/NotificationSettingsPage';
 import { ShortcutsPage } from './pages/ShortcutsPage';
 import { AgentSettingsPage } from './pages/AgentSettingsPage';
+import { BrowserSettingsPage } from './pages/BrowserSettingsPage';
 import { ExternalAgentSettingsPage } from './pages/ExternalAgentSettingsPage';
 import { PluginSettingsPage } from './pages/PluginSettingsPage';
 import { UsagePage } from './pages/UsagePage';
@@ -89,8 +91,10 @@ export default function App() {
   const page = history.pages[history.index]!;
   const { view, query: pluginQuery = '' } = page;
   const [workbenchMounted, setWorkbenchMounted] = useState(() => view === 'workbench');
+  const [browserWorkMounted, setBrowserWorkMounted] = useState(() => view === 'browser-work');
   useEffect(() => {
     if (view === 'workbench') setWorkbenchMounted(true);
+    if (view === 'browser-work') setBrowserWorkMounted(true);
   }, [view]);
   const pluginRoute = page.view === 'plugin-view' ? page.pluginRoute : undefined;
   const selectedPluginId = page.view === 'plugins' ? page.pluginId ?? '' : '';
@@ -117,6 +121,7 @@ export default function App() {
   const [canReturnFromPersonal, setCanReturnFromPersonal] = useState(false);
   const { bindings: shortcutBindings } = useKeyboardShortcuts(snapshot?.platform);
   const [workmateActions, setWorkmateActions] = useState<HTMLDivElement | null>(null);
+  const [browserWorkHeader, setBrowserWorkHeader] = useState<HTMLDivElement | null>(null);
   const [experienceTipsActions, setExperienceTipsActions] = useState<HTMLDivElement | null>(null);
   const [experienceArticle, setExperienceArticle] = useState<{ onBack: () => void }>();
   const [meetingHeader, setMeetingHeader] = useState<
@@ -421,6 +426,16 @@ export default function App() {
   }, [meetingEnabled]);
 
   useEffect(() => {
+    const api = window.motusSeed;
+    if (!api) return undefined;
+    return api.subscribe((event) => {
+      if (event.type === 'browser_work.open_settings') {
+        dispatchHistory({ type: 'open', page: { view: 'browser-settings' } });
+      }
+    });
+  }, []);
+
+  useEffect(() => {
     if (resizingSidebar) return;
     try {
       window.localStorage.setItem(sidebarWidthStorageKey, String(sidebarWidth));
@@ -494,6 +509,11 @@ export default function App() {
       dispatchHistory({ type: 'open', page: { view: 'shortcuts' } });
     } else if (request.destination === 'activity') {
       dispatchHistory({ type: 'open', page: { view: 'activity' } });
+    } else if (request.destination === 'browser-work') {
+      if (request.tabId) {
+        void window.motusSeed.browserWorkTabSwitch(request.tabId);
+      }
+      dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
     } else {
       navigateToTip(request.tipId);
     }
@@ -798,6 +818,7 @@ export default function App() {
       onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
       homeActionsRef={setHomeActions}
       workmateActionsRef={setWorkmateActions}
+      browserWorkHeaderRef={setBrowserWorkHeader}
       experienceTipsActionsRef={setExperienceTipsActions}
       experienceArticle={experienceArticle}
       meetingHeader={meetingHeader}
@@ -979,6 +1000,26 @@ export default function App() {
                 </PluginToolDisplayNamesProvider>
               </div>
             )}
+            {browserWorkMounted && (
+              <div
+                data-slot="browser-work-view-host"
+                data-state={view === 'browser-work' ? 'active' : 'hidden'}
+                role={view === 'browser-work' ? 'main' : undefined}
+                aria-hidden={view !== 'browser-work' || undefined}
+                inert={view !== 'browser-work' ? true : undefined}
+                className={
+                  view === 'browser-work'
+                    ? 'relative z-10 flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden'
+                    : 'pointer-events-none opacity-0 [contain:strict] absolute inset-0 z-0 overflow-hidden'
+                }
+              >
+                <BrowserWorkPage
+                  active={view === 'browser-work'}
+                  headerContainer={browserWorkHeader}
+                  modalOccluded={Boolean(profileEditing || changelogOpen || diagnosticDialog.open)}
+                />
+              </div>
+            )}
             {view === 'home' && xiaoheiEnabled && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
                 <PluginToolDisplayNamesProvider
@@ -1016,6 +1057,12 @@ export default function App() {
                       if (meetingId) setMeetingInitialId(meetingId);
                       dispatchHistory({ type: 'open', page: { view: 'meeting' } });
                     }}
+                    onOpenBrowserWork={(tabId) => {
+                      if (tabId) {
+                        void window.motusSeed.browserWorkTabSwitch(tabId);
+                      }
+                      dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
+                    }}
                   />
                 </PluginToolDisplayNamesProvider>
               </main>
@@ -1047,7 +1094,7 @@ export default function App() {
                 />
               </main>
             )}
-            {view !== 'workbench' && view !== 'meeting' && view !== 'home' && view !== 'workmate' && (
+            {view !== 'workbench' && view !== 'meeting' && view !== 'home' && view !== 'workmate' && view !== 'browser-work' && (
               <main
                 className={`relative z-10 flex-1 min-h-0 min-w-0 overflow-auto scroll-pb-6 bg-[var(--seed-canvas-bg)] px-8 max-[980px]:px-6 ${
                   view === 'plugin-view' ? 'py-5' : 'pt-0 pb-5'
@@ -1177,6 +1224,7 @@ export default function App() {
                 }
               />
             )}
+            {view === 'browser-settings' && <BrowserSettingsPage />}
             {view === 'external-agent-settings' && (
               <ExternalAgentSettingsPage
                 workbenchMcpEnabled={Boolean(snapshot.workbenchMcpEnabled)}

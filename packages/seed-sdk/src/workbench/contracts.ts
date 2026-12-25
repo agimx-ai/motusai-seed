@@ -556,6 +556,15 @@ export type SeedAppImportCollectionSummary = {
   fieldCount: number;
 };
 
+export type SeedAppImportPlaybookSummary = {
+  slug: string;
+  name: string;
+  siteOrigin?: string;
+  riskLevel?: 'read' | 'write' | 'external_impact';
+  stepCount: number;
+  snapshotCount?: number;
+};
+
 export type SeedAppImportDatasetStatus = 'ready' | 'missing' | 'unknown';
 
 export type SeedAppImportInspection = {
@@ -568,6 +577,7 @@ export type SeedAppImportInspection = {
   datasetDisplayNames?: Record<string, string>;
   datasetStatuses?: Record<string, SeedAppImportDatasetStatus>;
   bundledCollections?: SeedAppImportCollectionSummary[];
+  bundledPlaybooks?: SeedAppImportPlaybookSummary[];
   conflict?: SeedAppImportConflict;
   issues: WorkbenchVerifyIssue[];
 };

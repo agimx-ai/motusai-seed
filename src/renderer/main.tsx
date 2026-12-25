@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { TooltipProvider } from '@motus-ai/seed-sdk/react'
 import { buildConfig } from '../shared/build-config.generated'
 import App from './App'
+import { BrowserComposerOverlay } from './features/browser-work/BrowserComposerOverlay'
+import { BrowserPopoverOverlay } from './features/browser-work/BrowserPopoverOverlay'
 import { initializeReducedMotion } from './hooks/use-reduced-motion'
 import { initializeTheme } from './hooks/use-theme'
 import { SeedI18nProvider } from './i18n'
@@ -63,12 +65,24 @@ document.documentElement.dataset.platform = window.motusWindow.platform
 initializeTheme()
 initializeReducedMotion()
 
+const overlayHash = window.location.hash || ''
+const isBrowserOverlay =
+  overlayHash.startsWith('#/browser-overlay/composer') || overlayHash.startsWith('#/browser-overlay/popover')
+if (isBrowserOverlay) {
+  document.documentElement.dataset.browserOverlay = 'true'
+}
+const RootComponent = overlayHash.startsWith('#/browser-overlay/composer')
+  ? BrowserComposerOverlay
+  : overlayHash.startsWith('#/browser-overlay/popover')
+    ? BrowserPopoverOverlay
+    : App
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppErrorBoundary>
       <SeedI18nProvider>
         <TooltipProvider>
-          <App />
+          <RootComponent />
         </TooltipProvider>
       </SeedI18nProvider>
     </AppErrorBoundary>

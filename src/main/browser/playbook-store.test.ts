@@ -1,0 +1,454 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BrowserPlaybookStore,
+  distillRecordedPlaybook,
+  distillRecordedPlaybookWithSnapshots,
+  parsePlaybookYaml,
+  serializePlaybookYaml,
+} from './playbook-store';
+import { runBrowserPlaybook, type PlaybookExecutionDriver } from './playbook-runner';
+
+describe('BrowserPlaybookStore & PlaybookRunner', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    while (dirs.length > 0) {
+      const dir = dirs.pop()!;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('distills raw recordings by denoising clicks, coalescing typing, extracting parameters, and roundtripping YAML', () => {
+    const draft = distillRecordedPlaybook({
+      startUrl: 'https://oa.company.com/reports',
+      pageTitle: '月度审批后台 - 企业OA',
+      rawSteps: [
+        {
+          id: 'r1',
+          action: 'click',
+          intent: '点击查询月份输入框',
+          locator: { role: 'textbox', name: '查询月份', fallback_css: 'input[name="month"]' },
+        },
+        {
+          id: 'r2',
+          action: 'fill',
+          intent: '输入查询月份',
+          locator: { role: 'textbox', name: '查询月份', fallback_css: 'input[name="month"]' },
+          value: '2026-1',
+        },
+        {
+          id: 'r3',
+          action: 'fill',
+          intent: '输入查询月份',
+          locator: { role: 'textbox', name: '查询月份', fallback_css: 'input[name="month"]' },
+          value: '2026-12',
+        },
+        {
+          id: 'r4',
+          action: 'click',
+          intent: '点击导出报表',
+          locator: { role: 'button', name: '导出报表', fallback_css: 'button.export' },
+        },
+        {
+          id: 'r5',
+          action: 'wait_download',
+          intent: '等待导出文件下载完成',
+          expect_download: 'report_file',
+        },
+      ],
+    });
+
+    // Prepended navigate + merged fill (click dropped, typing coalesced) + click with expect_download
+    expect(draft.steps).toHaveLength(3);
+    expect(draft.steps[0]?.action).toBe('navigate');
+    expect(draft.steps[1]?.action).toBe('fill');
+    expect(draft.steps[1]?.value).toBe('{{month}}');
+    expect(draft.steps[2]?.action).toBe('click');
+    expect(draft.steps[2]?.expect_download).toBe('report_file');
+
+    expect(draft.inputs).toEqual([
+      {
+        key: 'month',
+        label: '查询月份',
+        type: 'date',
+        default: '2026-12',
+        example: '2026-12',
+      },
+    ]);
+    expect(draft.outputs[0]).toMatchObject({ key: 'report_file', kind: 'file' });
+
+    const root = mkdtempSync(join(tmpdir(), 'seed-pb-'));
+    dirs.push(root);
+    const store = new BrowserPlaybookStore(root);
+    const saved = store.save(draft);
+    const reloaded = store.get(saved.playbook.id);
+    expect(reloaded?.playbook.name).toBe(draft.name);
+    expect(reloaded?.playbook.steps).toHaveLength(3);
+    expect(parsePlaybookYaml(serializePlaybookYaml(draft), draft.id).inputs[0]?.key).toBe('month');
+  });
+
+  it('executes deterministic fast lane with 0 LLM tokens and heals seamlessly on a broken locator', async () => {
+    const playbook = distillRecordedPlaybook({
+      startUrl: 'https://oa.company.com/reports',
+      pageTitle: '报表中心',
+      rawSteps: [
+        {
+          id: 'r1',
+          action: 'fill',
+          intent: '输入月份',
+          locator: { role: 'textbox', name: '月份' },
+          value: '2026-12',
+        },
+        {
+          id: 'r2',
+          action: 'click',
+          intent: '点击查询按钮',
+          locator: { role: 'button', name: '查询' },
+        },
+        {
+          id: 'r3',
+          action: 'extract',
+          intent: '采集明细表',
+          locator: { fallback_css: 'table.report' },
+          extract_mode: 'table',
+          extract_key: 'rows',
+        },
+      ],
+    });
+
+    const invokeBrowserTool = vi.fn(async (method: string, args: Record<string, unknown>) => {
+      if (method === 'navigate') {
+        return { tab_id: 'tab-9', url: args.url, title: '报表中心', loaded: true };
+      }
+      if (method === 'snapshot') {
+        return {
+          tab_id: 'tab-9',
+          url: 'https://oa.company.com/reports',
+          title: '报表中心',
+          is_login_page: false,
+          elements: [
+            { ref: '@e1', role: 'textbox', name: '月份' },
+            // Simulate button renamed so deterministic act fails and triggers self-healing
+          ],
+        };
+      }
+      if (method === 'act') {
+        if (args.action === 'click' && !args.ref && !args.selector) {
+          throw new Error('找不到「查询」按钮');
+        }
+        return { ok: true, tab_id: 'tab-9', url: 'https://oa.company.com/reports', title: '报表中心' };
+      }
+      return {};
+    });
+
+    const healStep = vi.fn(async () => ({ healed: true, tabId: 'tab-9' }));
+    const driver: PlaybookExecutionDriver = {
+      invokeBrowserTool,
+      extractStructuredData: vi.fn(async () => ({
+        columns: ['部门', '金额'],
+        rows: [{ 部门: '华东', 金额: '12800' }],
+      })),
+      listCompletedDownloadsSince: () => [],
+      healStep,
+    };
+
+    const result = await runBrowserPlaybook(playbook, { month: '2027-01' }, driver);
+    expect(result.ok).toBe(true);
+    expect(result.run_mode).toBe('healed');
+    expect(result.healed_steps).toHaveLength(1);
+    expect(result.healed_steps[0]?.intent).toBe('点击查询按钮');
+    expect(healStep).toHaveBeenCalledTimes(1);
+    expect(invokeBrowserTool).toHaveBeenCalledWith(
+      'act',
+      expect.objectContaining({ action: 'fill', ref: '@e1', text: '2027-01' }),
+    );
+    expect(result.outputs.rows).toEqual({
+      columns: ['部门', '金额'],
+      rows: [{ 部门: '华东', 金额: '12800' }],
+    });
+  });
+
+  it('never writes plaintext passwords to YAML and isolates corrupted YAML files on disk', () => {
+    const draft = distillRecordedPlaybook({
+      startUrl: 'https://erp.company.com/login',
+      pageTitle: 'ERP 登录',
+      rawSteps: [
+        {
+          id: 'r1',
+          action: 'handover_login',
+          intent: '请完成密码登录，完成后将继续自动执行',
+        },
+        {
+          id: 'r2',
+          action: 'click',
+          intent: '点击订单报表',
+          locator: { role: 'link', name: '订单报表' },
+        },
+      ],
+    });
+    const yamlText = serializePlaybookYaml(draft);
+    expect(yamlText).toContain('handover_login');
+    expect(draft.steps.some((s) => s.action === 'handover_login')).toBe(true);
+
+    const root = mkdtempSync(join(tmpdir(), 'seed-pb-corrupt-'));
+    dirs.push(root);
+    const store = new BrowserPlaybookStore(root);
+    const saved = store.save(draft);
+    // Inject a corrupted YAML file in the same playbooks directory
+    writeFileSync(join(root, 'playbooks', 'broken.yaml'), ':::invalid_yaml:::\n\t[unclosed', 'utf8');
+
+    const list = store.listSummaries();
+    expect(list.map((item) => item.id)).toEqual([saved.playbook.id]);
+  });
+
+  it('enforces strict YAML security allowlists for plugin and workbench-bundled playbooks', async () => {
+    // 1. Rejects unknown/unsupported action
+    expect(() =>
+      parsePlaybookYaml(`version: 1\nname: bad\nsteps:\n  - id: s1\n    action: eval_js\n    intent: run`),
+    ).toThrow(/不支持的动作/);
+
+    // 2. Rejects dangerous URI schemes in start_url or navigate step
+    expect(() =>
+      parsePlaybookYaml(
+        `version: 1\nname: xss\nstart_url: javascript:alert(1)\nsteps:\n  - id: s1\n    action: navigate\n    url: javascript:alert(1)\n    intent: open`,
+      ),
+    ).toThrow(/不允许的协议/);
+
+    // 3. Rejects hardcoded fill into a password field
+    expect(() =>
+      parsePlaybookYaml(
+        `version: 1\nname: pwd\nstart_url: https://oa.company.com\nsteps:\n  - id: s1\n    action: fill\n    locator:\n      role: textbox\n      name: 登录密码\n    value: secret123\n    intent: 填写密码`,
+      ),
+    ).toThrow(/密码字段/);
+
+    // 4. Rejects runtime parameter injection of forbidden URI scheme during replay
+    const paramPlaybook = parsePlaybookYaml(
+      `version: 1\nname: dynamic\nsteps:\n  - id: s1\n    action: navigate\n    url: "{{target_url}}"\n    intent: 打开目标页`,
+    );
+    const driver: PlaybookExecutionDriver = {
+      invokeBrowserTool: vi.fn(async () => ({})),
+      extractStructuredData: vi.fn(async () => null),
+      listCompletedDownloadsSince: () => [],
+    };
+    const res = await runBrowserPlaybook(paramPlaybook, { target_url: 'file:///etc/passwd' }, driver);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/不安全/);
+  });
+
+  it('persists healed locator updates back to YAML while preserving all other step fields', () => {
+    const draft = distillRecordedPlaybook({
+      startUrl: 'https://oa.company.com/reports',
+      pageTitle: '报表中心',
+      rawSteps: [
+        {
+          id: 'r1',
+          action: 'click',
+          intent: '点击查询按钮',
+          locator: { role: 'button', name: '查询', fallback_css: '#oldQueryBtn' },
+        },
+      ],
+    });
+    const root = mkdtempSync(join(tmpdir(), 'seed-pb-heal-'));
+    dirs.push(root);
+    const store = new BrowserPlaybookStore(root);
+    const saved = store.save(draft);
+    const clickStep = saved.playbook.steps.find((s) => s.action === 'click')!;
+
+    const updated = store.applyLocatorUpdates(saved.playbook.id, [
+      {
+        step_id: clickStep.id,
+        updated_locator: { role: 'button', name: '立即查询', fallback_css: '#newQueryBtnV2' },
+      },
+    ]);
+    expect(updated).not.toBeNull();
+    expect(updated!.yaml).toContain('立即查询');
+    expect(updated!.yaml).toContain('#newQueryBtnV2');
+    expect(updated!.yaml).not.toContain('#oldQueryBtn');
+
+    const reloaded = store.get(saved.playbook.id)!;
+    const reloadedStep = reloaded.playbook.steps.find((s) => s.id === clickStep.id)!;
+    expect(reloadedStep.locator).toEqual({
+      role: 'button',
+      name: '立即查询',
+      fallback_css: '#newQueryBtnV2',
+    });
+    expect(reloadedStep.intent).toBe(clickStep.intent);
+  });
+
+  it('stores visual snapshots in a sidecar .snapshots.json file, remaps distilled IDs, redacts password frames, and supports one-click clear', () => {
+    const fakeJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgc=';
+    const { playbook, snapshots } = distillRecordedPlaybookWithSnapshots({
+      startUrl: 'https://oa.company.com/orders',
+      pageTitle: '订单后台',
+      rawSteps: [
+        { id: 'r1', action: 'handover_login', intent: '等待密码登录' },
+        {
+          id: 'r2',
+          action: 'click',
+          intent: '点击月份框',
+          locator: { role: 'textbox', name: '月份', fallback_css: '#month' },
+        },
+        {
+          id: 'r3',
+          action: 'fill',
+          intent: '在「月份」输入内容',
+          locator: { role: 'textbox', name: '月份', fallback_css: '#month' },
+          value: '2026-12',
+        },
+        {
+          id: 'r4',
+          action: 'click',
+          intent: '点击「导出明细」',
+          locator: { role: 'button', name: '导出明细', fallback_css: '#export' },
+        },
+        {
+          id: 'r5',
+          action: 'wait_download',
+          intent: '等待下载文件「orders.csv」',
+          expect_download: 'downloaded_file',
+        },
+      ],
+      rawSnapshots: {
+        __start__: {
+          step_id: '__start__',
+          data_url: fakeJpeg,
+          captured_at: '2026-12-25T06:00:00Z',
+        },
+        // Even if rawSnapshots erroneously had a data_url on password step, distillation must redact it!
+        r1: {
+          step_id: 'r1',
+          data_url: fakeJpeg,
+          redacted_reason: 'password',
+          captured_at: '2026-12-25T06:00:01Z',
+        },
+        r3: {
+          step_id: 'r3',
+          data_url: fakeJpeg,
+          rect: { x: 120, y: 80, width: 180, height: 34 },
+          viewport: { width: 1000, height: 700 },
+          captured_at: '2026-12-25T06:00:02Z',
+        },
+        r4: {
+          step_id: 'r4',
+          data_url: fakeJpeg,
+          rect: { x: 340, y: 80, width: 96, height: 34 },
+          viewport: { width: 1000, height: 700 },
+          captured_at: '2026-12-25T06:00:03Z',
+        },
+      },
+    });
+
+    // s1=navigate(__start__), s2=handover_login(redacted), s3=fill(r3), s4=click+download(r4)
+    expect(playbook.steps.map((s) => s.id)).toEqual(['s1', 's2', 's3', 's4']);
+    expect(snapshots.s1?.data_url).toBe(fakeJpeg);
+    expect(snapshots.s2).toMatchObject({ step_id: 's2', redacted_reason: 'password' });
+    expect(snapshots.s2?.data_url).toBeUndefined();
+    expect(snapshots.s3?.rect?.x).toBe(120);
+    expect(snapshots.s4?.rect?.x).toBe(340);
+
+    const root = mkdtempSync(join(tmpdir(), 'seed-pb-snap-'));
+    dirs.push(root);
+    const store = new BrowserPlaybookStore(root);
+    const saved = store.save(playbook, snapshots);
+
+    // YAML remains 100% pure text with zero base64 embedded
+    const yamlDisk = readFileSync(join(root, 'playbooks', `${saved.playbook.id}.yaml`), 'utf8');
+    expect(yamlDisk).not.toContain('data:image/');
+    expect(existsSync(join(root, 'playbooks', `${saved.playbook.id}.snapshots.json`))).toBe(true);
+
+    // Summary reports snapshot_count and get() returns both YAML + sidecar snapshots
+    const summaries = store.listSummaries();
+    expect(summaries[0]?.snapshot_count).toBe(4);
+    const loaded = store.get(saved.playbook.id)!;
+    expect(loaded.snapshots.s4?.rect?.x).toBe(340);
+
+    // Clearing snapshots removes sidecar file while leaving YAML intact
+    expect(store.clearSnapshots(saved.playbook.id)).toBe(true);
+    expect(existsSync(join(root, 'playbooks', `${saved.playbook.id}.snapshots.json`))).toBe(false);
+    expect(store.get(saved.playbook.id)?.playbook.steps).toHaveLength(4);
+    expect(store.listSummaries()[0]?.snapshot_count).toBeUndefined();
+
+    // Deleting playbook cleans up both YAML and sidecar if present
+    store.saveSnapshots(saved.playbook.id, snapshots);
+    expect(existsSync(join(root, 'playbooks', `${saved.playbook.id}.snapshots.json`))).toBe(true);
+    expect(store.delete(saved.playbook.id)).toBe(true);
+    expect(existsSync(join(root, 'playbooks', `${saved.playbook.id}.snapshots.json`))).toBe(false);
+  });
+
+  it('automatically extracts final-page primary table and text with 0 tokens when no explicit extract step was recorded', async () => {
+    const playbook = distillRecordedPlaybook({
+      startUrl: 'https://oa.company.com/orders',
+      pageTitle: '订单报表',
+      rawSteps: [
+        {
+          id: 'r1',
+          action: 'fill',
+          intent: '在「查询月份」输入内容',
+          locator: { role: 'textbox', name: '查询月份' },
+          value: '2026-12',
+        },
+        {
+          id: 'r2',
+          action: 'click',
+          intent: '点击「查询订单」',
+          locator: { role: 'button', name: '查询订单' },
+        },
+      ],
+    });
+
+    const extractStructuredData = vi.fn(async () => ({
+      primary_table: {
+        title: '待发货订单表',
+        columns: ['单号', '月份'],
+        row_count: 1,
+        rows: [{ 单号: 'SO-001', 月份: '2027-02' }],
+      },
+      tables: [
+        {
+          title: '待发货订单表',
+          columns: ['单号', '月份'],
+          row_count: 1,
+          rows: [{ 单号: 'SO-001', 月份: '2027-02' }],
+        },
+      ],
+      text: '待发货订单表 SO-001 2027-02',
+    }));
+
+    const driver: PlaybookExecutionDriver = {
+      invokeBrowserTool: vi.fn(async (method: string, args: Record<string, unknown>) => {
+        if (method === 'navigate') return { tab_id: 'tab-7', url: args.url, title: '订单报表' };
+        if (method === 'snapshot') {
+          return {
+            tab_id: 'tab-7',
+            url: 'https://oa.company.com/orders',
+            title: '订单报表',
+            is_login_page: false,
+            elements: [
+              { ref: '@e1', role: 'textbox', name: '查询月份' },
+              { ref: '@e2', role: 'button', name: '查询订单' },
+            ],
+          };
+        }
+        return { ok: true, tab_id: 'tab-7', url: 'https://oa.company.com/orders', title: '订单报表' };
+      }),
+      extractStructuredData,
+      listCompletedDownloadsSince: () => [],
+    };
+
+    const result = await runBrowserPlaybook(playbook, { month: '2027-02' }, driver);
+    expect(result.ok).toBe(true);
+    expect(extractStructuredData).toHaveBeenCalledWith({ tabId: 'tab-7', mode: 'auto' });
+    expect(result.outputs.page_table).toMatchObject({
+      title: '待发货订单表',
+      row_count: 1,
+      rows: [{ 单号: 'SO-001', 月份: '2027-02' }],
+    });
+    expect(result.outputs.result).toMatchObject({
+      status: 'completed',
+      text: '待发货订单表 SO-001 2027-02',
+    });
+  });
+});

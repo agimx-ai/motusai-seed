@@ -9,7 +9,8 @@ export type BuiltinAgentProfileId =
   | 'plugin-channel'
   | 'workbench-build'
   | 'workbench-copilot'
-  | 'workbench-run';
+  | 'workbench-run'
+  | 'browser-work';
 
 export type WorkbenchAssistantProfile = 'workbench-build' | 'workbench-copilot';
 export type WorkbenchBuildMode = 'direct' | 'plan';
@@ -422,6 +423,7 @@ export type BuiltinAgentRunEvent = {
     | 'tool.started'
     | 'tool.delta'
     | 'tool.completed'
+    | 'browser_subagent.progress'
     | 'question.asked'
     | 'question.answered'
     | 'work_mode.requested'
@@ -456,6 +458,7 @@ export type BuiltinAgentSettingsSnapshot = {
   }>;
   default_model_profile_id: string;
   dual_model_routing?: BuiltinAgentDualModelConfig;
+  browser_executor_model_profile_id?: string;
   memory: BuiltinAgentMemoryView;
   skills: BuiltinAgentSkillSummary[];
 };
@@ -482,6 +485,10 @@ export type BuiltinAgentOperation =
       type: 'models.save_dual_routing';
       enabled: boolean;
       planner_model_profile_id: string;
+      executor_model_profile_id: string;
+    }
+  | {
+      type: 'models.save_browser_executor';
       executor_model_profile_id: string;
     }
   | { type: 'skills.list' }
@@ -615,6 +622,9 @@ export type BuiltinAgentOperation =
       approval_mode?: BuiltinAgentApprovalMode;
       auth_id?: string;
       annotations?: unknown[];
+      browser_annotations?: import('./browser-work').BrowserElementAnnotation[];
+      browser_executor_model?: string;
+      browser_tab_id?: string;
       prompt_attachments?: unknown[];
       append_system_prompt?: string;
       organization_id?: string | null;

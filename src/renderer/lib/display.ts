@@ -1,6 +1,6 @@
-export type View = 'home' | 'workbench' | 'workmate' | 'meeting' | 'plugins' | 'experience-tips' | 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'external-agent-settings' | 'plugin-view';
+export type View = 'home' | 'workbench' | 'workmate' | 'meeting' | 'browser-work' | 'plugins' | 'experience-tips' | 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'browser-settings' | 'external-agent-settings' | 'plugin-view';
 
-export type SettingsView = Extract<View, 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'external-agent-settings'>;
+export type SettingsView = Extract<View, 'settings' | 'notifications' | 'shortcuts' | 'usage' | 'activity' | 'plugin-settings' | 'agent-settings' | 'browser-settings' | 'external-agent-settings'>;
 
 export function isSettingsView(view: View): view is SettingsView {
   return (
@@ -11,6 +11,7 @@ export function isSettingsView(view: View): view is SettingsView {
     view === 'activity' ||
     view === 'plugin-settings' ||
     view === 'agent-settings' ||
+    view === 'browser-settings' ||
     view === 'external-agent-settings'
   );
 }

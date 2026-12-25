@@ -1851,6 +1851,14 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
     ? inspection.app.fileList
     : Object.keys(inspection.app.files);
   parts.push(`- Active App Files: ${fileNames.join(', ') || '(none)'}`);
+  const bundledPlaybooks = fileNames.filter((rel) => /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i.test(rel));
+  if (bundledPlaybooks.length > 0) {
+    const lines = bundledPlaybooks.map((rel) => {
+      const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
+      return `- \`workbench:${slug}\` (${rel}) — invoke via \`browser_run_playbook({ playbook_id: "workbench:${slug}", params })\``;
+    });
+    parts.push(`### Bundled Errands Playbooks (travels with .seedapp & cloud share)\n${lines.join('\n')}`);
+  }
   if (inspection.app.ddl.length) {
     parts.push(`### Current Table Schema\n\`\`\`sql\n${inspection.app.ddl.join('\n')}\n\`\`\``);
   }
@@ -2537,6 +2545,7 @@ export type WorkbenchCopilotInspectionInput = {
   manifest?: { activeAppId?: string; apps?: Array<{ id: string; name: string }> };
   app?: {
     appId: string;
+    fileList?: string[];
     files?: Record<string, string>;
     ddl?: string[];
   } | null;
@@ -2598,15 +2607,30 @@ function formatWorkbenchCopilotTurnBody(input: WorkbenchCopilotInspectionInput):
       : null,
   });
 
+  const bundledPlaybookFiles = (input.app?.fileList ?? Object.keys(input.app?.files ?? {})).filter((rel) =>
+    /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i.test(rel),
+  );
+  const bundledPlaybooksSection =
+    bundledPlaybookFiles.length > 0
+      ? [
+          '### Bundled Errands Playbooks',
+          ...bundledPlaybookFiles.map((rel) => {
+            const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
+            return `- \`workbench:${slug}\` (${rel}) — run directly with \`browser_run_playbook({ playbook_id: "workbench:${slug}", params })\` (call \`browser_list_playbooks\` to inspect inputs/outputs).`;
+          }),
+        ].join('\n')
+      : '';
+
   if (input.copilotState !== undefined && !input.copilotState?.actions?.length) {
     return [
       shared,
+      bundledPlaybooksSection,
       '### Registered UI Actions\n- (None registered; inspect DDL/KV or query datasets directly.)',
     ]
       .filter(Boolean)
       .join('\n\n');
   }
-  return shared;
+  return [shared, bundledPlaybooksSection].filter(Boolean).join('\n\n');
 }
 
 export function formatWorkbenchCopilotContext(input: WorkbenchCopilotInspectionInput): string {

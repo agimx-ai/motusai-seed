@@ -1,0 +1,318 @@
+import type { BuiltinAgentApprovalMode } from './agent-runtime';
+import type {
+  BrowserPlaybookHealProposal,
+  BrowserPlaybookSummary,
+  BrowserRecordingState,
+} from './browser-playbook';
+
+export type {
+  BrowserPlaybook,
+  BrowserPlaybookHealProposal,
+  BrowserPlaybookHealStepChange,
+  BrowserPlaybookInputParam,
+  BrowserPlaybookLocator,
+  BrowserPlaybookOutputSpec,
+  BrowserPlaybookRiskLevel,
+  BrowserPlaybookRunDownload,
+  BrowserPlaybookRunResult,
+  BrowserPlaybookSnapshotsFile,
+  BrowserPlaybookStep,
+  BrowserPlaybookStepAction,
+  BrowserPlaybookStepRect,
+  BrowserPlaybookStepSnapshot,
+  BrowserPlaybookSummary,
+  BrowserRecordingState,
+} from './browser-playbook';
+
+export type BrowserWorkMode = 'idle' | 'annotating' | 'recording' | 'agent_driving' | 'waiting_user';
+
+export type BrowserDevicePreset = 'desktop' | 'mobile' | 'tablet';
+
+export type BrowserGlowPreset = 'aurora' | 'halo' | 'frost' | 'spark';
+
+export type BrowserAgentCursorState = {
+  x: number;
+  y: number;
+  action: 'thinking' | 'move' | 'click' | 'type' | 'scroll';
+  seq: number;
+  label?: string;
+};
+
+export type BrowserPopoverKind =
+  | 'more-menu'
+  | 'vault'
+  | 'device'
+  | 'find'
+  | 'composer-options'
+  | 'omnibox'
+  | 'playbooks'
+  | 'annotation-comment'
+  | 'annotations-preview'
+  | null;
+
+export type BrowserOmniboxSuggestion = {
+  id: string;
+  url: string;
+  displayUrl: string;
+  title: string;
+  faviconUrl?: string;
+  source: 'history' | 'bookmark';
+  visitCount?: number;
+  visitedAt?: string;
+};
+
+export type BrowserOmniboxState = {
+  query: string;
+  activeIndex: number;
+  suggestions: BrowserOmniboxSuggestion[];
+};
+
+export type BrowserPersistedTabEntry = {
+  url: string;
+  title: string;
+  faviconUrl?: string;
+};
+
+export type BrowserPersistedTabsState = {
+  tabs: BrowserPersistedTabEntry[];
+  activeIndex: number;
+};
+
+export type BrowserOverlayBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type BrowserTabSnapshot = {
+  id: string;
+  title: string;
+  url: string;
+  displayHost: string;
+  faviconUrl?: string;
+  isLoading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  zoomFactor: number;
+  devicePreset: BrowserDevicePreset;
+  active: boolean;
+  isBlank: boolean;
+};
+
+export type BrowserElementRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type BrowserElementAnnotation = {
+  id: string;
+  index: number;
+  tabId: string;
+  url: string;
+  pageTitle: string;
+  mode?: 'element' | 'region';
+  label?: string;
+  tagName?: string;
+  cssSelector: string;
+  axRole?: string;
+  axName?: string;
+  textExcerpt: string;
+  rect: BrowserElementRect;
+  anchor?: { x: number; y: number };
+  visible?: boolean;
+  childSummary?: string[];
+  viewport: { width: number; height: number };
+  comment: string;
+  cropDataUrl?: string;
+  backendNodeId?: number;
+  createdAt: string;
+};
+
+export type BrowserBookmarkItem = {
+  id: string;
+  title: string;
+  url: string;
+  faviconUrl?: string;
+  folder?: string;
+  source: 'manual' | 'chrome' | 'edge';
+  createdAt: string;
+};
+
+export type BrowserHistoryEntry = {
+  id: string;
+  url: string;
+  title: string;
+  faviconUrl?: string;
+  visitedAt: string;
+  visitCount: number;
+};
+
+export type BrowserDownloadItem = {
+  id: string;
+  filename: string;
+  url: string;
+  savePath: string;
+  mimeType: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+  startedAt: string;
+};
+
+/** Safe credential metadata exposed to UI and agent; never contains plaintext password. */
+export type BrowserCredentialSummary = {
+  id: string;
+  origin: string;
+  url: string;
+  label: string;
+  username: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BrowserPendingSaveCredentialPrompt = {
+  id: string;
+  tabId: string;
+  origin: string;
+  url: string;
+  label: string;
+  username: string;
+};
+
+export type BrowserHandoverState = {
+  id: string;
+  tabId: string;
+  reason: 'login' | 'captcha' | 'payment' | 'two_factor' | 'manual';
+  message: string;
+  url: string;
+  createdAt: string;
+};
+
+export type BrowserAgentActivityState = {
+  runId: string | null;
+  stepLabel: string;
+  stepCount: number;
+  paused: boolean;
+  status: 'idle' | 'running' | 'waiting_user' | 'paused';
+  cursor?: BrowserAgentCursorState | null;
+};
+
+export type BrowserComposerOptionsPatch = {
+  modelId?: string;
+  thinkingLevel?: string;
+  approvalMode?: BuiltinAgentApprovalMode | '';
+};
+
+export type BrowserComposerUiState = {
+  visible: boolean;
+  expanded: boolean;
+  activeSessionId: string;
+  activeRunId: string | null;
+  modelId: string;
+  thinkingLevel: string;
+  approvalMode: BuiltinAgentApprovalMode | '';
+};
+
+export type BrowserSettingsState = {
+  homeUrl: string;
+  autoPromptSavePassword: boolean;
+  executorModelProfileId: string;
+  defaultDevicePreset: BrowserDevicePreset;
+  glowPreset: BrowserGlowPreset;
+};
+
+export type BrowserFindInPageState = {
+  active: boolean;
+  query: string;
+  activeMatchOrdinal: number;
+  matches: number;
+};
+
+export type BrowserWorkModalPanel =
+  | 'import-bookmarks'
+  | 'import-passwords'
+  | 'passwords'
+  | 'downloads'
+  | 'history'
+  | 'clear-data'
+  | null;
+
+export type BrowserWorkStateSnapshot = {
+  mode: BrowserWorkMode;
+  tabs: BrowserTabSnapshot[];
+  activeTabId: string | null;
+  annotations: BrowserElementAnnotation[];
+  activeAnnotationId: string | null;
+  annotationsHidden: boolean;
+  bookmarks: BrowserBookmarkItem[];
+  credentialsCount: number;
+  activeOriginCredentials: BrowserCredentialSummary[];
+  pendingSavePrompt: BrowserPendingSaveCredentialPrompt | null;
+  handover: BrowserHandoverState | null;
+  agentActivity: BrowserAgentActivityState;
+  recording: BrowserRecordingState;
+  playbooks: BrowserPlaybookSummary[];
+  pendingPlaybookHealUpdate: BrowserPlaybookHealProposal | null;
+  composer: BrowserComposerUiState;
+  popover: BrowserPopoverKind;
+  popoverAnchor: BrowserOverlayBounds | null;
+  omnibox: BrowserOmniboxState | null;
+  modalPanel: BrowserWorkModalPanel;
+  findInPage: BrowserFindInPageState;
+  downloads: BrowserDownloadItem[];
+  settings: BrowserSettingsState;
+  pagePlaceholderDataUrl: string | null;
+};
+
+export type BrowserBookmarkImportResult = {
+  source: 'chrome' | 'edge';
+  importedCount: number;
+  skippedCount: number;
+  totalBookmarks: number;
+};
+
+export type BrowserCsvImportResult = {
+  importedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  deletedSourceFile: boolean;
+  totalCredentials: number;
+};
+
+export type BrowserClearDataOptions = {
+  cookies?: boolean;
+  cache?: boolean;
+  storage?: boolean;
+  history?: boolean;
+  downloads?: boolean;
+};
+
+export type BrowserSnapshotElement = {
+  ref: string;
+  role: string;
+  name: string;
+  value?: string;
+  description?: string;
+  disabled?: boolean;
+  checked?: boolean;
+  focused?: boolean;
+  tag?: string;
+  inputType?: string;
+  rect?: BrowserElementRect;
+};
+
+export type BrowserPageSnapshotResult = {
+  tab_id: string;
+  url: string;
+  title: string;
+  viewport: { width: number; height: number };
+  scroll: { x: number; y: number; max_y: number };
+  is_login_page: boolean;
+  available_credentials: Array<{ id: string; label: string; username: string }>;
+  element_count: number;
+  elements: BrowserSnapshotElement[];
+  text_excerpt: string;
+};

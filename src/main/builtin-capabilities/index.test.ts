@@ -9,6 +9,7 @@ import {
 } from '@motus-ai/seed-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  BUILTIN_BROWSER_PLUGIN_ID,
   BUILTIN_FILES_PLUGIN_ID,
   BUILTIN_RECORDING_PLUGIN_ID,
   BUILTIN_TERMINAL_PLUGIN_ID,
@@ -48,6 +49,7 @@ describe('builtin capabilities registry (files + terminal)', () => {
       BUILTIN_TERMINAL_PLUGIN_ID,
       BUILTIN_RECORDING_PLUGIN_ID,
       'builtin.home',
+      BUILTIN_BROWSER_PLUGIN_ID,
     ]);
 
     const withoutTerminal = registry.runtimeDefinitions({ appVersion: '0.3.26', terminalEnabled: false });
@@ -55,7 +57,23 @@ describe('builtin capabilities registry (files + terminal)', () => {
       BUILTIN_FILES_PLUGIN_ID,
       BUILTIN_RECORDING_PLUGIN_ID,
       'builtin.home',
+      BUILTIN_BROWSER_PLUGIN_ID,
     ]);
+
+    const browserSnapshot = await registry.start(BUILTIN_BROWSER_PLUGIN_ID);
+    expect(browserSnapshot.capabilities).toEqual(['browser']);
+    const browserCap = browserSnapshot.capabilityDefinitions?.find((item) => item.id === 'browser');
+    expect(browserCap?.methods.map((m) => m.name)).toEqual([
+      'tabs',
+      'navigate',
+      'snapshot',
+      'act',
+      'screenshot',
+      'read',
+      'autofill',
+      'handover',
+    ]);
+    expect(browserCap?.methods.every((m) => m.annotations?.['browser.only'] === true)).toBe(true);
 
     const recordingDef = withTerminal.find((d) => d.package_id === BUILTIN_RECORDING_PLUGIN_ID)!;
     expect(recordingDef.consumes).toEqual([

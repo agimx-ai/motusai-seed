@@ -10,7 +10,6 @@ import {
   FileText,
   History,
   Loader2,
-  MessageSquareText,
   Minus,
   PanelRight,
   Pencil,
@@ -168,6 +167,10 @@ import {
   sanitizeNextStepSuggestion,
   setCachedNextStepSuggestion,
 } from './workbench-next-suggestion';
+import {
+  CanvasAnnotationsPreviewCard,
+  CanvasAnnotationsSummaryPill,
+} from '../../components/CanvasAnnotationsTray';
 import {
   encodePromptWithCanvasSelections,
   parsePromptCanvasSelection,
@@ -3983,41 +3986,20 @@ export function WorkbenchAssistantPanel({
                 {renderAttachmentTray(isCenteredBuild ? 'md' : 'sm', 'px-0.5 pt-0 pb-0.5')}
                 {canvasSelections.length > 0 && (
                   <div className="flex items-center px-2 pt-1">
-                    <div
+                    <CanvasAnnotationsSummaryPill
+                      count={canvasSelections.length}
                       onMouseEnter={openAnnotationsPreview}
                       onMouseLeave={scheduleCloseAnnotationsPreview}
-                      className="group/ann inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/55 py-1 pr-1.5 pl-2.5 text-[12px] font-medium text-foreground transition-colors hover:border-border/90 hover:bg-muted"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
-                        className="flex cursor-pointer items-center gap-1.5 text-left focus:outline-none"
-                      >
-                        <MessageSquareText size={13} className="shrink-0 text-muted-foreground" />
-                        <span className="tabular-nums">
-                          {t('workbench.assistant.annotationsCount', {
-                            count: canvasSelections.length,
-                            defaultValue: `${canvasSelections.length} 条注释`,
-                          })}
-                        </span>
-                      </button>
-                      {onClearSelections && (
-                        <Tooltip content={t('workbench.assistant.clearAllAnnotations', '清空全部注释')}>
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
+                      onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
+                      onClearAll={
+                        onClearSelections
+                          ? () => {
                               setAnnotationsPreviewOpen(false);
                               onClearSelections();
-                            }}
-                            aria-label={t('workbench.assistant.clearAnnotationsAria', '清空注释')}
-                            className="grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground/80 text-background transition-opacity hover:opacity-90"
-                          >
-                            <X size={10} strokeWidth={2.5} />
-                          </button>
-                        </Tooltip>
-                      )}
-                    </div>
+                            }
+                          : undefined
+                      }
+                    />
                   </div>
                 )}
               </div>
@@ -4027,79 +4009,36 @@ export function WorkbenchAssistantPanel({
             <>
               {mentionPopoverEl}
               {canvasSelections.length > 0 && annotationsPreviewOpen && (
-                <div
-                  role="region"
-                  aria-label={t('workbench.assistant.annotationsPreviewAria', '选区注释预览')}
+                <CanvasAnnotationsPreviewCard
+                  items={canvasSelections.map((sel, idx) => ({
+                    id: sel.id,
+                    key: sel.id || `${sel.selector}-${idx}`,
+                    index: idx + 1,
+                    label: sel.label,
+                    tagName: sel.tagName,
+                    mode: sel.mode,
+                    comment: sel.comment,
+                  }))}
                   onMouseEnter={openAnnotationsPreview}
                   onMouseLeave={scheduleCloseAnnotationsPreview}
-                  className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-[360px] overflow-hidden rounded-xl border border-border bg-popover/98 text-popover-foreground shadow-xl backdrop-blur-xl"
-                >
-                  <div className="max-h-[260px] divide-y divide-border/75 overflow-y-auto">
-                    {canvasSelections.map((sel, idx) => {
-                      const key = sel.id || `${sel.selector}-${idx}`;
-                      const index = idx + 1;
-                      const commentText = sel.comment?.trim();
-                      return (
-                        <div key={key} className="px-3 py-2.5 transition-colors hover:bg-muted/45">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-[#2b92ff]/15 text-[10px] font-semibold text-[#007aff] tabular-nums dark:text-[#60a5fa]">
-                                {index}
-                              </span>
-                              <span className="shrink-0 rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
-                                {sel.tagName || (sel.mode === 'region' ? 'region' : 'el')}
-                              </span>
-                              <span className="truncate text-[12px] font-medium text-foreground">{sel.label}</span>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              {onFocusSelection && sel.id && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAnnotationsPreviewOpen(false);
-                                    onFocusSelection(sel.id!);
-                                  }}
-                                  title={t('workbench.assistant.editAnnotationTitle', '跳转并编辑注释')}
-                                  aria-label={t('workbench.assistant.editAnnotationAria', {
-                                    index,
-                                    defaultValue: `编辑注释 ${index}`,
-                                  })}
-                                  className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                                >
-                                  <Pencil size={12.5} />
-                                </button>
-                              )}
-                              {(onRemoveSelection || onClearSelections) && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (sel.id && onRemoveSelection) onRemoveSelection(sel.id);
-                                    else onClearSelections?.();
-                                  }}
-                                  title={t('workbench.assistant.deleteAnnotationTitle', '删除注释')}
-                                  aria-label={t('workbench.assistant.deleteAnnotationAria', {
-                                    index,
-                                    defaultValue: `删除注释 ${index}`,
-                                  })}
-                                  className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                                >
-                                  <Trash2 size={12.5} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          <p
-                            className={`mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-snug ${
-                              commentText ? 'text-foreground' : 'italic text-muted-foreground/70'
-                            }`}
-                          >
-                            {commentText || t('workbench.assistant.emptyAnnotation', '未添加评论')}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                  onFocusItem={
+                    onFocusSelection
+                      ? (id) => {
+                          setAnnotationsPreviewOpen(false);
+                          onFocusSelection(id);
+                        }
+                      : undefined
+                  }
+                  onRemoveItem={
+                    onRemoveSelection || onClearSelections
+                      ? (id) => {
+                          if (id && onRemoveSelection) onRemoveSelection(id);
+                          else onClearSelections?.();
+                        }
+                      : undefined
+                  }
+                  className="absolute bottom-full left-0 z-40 mb-2"
+                />
               )}
             </>
           }

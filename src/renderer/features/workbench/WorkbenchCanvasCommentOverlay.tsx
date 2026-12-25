@@ -1,19 +1,6 @@
-import { Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
-import { ArrowUp, Check, Loader2, Mic, Trash2, X } from 'lucide-react';
-import { motion } from 'motion/react';
-import {
-  useEffect,
-  useRef,
-  useState,
-  type SubmitEvent,
-} from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { WorkbenchVoiceBeam } from './WorkbenchVoiceBeam';
-import {
-  appendVoiceTranscript,
-  formatVoiceDuration,
-  useWorkbenchVoice,
-} from './use-workbench-voice';
+import { CanvasCommentPill } from '../../components/CanvasCommentPill';
 import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 
 type WorkbenchCanvasCommentOverlayProps = {
@@ -28,7 +15,7 @@ type WorkbenchCanvasCommentOverlayProps = {
 };
 
 /**
- * Floating blue teardrop comment pins and dark frosted voice-enabled comment pill
+ * Floating blue teardrop comment pins and shared frosted voice-enabled comment pill
  * rendered over the sandboxed workbench viewport for multi-region inspection.
  */
 export function WorkbenchCanvasCommentOverlay({
@@ -42,29 +29,14 @@ export function WorkbenchCanvasCommentOverlay({
   onRemoveSelection,
 }: WorkbenchCanvasCommentOverlayProps) {
   const { t } = useTranslation();
-  const reducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [draftComment, setDraftComment] = useState('');
+  const voiceActiveRef = useRef(false);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 1200,
     height: 800,
   });
 
   const activeSelection = selections.find((item) => item.id && item.id === activeSelectionId) ?? null;
-
-  const voice = useWorkbenchVoice({
-    onTranscript: (text) => {
-      setDraftComment((prev) => {
-        const next = appendVoiceTranscript(prev, text);
-        if (activeSelectionId) {
-          onUpdateComment(activeSelectionId, next);
-        }
-        return next;
-      });
-      window.setTimeout(() => inputRef.current?.focus(), 0);
-    },
-  });
 
   useEffect(() => {
     const el = containerRef.current;
@@ -80,45 +52,10 @@ export function WorkbenchCanvasCommentOverlay({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!activeSelectionId) {
-      setDraftComment('');
-      void voice.cancel();
-      return;
-    }
-    const target = selections.find((item) => item.id === activeSelectionId);
-    setDraftComment(target?.comment ?? '');
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 10);
-    return () => window.clearTimeout(timer);
-    // Sync draft only when activeSelectionId switches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSelectionId]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
-  }, [draftComment, activeSelectionId, voice.state]);
-
   if (selections.length === 0) return null;
 
   const safeScale = previewScale > 0.2 && Number.isFinite(previewScale) ? previewScale : 1;
   const inverseZoom = safeScale !== 1 ? 1 / safeScale : undefined;
-  const isVoiceListening = voice.state === 'starting' || voice.state === 'listening';
-  const isVoiceTranscribing = voice.state === 'transcribing';
-  const isVoiceMode = isVoiceListening || isVoiceTranscribing;
-  const trimmedDraft = draftComment.trim();
-
-  const handleSaveAndClose = (event?: SubmitEvent<HTMLFormElement>) => {
-    event?.preventDefault();
-    if (!activeSelection?.id) return;
-    onUpdateComment(activeSelection.id, trimmedDraft);
-    onActiveSelectionChange(null);
-  };
 
   return (
     <div
@@ -135,8 +72,9 @@ export function WorkbenchCanvasCommentOverlay({
           }}
           onClick={(event) => {
             event.stopPropagation();
-            if (!isVoiceMode) {
-              handleSaveAndClose();
+            if (!voiceActiveRef.current && activeSelection.id) {
+              onUpdateComment(activeSelection.id, (activeSelection.comment ?? '').trim());
+              onActiveSelectionChange(null);
             }
           }}
           className="pointer-events-auto absolute inset-0 z-0"
@@ -207,7 +145,7 @@ export function WorkbenchCanvasCommentOverlay({
               </button>
             </div>
 
-            {/* Active Frosted Pill Comment Composer */}
+            {/* Active Shared Frosted Pill Comment Composer */}
             {isActive && (
               <div
                 className="pointer-events-auto absolute z-30"
@@ -219,150 +157,25 @@ export function WorkbenchCanvasCommentOverlay({
                   transform: 'translateY(-50%)',
                 }}
               >
-                <motion.div
-                  initial={reducedMotion ? false : { opacity: 0, scale: 0.95, y: 4 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="min-w-[280px] max-w-[340px] rounded-[22px] bg-white/90 text-foreground backdrop-blur-2xl backdrop-saturate-150 shadow-[0_1px_2px_rgba(15,23,42,0.08),0_12px_28px_-6px_rgba(15,23,42,0.18),0_26px_54px_-12px_rgba(15,23,42,0.24),0_0_0_1px_rgba(15,23,42,0.10),inset_0_1px_0_rgba(255,255,255,0.95)] dark:bg-[#22242a]/90 dark:text-white dark:shadow-[0_2px_6px_rgba(0,0,0,0.45),0_14px_32px_-6px_rgba(0,0,0,0.62),0_28px_60px_-12px_rgba(0,0,0,0.75),0_0_0_1px_rgba(255,255,255,0.14),inset_0_1px_0_rgba(255,255,255,0.14)]"
-                  style={inverseZoom ? { zoom: inverseZoom } : undefined}
-                >
-                  <WorkbenchVoiceBeam
-                    active={isVoiceListening}
-                    processing={isVoiceTranscribing}
-                    levelRef={voice.levelRef}
-                    theme={resolvedTheme}
-                    reducedMotion={reducedMotion}
-                    type="default"
-                    roundedClassName="rounded-[22px]"
-                  >
-                    <form
-                      onSubmit={handleSaveAndClose}
-                      onClick={(event) => event.stopPropagation()}
-                      className="flex min-h-11 items-end gap-1.5 rounded-[22px] bg-transparent py-1.5 pr-1.5 pl-2.5"
-                    >
-                      <Tooltip
-                        content={t('workbench.commentOverlay.removeTarget', {
-                          label: item.label,
-                          defaultValue: `移除「${item.label}」`,
-                        })}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onRemoveSelection(item.id!)}
-                          aria-label={t('workbench.commentOverlay.removeSelectionAria', {
-                            index,
-                            defaultValue: `移除选区 ${index}`,
-                          })}
-                          className="mt-0.5 grid h-7 w-7 shrink-0 cursor-pointer place-items-center self-start rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-destructive dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-rose-300"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </Tooltip>
-
-                      {isVoiceMode ? (
-                        <div className="flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 px-1">
-                          <span className="truncate text-[12.5px] text-foreground/85 dark:text-white/85">
-                            {isVoiceTranscribing
-                              ? t('workbench.voice.transcribing', '正在识别语音…')
-                              : voice.state === 'starting'
-                                ? t('workbench.voice.starting', '正在打开麦克风…')
-                                : t('workbench.voice.listening', '正在聆听…')}
-                          </span>
-                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground dark:text-white/60">
-                            {formatVoiceDuration(voice.durationSec)}
-                          </span>
-                        </div>
-                      ) : (
-                        <textarea
-                          ref={inputRef}
-                          rows={1}
-                          value={draftComment}
-                          onChange={(event) => {
-                            const val = event.target.value;
-                            setDraftComment(val);
-                            onUpdateComment(item.id!, val);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Escape') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              onActiveSelectionChange(null);
-                              return;
-                            }
-                            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              handleSaveAndClose();
-                            }
-                          }}
-                          aria-label={t('workbench.commentOverlay.addCommentAria', {
-                            label: item.label,
-                            defaultValue: `为「${item.label}」添加评论`,
-                          })}
-                          className="my-auto max-h-32 min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[13px] leading-[21px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none dark:text-white dark:placeholder:text-white/45"
-                        />
-                      )}
-
-                      <div className="flex shrink-0 items-center gap-1 self-end">
-                        {isVoiceMode ? (
-                          <>
-                            <Tooltip content={t('workbench.voice.cancel', '取消语音输入')} shortcut="Esc">
-                              <button
-                                type="button"
-                                onClick={() => void voice.cancel()}
-                                aria-label={t('workbench.voice.cancel', '取消语音输入')}
-                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white"
-                              >
-                                <X size={14} />
-                              </button>
-                            </Tooltip>
-                            <Tooltip content={t('workbench.voice.finish', '完成语音输入')} shortcut={voiceShortcutLabel}>
-                              <button
-                                type="button"
-                                disabled={isVoiceTranscribing || voice.state === 'starting'}
-                                onClick={() => void voice.stop()}
-                                aria-label={t('workbench.voice.finish', '完成语音输入')}
-                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] transition-opacity hover:opacity-90 disabled:opacity-55 dark:bg-[#0a84ff]"
-                              >
-                                {isVoiceTranscribing || voice.state === 'starting' ? (
-                                  <Loader2 size={14} className="animate-spin" />
-                                ) : (
-                                  <Check size={14} strokeWidth={2.3} />
-                                )}
-                              </button>
-                            </Tooltip>
-                          </>
-                        ) : (
-                          <>
-                            <Tooltip content={t('workbench.voice.comment', '语音评论')} shortcut={voiceShortcutLabel}>
-                              <button
-                                type="button"
-                                onClick={() => void voice.start()}
-                                aria-label={t('workbench.voice.comment', '语音评论')}
-                                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:text-white/75 dark:hover:bg-white/12 dark:hover:text-white"
-                              >
-                                <Mic size={14} />
-                              </button>
-                            </Tooltip>
-                            <Tooltip content={t('workbench.commentOverlay.saveComment', '保存评论')} shortcut="Enter">
-                              <button
-                                type="submit"
-                                aria-label={t('workbench.commentOverlay.saveComment', '保存评论')}
-                                className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-colors ${
-                                  trimmedDraft
-                                    ? 'bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] hover:opacity-90 dark:bg-[#0a84ff]'
-                                    : 'bg-slate-900/[0.07] text-slate-500 hover:bg-slate-900/[0.12] hover:text-slate-800 dark:bg-white/18 dark:text-white/80 dark:hover:bg-white/28'
-                                }`}
-                              >
-                                <ArrowUp size={15} strokeWidth={2.2} />
-                              </button>
-                            </Tooltip>
-                          </>
-                        )}
-                      </div>
-                    </form>
-                  </WorkbenchVoiceBeam>
-                </motion.div>
+                <CanvasCommentPill
+                  selectionId={item.id}
+                  index={index}
+                  label={item.label}
+                  comment={item.comment ?? ''}
+                  resolvedTheme={resolvedTheme}
+                  inverseZoom={inverseZoom}
+                  voiceShortcutLabel={voiceShortcutLabel}
+                  onChangeComment={(next) => onUpdateComment(item.id!, next)}
+                  onSaveAndClose={(trimmed) => {
+                    onUpdateComment(item.id!, trimmed);
+                    onActiveSelectionChange(null);
+                  }}
+                  onCancel={() => onActiveSelectionChange(null)}
+                  onRemove={() => onRemoveSelection(item.id!)}
+                  onVoiceActiveChange={(active) => {
+                    voiceActiveRef.current = active;
+                  }}
+                />
               </div>
             )}
           </div>

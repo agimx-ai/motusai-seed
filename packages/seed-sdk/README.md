@@ -2356,6 +2356,125 @@ const result = await transcribeFile(file, { language: 'auto', saveToMeeting: tru
 
 通过 `useSeedCapability().invoke('recording', method, args)` 或插件 `consumes` 声明可调用以下 10 个方法（均标记 `agent.tool: true`）：`status`、`start`、`pause`、`resume`、`stop`、`cancel`、`switch_source`、`list`、`get`、`transcribe_audio`。
 
+### 内置跑腿浏览器与 YAML 剧本采集（`browser` 能力与 `playbooks/<slug>.yaml`）
+
+Seed 客户端内置 `builtin.browser`（能力 ID：`browser`，版本 `1`，`exposure: 'plugin'`），让**官方/社区插件**和**工作台微应用**都能直接复用宿主「跑腿」内置浏览器进行后台网页采集，无需自行打包几百 MB 的 Chromium / Playwright 内核，天然共享用户在跑腿中持久化的网站登录态与人机接管体验。
+
+#### 1. 插件自带 YAML 剧本驱动「跑腿」采数示例
+
+1. 在插件 `manifest.json` 中声明消费 `browser` 能力（可同时组合 `enterprise_storage` 将采回的数据落表给工作台使用）：
+
+```json
+{
+  "consumes": [
+    {
+      "capability": "browser",
+      "methods": ["list_playbooks", "run_playbook"]
+    }
+  ]
+}
+```
+
+2. 在插件包内附带标准 YAML 剧本（例如 `assets/erp-orders.yaml`，仅含操作步骤与参数占位符，**绝不包含账号密码或 Cookie**）：
+
+```yaml
+version: 1
+name: ERP 待发货订单采集
+description: 按月份筛选 ERP 后台并提取待发货订单明细表
+site_origin: https://erp.company.com
+start_url: https://erp.company.com/orders
+risk_level: read
+inputs:
+  - key: month
+    label: 查询月份
+    type: date
+    default: "2026-12"
+outputs:
+  - key: orders_table
+    kind: table
+    label: 订单明细表
+steps:
+  - id: s1
+    action: navigate
+    url: https://erp.company.com/orders
+    intent: 打开 ERP 订单页
+    on_login_required: handover
+  - id: s2
+    action: fill
+    locator:
+      role: textbox
+      name: 查询月份
+    value: "{{month}}"
+    intent: 填写查询月份
+  - id: s3
+    action: click
+    locator:
+      role: button
+      name: 查询订单
+    intent: 点击查询订单按钮
+  - id: s4
+    action: extract
+    locator:
+      fallback_css: "#ordersTable"
+    extract_key: orders_table
+    extract_mode: table
+    intent: 采集订单明细表格
+```
+
+3. 在插件后端 `src/service.ts` 读取包内 YAML 并调用 `browser.run_playbook`：
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { PluginService, SeedPluginError } from '@motus-ai/seed-sdk';
+
+type PlaybookRunResult = {
+  ok: boolean;
+  playbook_id: string;
+  playbook_name: string;
+  run_mode: 'deterministic' | 'healed';
+  outputs: Record<string, unknown>;
+  downloads: Array<{ filename: string; save_path: string; mime_type: string; url: string }>;
+  final_url: string;
+  error?: string;
+};
+
+export default class ErpCollectorService extends PluginService {
+  async fetchOrdersByMonth(month: string, signal: AbortSignal) {
+    const provider = (await this.app.capabilities.list()).find((item) => item.id === 'browser');
+    if (!provider) {
+      throw new SeedPluginError('provider_required', '当前客户端未启用内置跑腿浏览器能力。');
+    }
+
+    const yaml = await readFile(this.app.resources.path('assets/erp-orders.yaml'), 'utf8');
+    const result = (await this.app.capabilities.invoke({
+      provider_plugin_id: provider.provider_plugin_id,
+      capability: 'browser',
+      method: 'run_playbook',
+      arguments: {
+        yaml,
+        params: { month },
+      },
+      signal,
+    })) as PlaybookRunResult;
+
+    if (!result.ok) {
+      throw new SeedPluginError('collect_failed', result.error || '跑腿采集未完成。');
+    }
+    return result.outputs.orders_table;
+  }
+}
+```
+
+> 安全边界：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `extract` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在跑腿界面安全登录）。
+
+#### 2. 工作台随包跑腿剧本（`playbooks/<slug>.yaml`）
+
+当工作台微应用依赖外部网页自动化采数时，可将脱敏后的标准 YAML 剧本直接放入工作台源码目录的 **`playbooks/<slug>.yaml`**（与 `functions/<slug>/` 同级）：
+
+- **不参与前端打包**：`verifyWorkbenchApp` 静态校验 YAML 安全性并禁止前端 TSX 直接 `import` `playbooks/` 目录；
+- **完整便携流转**：随工作台 Git 提交、`.seedapp` 导出/导入（`inspectSeedAppArchive` 自动输出 `bundledPlaybooks` 摘要）、云端分享与 Fork 自动流转，绝不携带原作者 Cookie 或密码；
+- **统一调用方式**：工作台业务助手与构建助手均可通过 `browser_run_playbook({ playbook_id: "workbench:<slug>", params })` 直接执行随包剧本（同时仍支持用户本机「跑腿」库中通过 `@跑腿剧本` 引用的个人剧本）。
+
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 
 ```ts

@@ -27,6 +27,9 @@ import { buildAgentCapabilityLabels, buildAgentPickerModels } from '../component
 import { SettingsRow } from '../components/SettingsControls';
 import { userFacingErrorMessage } from '../lib/errors';
 
+const BROWSER_FAST_MODEL_PATTERN =
+  /(?:^|[-_./\s])(flash|mini|haiku|fast|lite|turbo|small|nano)(?:$|[-_./\s\d])/i;
+
 const CUSTOM_PROVIDER_OPTIONS: Array<{ value: BuiltinAgentCustomProviderId; label: string }> = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
@@ -57,6 +60,7 @@ export function AgentSettingsPage({
 }) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<BuiltinAgentSettingsSnapshot | null>(null);
+  const [browserExecutorModelId, setBrowserExecutorModelId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -75,6 +79,14 @@ export function AgentSettingsPage({
     try {
       const next = await window.motusSeed.agentSettingsSnapshot();
       setSnapshot(next);
+      if (typeof window.motusSeed?.browserWorkGetState === 'function') {
+        void window.motusSeed
+          .browserWorkGetState()
+          .then((browserState) => {
+            setBrowserExecutorModelId(browserState.settings.executorModelProfileId ?? '');
+          })
+          .catch(() => undefined);
+      }
     } catch (reason) {
       setError(userFacingErrorMessage(reason));
     } finally {
@@ -98,6 +110,8 @@ export function AgentSettingsPage({
             if (event.type === 'org.models.changed' || event.type === 'agent.skills.changed') {
               lastFocusRefreshAt = Date.now();
               void load();
+            } else if (event.type === 'browser_work.changed') {
+              setBrowserExecutorModelId(event.state.settings.executorModelProfileId ?? '');
             }
           })
         : undefined;
@@ -112,6 +126,22 @@ export function AgentSettingsPage({
     try {
       await window.motusSeed.agentSelectDefaultModel(profileId);
       await load();
+      toast.success(t('notifications.settingUpdated'));
+    } catch (reason) {
+      toast.error(userFacingErrorMessage(reason));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSelectBrowserExecutorModel = async (profileId: string) => {
+    if (typeof window.motusSeed?.browserWorkUpdateSettings !== 'function') return;
+    setBusyAction('browser-executor-model');
+    try {
+      const next = await window.motusSeed.browserWorkUpdateSettings({
+        executorModelProfileId: profileId,
+      });
+      setBrowserExecutorModelId(next.executorModelProfileId ?? '');
       toast.success(t('notifications.settingUpdated'));
     } catch (reason) {
       toast.error(userFacingErrorMessage(reason));
@@ -341,6 +371,24 @@ export function AgentSettingsPage({
     physicalModels.some((model) => model.id === dualRouting.executor_model_profile_id)
       ? dualRouting.executor_model_profile_id
       : '') || fallbackPhysicalModelId;
+  const fallbackBrowserFastModelId =
+    (dualEnabled &&
+    dualRouting?.executor_model_profile_id &&
+    physicalModels.some((model) => model.id === dualRouting.executor_model_profile_id)
+      ? dualRouting.executor_model_profile_id
+      : '') ||
+    physicalModels.find(
+      (model) =>
+        BROWSER_FAST_MODEL_PATTERN.test(model.model || model.name || '') &&
+        Array.isArray(model.input_modalities) &&
+        model.input_modalities.includes('image'),
+    )?.id ||
+    physicalModels.find((model) => BROWSER_FAST_MODEL_PATTERN.test(model.model || model.name || ''))?.id ||
+    fallbackPhysicalModelId;
+  const resolvedBrowserExecutorModelId =
+    (browserExecutorModelId && physicalModels.some((model) => model.id === browserExecutorModelId)
+      ? browserExecutorModelId
+      : '') || fallbackBrowserFastModelId;
 
   return (
     <section className="mx-auto w-full max-w-[730px] pt-7 seed-full-motion:animate-[rise_.25s_ease_both]">
@@ -444,6 +492,26 @@ export function AgentSettingsPage({
               />
             </>
           )}
+          <SettingsRow
+            title={t('agentSettings.browserExecutorModel')}
+            description={t('agentSettings.browserExecutorModelDesc')}
+            action={
+              pickerModels.length ? (
+                <ModelPicker
+                  size="form"
+                  className="max-w-[260px]"
+                  models={pickerModels}
+                  value={resolvedBrowserExecutorModelId}
+                  disabled={busyAction === 'browser-executor-model'}
+                  ariaLabelPrefix={t('agentSettings.browserExecutorModel')}
+                  appearance={resolvedTheme}
+                  onChange={(value) => void handleSelectBrowserExecutorModel(value)}
+                />
+              ) : (
+                <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
+              )
+            }
+          />
           {addingCustom && (
             <div className="grid gap-3 border-b border-border py-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

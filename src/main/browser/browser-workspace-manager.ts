@@ -1,0 +1,3001 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import {
+  app,
+  dialog,
+  session,
+  shell,
+  WebContentsView,
+  type BrowserWindow,
+  type DownloadItem,
+  type Session,
+} from 'electron';
+import type {
+  BrowserAgentActivityState,
+  BrowserBookmarkImportResult,
+  BrowserBookmarkItem,
+  BrowserClearDataOptions,
+  BrowserComposerOptionsPatch,
+  BrowserComposerUiState,
+  BrowserCredentialSummary,
+  BrowserCsvImportResult,
+  BrowserDevicePreset,
+  BrowserDownloadItem,
+  BrowserElementAnnotation,
+  BrowserFindInPageState,
+  BrowserHandoverState,
+  BrowserHistoryEntry,
+  BrowserOmniboxState,
+  BrowserOmniboxSuggestion,
+  BrowserOverlayBounds,
+  BrowserPlaybook,
+  BrowserPlaybookHealProposal,
+  BrowserPlaybookHealStepChange,
+  BrowserPlaybookLocator,
+  BrowserPlaybookRunDownload,
+  BrowserPlaybookRunResult,
+  BrowserPlaybookStep,
+  BrowserPlaybookStepRect,
+  BrowserPlaybookStepSnapshot,
+  BrowserPlaybookSummary,
+  BrowserPopoverKind,
+  BrowserRecordingState,
+  BrowserSettingsState,
+  BrowserTabSnapshot,
+  BrowserWorkModalPanel,
+  BrowserWorkMode,
+  BrowserWorkStateSnapshot,
+} from '../../shared/browser-work';
+import type { BuiltinBrowserBridge } from '../builtin-capabilities/browser-capability';
+import { BrowserAnnotationOverlay, type OverlayHostEvent } from './annotation-overlay';
+import { buildAxPageSnapshot, type CachedRefTarget } from './ax-snapshot';
+import { BrowserVaultStore } from './browser-vault';
+import { CdpEngine, type BrowserActInput } from './cdp-engine';
+import { normalizeHttpOrigin } from './csv-password-parser';
+import { runBrowserPlaybook, type PlaybookExecutionDriver } from './playbook-runner';
+import {
+  BrowserPlaybookStore,
+  distillRecordedPlaybookWithSnapshots,
+  parsePlaybookYaml,
+  serializePlaybookYaml,
+} from './playbook-store';
+
+type ManagedTab = {
+  id: string;
+  view: WebContentsView;
+  title: string;
+  url: string;
+  faviconUrl?: string;
+  isLoading: boolean;
+  zoomFactor: number;
+  devicePreset: BrowserDevicePreset;
+  deviceEmulationActive: boolean;
+  backgroundViewportEmulated?: boolean;
+  isBlank: boolean;
+  pendingLoadUrl?: string;
+  createdAt: number;
+  refMap: Map<string, CachedRefTarget>;
+};
+
+const BACKGROUND_FALLBACK_BOUNDS: BrowserOverlayBounds = {
+  x: 0,
+  y: 0,
+  width: 1280,
+  height: 800,
+};
+const DUPLICATE_TAB_WINDOW_MS = 5_000;
+
+type PendingSaveSecret = {
+  id: string;
+  tabId: string;
+  origin: string;
+  url: string;
+  label: string;
+  username: string;
+  password: string;
+};
+
+type PendingHandoverWaiter = {
+  id: string;
+  tabId: string;
+  initialUrl: string;
+  waitForUrlChange: boolean;
+  resolve: (result: { resumed: boolean; reason: string; url: string; title: string }) => void;
+  timer: NodeJS.Timeout;
+};
+
+const DEVICE_PRESETS: Record<
+  BrowserDevicePreset,
+  { screenPosition: 'desktop' | 'mobile'; screenSize: { width: number; height: number }; viewSize: { width: number; height: number }; deviceScaleFactor: number } | null
+> = {
+  desktop: null,
+  mobile: {
+    screenPosition: 'mobile',
+    screenSize: { width: 390, height: 844 },
+    viewSize: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+  },
+  tablet: {
+    screenPosition: 'mobile',
+    screenSize: { width: 820, height: 1180 },
+    viewSize: { width: 820, height: 1180 },
+    deviceScaleFactor: 2,
+  },
+};
+
+function displayHostForUrl(url: string): string {
+  if (!url || url === 'about:blank') return '';
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./i, '') || url;
+  } catch {
+    return url;
+  }
+}
+
+function normalizeNavigableUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'about:blank';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?([/:?#].*)?$/i.test(trimmed)) {
+    return `http://${trimmed}`;
+  }
+  if (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+([/:?#].*)?$/.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return `https://www.bing.com/search?q=${encodeURIComponent(trimmed)}`;
+}
+
+/**
+ * Manages the multi-layer Electron 44 WebContentsView browser workspace for Errands:
+ * - Bottom layer: active tab guest WebContentsView (isolated persistent partition, zero preload)
+ * - Middle layer: transparent composerOverlayView (Codex-style floating capsule & expanded chat card)
+ * - Top layer: transparent popoverOverlayView (custom ··· menu, vault, device, find-in-page popovers)
+ */
+export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
+  private readonly cdp = new CdpEngine();
+  private readonly overlay = new BrowserAnnotationOverlay(this.cdp);
+  private vault: BrowserVaultStore;
+  private playbookStore: BrowserPlaybookStore;
+  private partitionScope = 'default';
+  private guestSession: Session | null = null;
+  private downloadsWired = new WeakSet<Session>();
+
+  private readonly tabs = new Map<string, ManagedTab>();
+  private tabOrder: string[] = [];
+  private activeTabId: string | null = null;
+
+  private composerView: WebContentsView | null = null;
+  private popoverView: WebContentsView | null = null;
+
+  private hostVisible = false;
+  private modalOccluded = false;
+  private pageBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 0, height: 0 };
+  private composerBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 620, height: 76 };
+  private popoverBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 260, height: 360 };
+  private pagePlaceholderDataUrl: string | null = null;
+
+  private mode: BrowserWorkMode = 'idle';
+  private glowWaveSeq = 0;
+  private cursorSeq = 0;
+  private pendingPreviewWaveOnModalClose = false;
+  private annotations: BrowserElementAnnotation[] = [];
+  private activeAnnotationId: string | null = null;
+  private annotationsHidden = false;
+  private downloads: BrowserDownloadItem[] = [];
+  private pendingSaveSecret: PendingSaveSecret | null = null;
+  private handover: BrowserHandoverState | null = null;
+  private handoverWaiter: PendingHandoverWaiter | null = null;
+  private pauseWaiters: Array<() => void> = [];
+  private activeCapabilityOps = 0;
+  private pendingActPopupCapture: { openedTab: ManagedTab | null } | null = null;
+
+  private agentActivity: BrowserAgentActivityState = {
+    runId: null,
+    stepLabel: '',
+    stepCount: 0,
+    paused: false,
+    status: 'idle',
+  };
+  private recording: BrowserRecordingState = {
+    active: false,
+    paused: false,
+    tabId: null,
+    startUrl: '',
+    siteOrigin: '',
+    steps: [],
+    snapshots: {},
+    draftPlaybook: null,
+    draftYaml: '',
+    startedAt: null,
+  };
+  private recordingStepSeq = 0;
+  private pendingNavSnapshotStepId: string | null = null;
+  private pendingNavSnapshotTimer: NodeJS.Timeout | null = null;
+  private readonly inFlightSnapshotCaptures = new Set<Promise<void>>();
+  private pendingPlaybookHealUpdate: BrowserPlaybookHealProposal | null = null;
+  private composer: BrowserComposerUiState = {
+    visible: true,
+    expanded: false,
+    activeSessionId: '',
+    activeRunId: null,
+    modelId: '',
+    thinkingLevel: '',
+    approvalMode: '',
+  };
+  private popover: BrowserPopoverKind = null;
+  private popoverAnchor: BrowserOverlayBounds | null = null;
+  private omnibox: BrowserOmniboxState | null = null;
+  private sessionTabsRestored = false;
+  private persistTabsTimer: NodeJS.Timeout | null = null;
+  private modalPanel: BrowserWorkModalPanel = null;
+  private findInPage: BrowserFindInPageState = {
+    active: false,
+    query: '',
+    activeMatchOrdinal: 0,
+    matches: 0,
+  };
+
+  private readonly storageBaseRoot: string;
+
+  constructor(
+    private readonly getMainWindow: () => BrowserWindow | null,
+    private readonly getOverlayPageUrl: (hashRoute: string) => string,
+    private readonly preloadPath: string,
+    storageBaseRoot: string,
+    private readonly onStateChanged: (snapshot: BrowserWorkStateSnapshot) => void,
+  ) {
+    this.storageBaseRoot = storageBaseRoot;
+    this.vault = new BrowserVaultStore(join(this.storageBaseRoot, this.partitionScope));
+    this.playbookStore = new BrowserPlaybookStore(join(this.storageBaseRoot, this.partitionScope));
+    this.composer.visible = true;
+  }
+
+  setScope(scopeKey: string): void {
+    const clean = scopeKey.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'default';
+    if (clean === this.partitionScope) return;
+    this.disposeTabsOnly();
+    this.sessionTabsRestored = false;
+    this.omnibox = null;
+    this.partitionScope = clean;
+    this.guestSession = null;
+    this.vault = new BrowserVaultStore(join(this.storageBaseRoot, this.partitionScope));
+    this.playbookStore = new BrowserPlaybookStore(join(this.storageBaseRoot, this.partitionScope));
+    this.composer.visible = true;
+    this.annotations = [];
+    this.pendingSaveSecret = null;
+    this.handover = null;
+    this.pendingPlaybookHealUpdate = null;
+    this.resetRecordingState();
+    this.emitState();
+  }
+
+  private resetRecordingState(): void {
+    this.recordingStepSeq = 0;
+    this.pendingNavSnapshotStepId = null;
+    if (this.pendingNavSnapshotTimer) {
+      clearTimeout(this.pendingNavSnapshotTimer);
+      this.pendingNavSnapshotTimer = null;
+    }
+    this.recording = {
+      active: false,
+      paused: false,
+      tabId: null,
+      startUrl: '',
+      siteOrigin: '',
+      steps: [],
+      snapshots: {},
+      draftPlaybook: null,
+      draftYaml: '',
+      startedAt: null,
+    };
+  }
+
+  private ensureGuestSession(): Session {
+    if (this.guestSession) return this.guestSession;
+    const ses = session.fromPartition(`persist:seed-browser-${this.partitionScope}`);
+    if (!this.downloadsWired.has(ses)) {
+      this.downloadsWired.add(ses);
+      ses.on('will-download', (_event, item: DownloadItem) => {
+        this.trackDownload(item);
+      });
+    }
+    this.guestSession = ses;
+    return ses;
+  }
+
+  private trackDownload(item: DownloadItem): void {
+    const id = `dl_${randomUUID().slice(0, 10)}`;
+    const rawName = basename(item.getFilename() || 'download').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'download';
+    let savePath = item.getSavePath();
+    if (!savePath) {
+      const downloadsDir = join(this.storageBaseRoot, this.partitionScope, 'downloads');
+      try {
+        mkdirSync(downloadsDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        savePath = join(downloadsDir, `${stamp}-${id.slice(-4)}-${rawName}`);
+        item.setSavePath(savePath);
+      } catch {
+        // Fallback to default Electron behavior if custom download directory cannot be created
+      }
+    }
+    const entry: BrowserDownloadItem = {
+      id,
+      filename: rawName,
+      url: item.getURL(),
+      savePath: savePath || item.getSavePath(),
+      mimeType: item.getMimeType(),
+      receivedBytes: item.getReceivedBytes(),
+      totalBytes: item.getTotalBytes(),
+      state: 'progressing',
+      startedAt: new Date().toISOString(),
+    };
+    this.downloads = [entry, ...this.downloads].slice(0, 100);
+    this.emitState();
+
+    item.on('updated', (_ev, state) => {
+      entry.savePath = item.getSavePath() || entry.savePath;
+      entry.receivedBytes = item.getReceivedBytes();
+      entry.totalBytes = item.getTotalBytes();
+      entry.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+      this.emitState();
+    });
+    item.once('done', (_ev, state) => {
+      entry.savePath = item.getSavePath() || entry.savePath;
+      entry.receivedBytes = item.getReceivedBytes();
+      entry.totalBytes = item.getTotalBytes();
+      entry.state = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'interrupted';
+      if (state === 'completed' && this.recording.active && !this.recording.paused) {
+        const stepId = `r${++this.recordingStepSeq}`;
+        this.appendRecordedStep({
+          id: stepId,
+          action: 'wait_download',
+          intent: `等待下载文件「${entry.filename}」`,
+          expect_download: 'downloaded_file',
+        });
+        const recTab = (this.recording.tabId ? this.tabs.get(this.recording.tabId) : null) ?? this.getActiveTab();
+        if (recTab) {
+          void this.captureRecordedStepSnapshot(recTab, stepId);
+        }
+      }
+      this.emitState();
+    });
+  }
+
+  private createOverlayView(hashRoute: string, initialBounds?: BrowserOverlayBounds): WebContentsView {
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    view.setBackgroundColor('#00000000');
+    if (initialBounds) {
+      view.setBounds(this.roundBounds(initialBounds));
+    }
+    view.setVisible(false);
+    view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    void view.webContents.loadURL(this.getOverlayPageUrl(hashRoute));
+    return view;
+  }
+
+  private ensureOverlayViewsAttached(win: BrowserWindow): void {
+    if (!this.composerView) {
+      this.composerView = this.createOverlayView('/browser-overlay/composer');
+    }
+    if (!this.popoverView) {
+      const popoverView = this.createOverlayView('/browser-overlay/popover', this.getFullContentBounds(win));
+      popoverView.webContents.once('did-finish-load', () => {
+        if (this.popover !== null) {
+          this.emitState();
+        }
+      });
+      this.popoverView = popoverView;
+    }
+    const children = win.contentView.children;
+    if (!children.includes(this.composerView)) {
+      win.contentView.addChildView(this.composerView);
+    }
+    if (!children.includes(this.popoverView)) {
+      win.contentView.addChildView(this.popoverView);
+    }
+  }
+
+  private bringChildToFront(win: BrowserWindow, child: WebContentsView): void {
+    const children = win.contentView.children;
+    if (children[children.length - 1] === child) return;
+    if (children.includes(child)) {
+      win.contentView.removeChildView(child);
+    }
+    win.contentView.addChildView(child);
+  }
+
+  private syncZOrderAndVisibility(): void {
+    const win = this.getMainWindow();
+    if (!win || win.isDestroyed()) return;
+
+    const activeTab = this.getActiveTab();
+    const shouldShowPage =
+      this.hostVisible &&
+      !this.modalOccluded &&
+      !this.modalPanel &&
+      Boolean(activeTab) &&
+      !activeTab!.isBlank &&
+      this.pageBounds.width > 10 &&
+      this.pageBounds.height > 10;
+
+    let attachedNewPage = false;
+    for (const tab of this.tabs.values()) {
+      const isCurrent = tab.id === activeTab?.id && shouldShowPage;
+      if (isCurrent) {
+        if (!win.contentView.children.includes(tab.view)) {
+          win.contentView.addChildView(tab.view);
+          attachedNewPage = true;
+        }
+        tab.view.setBounds(this.roundBounds(this.pageBounds));
+        tab.view.setVisible(true);
+        if (tab.backgroundViewportEmulated && tab.devicePreset === 'desktop') {
+          tab.backgroundViewportEmulated = false;
+          if (!tab.deviceEmulationActive && !tab.view.webContents.isDestroyed()) {
+            void this.cdp.clearLogicalViewport(tab.view.webContents);
+          }
+        }
+      } else {
+        tab.view.setVisible(false);
+      }
+    }
+
+    if (this.hostVisible) {
+      this.ensureOverlayViewsAttached(win);
+    }
+
+    // Ensure strict Z-order: pageView (bottom) -> composerView (middle) -> popoverView (top).
+    if (this.composerView) {
+      if (attachedNewPage) {
+        this.bringChildToFront(win, this.composerView);
+      }
+      const showComposer =
+        this.hostVisible &&
+        !this.modalOccluded &&
+        !this.modalPanel &&
+        !this.recording.active &&
+        this.composer.visible &&
+        Boolean(activeTab) &&
+        !activeTab!.isBlank &&
+        this.pageBounds.width > 200 &&
+        this.pageBounds.height > 120;
+      if (showComposer) {
+        this.composerView.setBounds(this.computeClampedComposerBounds());
+        this.composerView.setVisible(true);
+      } else {
+        this.composerView.setVisible(false);
+      }
+    }
+
+    if (this.popoverView) {
+      if (attachedNewPage || this.popover !== null) {
+        this.bringChildToFront(win, this.popoverView);
+      }
+      const showPopover = this.hostVisible && !this.modalOccluded && !this.modalPanel && this.popover !== null;
+      if (showPopover) {
+        if (this.popover === 'find' || this.popover === 'omnibox') {
+          this.popoverView.setBounds(this.roundBounds(this.popoverBounds));
+        } else {
+          this.popoverView.setBounds(this.getFullContentBounds(win));
+        }
+        this.popoverView.setVisible(true);
+      } else {
+        if (this.hostVisible) {
+          this.popoverView.setBounds(this.getFullContentBounds(win));
+        }
+        this.popoverView.setVisible(false);
+      }
+    }
+  }
+
+  private getFullContentBounds(win: BrowserWindow): BrowserOverlayBounds {
+    const content = win.getContentBounds();
+    return {
+      x: 0,
+      y: 0,
+      width: Math.max(0, content.width),
+      height: Math.max(0, content.height),
+    };
+  }
+
+  private roundBounds(b: BrowserOverlayBounds): BrowserOverlayBounds {
+    return {
+      x: Math.max(0, Math.round(b.x)),
+      y: Math.max(0, Math.round(b.y)),
+      width: Math.max(0, Math.round(b.width)),
+      height: Math.max(0, Math.round(b.height)),
+    };
+  }
+
+  private computeClampedComposerBounds(): BrowserOverlayBounds {
+    const padX = 8;
+    const isCardExpanded = this.composer.expanded || Boolean(this.recording.draftPlaybook);
+    const maxWidth = Math.max(320, this.pageBounds.width - padX * 2);
+    const desiredWidth = Math.min(isCardExpanded ? 704 : 644, maxWidth);
+    const maxHeight = Math.max(96, Math.round(this.pageBounds.height * (isCardExpanded ? 0.78 : 0.42)));
+    const desiredHeight = Math.min(
+      Math.max(96, this.composerBounds.height || (isCardExpanded ? 420 : 96)),
+      maxHeight,
+    );
+    const x = this.pageBounds.x + Math.round((this.pageBounds.width - desiredWidth) / 2);
+    const y = Math.max(this.pageBounds.y + 8, this.pageBounds.y + this.pageBounds.height - desiredHeight);
+    return this.roundBounds({ x, y, width: desiredWidth, height: desiredHeight });
+  }
+
+  getActiveTab(): ManagedTab | null {
+    if (this.activeTabId && this.tabs.has(this.activeTabId)) {
+      return this.tabs.get(this.activeTabId)!;
+    }
+    const firstId = this.tabOrder[0];
+    return firstId ? (this.tabs.get(firstId) ?? null) : null;
+  }
+
+  private persistSessionTabsNow(): void {
+    if (this.persistTabsTimer) {
+      clearTimeout(this.persistTabsTimer);
+      this.persistTabsTimer = null;
+    }
+    const nonBlankTabs = this.tabOrder
+      .map((id) => this.tabs.get(id))
+      .filter((t): t is ManagedTab => Boolean(t && !t.isBlank && t.url && t.url !== 'about:blank'));
+    const activeNonBlankIdx = nonBlankTabs.findIndex((t) => t.id === this.activeTabId);
+    this.vault.saveSessionTabs({
+      tabs: nonBlankTabs.map((t) => ({
+        url: t.url,
+        title: t.title,
+        ...(t.faviconUrl ? { faviconUrl: t.faviconUrl } : {}),
+      })),
+      activeIndex: activeNonBlankIdx >= 0 ? activeNonBlankIdx : 0,
+    });
+  }
+
+  private persistSessionTabsSoon(): void {
+    if (this.persistTabsTimer) clearTimeout(this.persistTabsTimer);
+    this.persistTabsTimer = setTimeout(() => {
+      this.persistTabsTimer = null;
+      this.persistSessionTabsNow();
+    }, 300);
+  }
+
+  private ensureInitialTab(): ManagedTab {
+    const existing = this.getActiveTab();
+    if (existing) return existing;
+
+    if (!this.sessionTabsRestored) {
+      this.sessionTabsRestored = true;
+      const saved = this.vault.getSessionTabs();
+      if (saved.tabs.length > 0) {
+        const created: ManagedTab[] = [];
+        for (let i = 0; i < saved.tabs.length; i += 1) {
+          const entry = saved.tabs[i]!;
+          const isActive = i === saved.activeIndex;
+          created.push(
+            this.createTabInternal(entry.url, isActive, {
+              lazyLoad: !isActive,
+              initialTitle: entry.title,
+              initialFaviconUrl: entry.faviconUrl,
+              skipPersist: true,
+            }),
+          );
+        }
+        const active = created[saved.activeIndex] ?? created[0]!;
+        this.activeTabId = active.id;
+        this.syncZOrderAndVisibility();
+        this.emitState();
+        return active;
+      }
+    }
+
+    const homeUrl = this.vault.getSettings().homeUrl;
+    return this.createTabInternal(homeUrl || undefined, true);
+  }
+
+  private createTabInternal(
+    rawUrl?: string,
+    activate = true,
+    opts?: { lazyLoad?: boolean; initialTitle?: string; initialFaviconUrl?: string; skipPersist?: boolean },
+  ): ManagedTab {
+    const ses = this.ensureGuestSession();
+    const view = new WebContentsView({
+      webPreferences: {
+        session: ses,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+      },
+    });
+    view.setVisible(false);
+
+    const id = `tab_${randomUUID().slice(0, 10)}`;
+    const hasUrl = Boolean(rawUrl?.trim() && rawUrl.trim() !== 'about:blank');
+    const url = hasUrl ? normalizeNavigableUrl(rawUrl!) : 'about:blank';
+    const lazyLoad = Boolean(opts?.lazyLoad && hasUrl);
+
+    const tab: ManagedTab = {
+      id,
+      view,
+      title: opts?.initialTitle?.trim() || (hasUrl ? displayHostForUrl(url) : '新标签页'),
+      url,
+      ...(opts?.initialFaviconUrl ? { faviconUrl: opts.initialFaviconUrl } : {}),
+      isLoading: hasUrl && !lazyLoad,
+      zoomFactor: 1,
+      devicePreset: this.vault.getSettings().defaultDevicePreset,
+      deviceEmulationActive: false,
+      isBlank: !hasUrl,
+      ...(lazyLoad ? { pendingLoadUrl: url } : {}),
+      createdAt: Date.now(),
+      refMap: new Map(),
+    };
+
+    const wc = view.webContents;
+    const keepAwake = this.activeCapabilityOps > 0 || this.agentActivity.status === 'running';
+    if (typeof wc.setBackgroundThrottling === 'function') {
+      wc.setBackgroundThrottling(!keepAwake);
+    }
+    wc.setWindowOpenHandler(({ url: nextUrl }) => {
+      if (nextUrl && (nextUrl.startsWith('http://') || nextUrl.startsWith('https://'))) {
+        const opened = this.openOrReuseRecentTab(nextUrl, true);
+        if (this.pendingActPopupCapture) {
+          this.pendingActPopupCapture.openedTab = opened;
+        }
+      }
+      return { action: 'deny' };
+    });
+
+    wc.on('did-start-loading', () => {
+      tab.isLoading = true;
+      this.emitState();
+    });
+    wc.on('did-stop-loading', () => {
+      tab.isLoading = false;
+      this.syncTabMetadata(tab);
+      void this.syncOverlayForTab(tab);
+      if (this.pendingNavSnapshotStepId && this.recording.active && tab.id === this.recording.tabId) {
+        const pendingId = this.pendingNavSnapshotStepId;
+        this.pendingNavSnapshotStepId = null;
+        if (this.pendingNavSnapshotTimer) {
+          clearTimeout(this.pendingNavSnapshotTimer);
+          this.pendingNavSnapshotTimer = null;
+        }
+        void this.captureRecordedStepSnapshot(tab, pendingId);
+      }
+      this.emitState();
+    });
+    wc.on('did-navigate', (_ev, nextUrl) => {
+      tab.pendingLoadUrl = undefined;
+      tab.url = nextUrl;
+      tab.isBlank = !nextUrl || nextUrl === 'about:blank';
+      tab.refMap.clear();
+      this.overlay.invalidate(wc);
+      this.syncTabMetadata(tab);
+      if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
+      if (this.recording.active && !this.recording.paused && tab.id === this.recording.tabId && !tab.isBlank) {
+        const last = this.recording.steps[this.recording.steps.length - 1];
+        if (nextUrl !== this.recording.startUrl && !(last?.action === 'navigate' && last.url === nextUrl)) {
+          const stepId = `r${++this.recordingStepSeq}`;
+          this.appendRecordedStep({
+            id: stepId,
+            action: 'navigate',
+            url: nextUrl,
+            intent: `跳转到 ${displayHostForUrl(nextUrl)}`,
+            on_login_required: 'handover',
+          });
+          this.scheduleNavSnapshotCapture(tab, stepId);
+        }
+      }
+      this.persistSessionTabsSoon();
+      this.checkHandoverUrlAdvance(tab);
+      this.syncZOrderAndVisibility();
+      this.emitState();
+    });
+    wc.on('did-navigate-in-page', (_ev, nextUrl) => {
+      tab.pendingLoadUrl = undefined;
+      tab.url = nextUrl;
+      tab.refMap.clear();
+      this.syncTabMetadata(tab);
+      if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
+      if (this.recording.active && !this.recording.paused && tab.id === this.recording.tabId && !tab.isBlank) {
+        const last = this.recording.steps[this.recording.steps.length - 1];
+        if (nextUrl !== this.recording.startUrl && !(last?.action === 'navigate' && last.url === nextUrl)) {
+          const stepId = `r${++this.recordingStepSeq}`;
+          this.appendRecordedStep({
+            id: stepId,
+            action: 'navigate',
+            url: nextUrl,
+            intent: `跳转到 ${displayHostForUrl(nextUrl)}`,
+            on_login_required: 'handover',
+          });
+          this.scheduleNavSnapshotCapture(tab, stepId);
+        }
+      }
+      this.persistSessionTabsSoon();
+      this.checkHandoverUrlAdvance(tab);
+      this.emitState();
+    });
+    wc.on('page-title-updated', (_ev, title) => {
+      if (title?.trim()) {
+        tab.title = title.trim();
+        if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
+        this.persistSessionTabsSoon();
+        this.emitState();
+      }
+    });
+    wc.on('page-favicon-updated', (_ev, favicons) => {
+      if (Array.isArray(favicons) && favicons[0]) {
+        tab.faviconUrl = favicons[0];
+        if (!tab.isBlank) this.vault.updateFavicon(tab.url, favicons[0]);
+        this.persistSessionTabsSoon();
+        this.emitState();
+      }
+    });
+    wc.on('found-in-page', (_ev, result) => {
+      if (tab.id !== this.activeTabId) return;
+      this.findInPage = {
+        ...this.findInPage,
+        activeMatchOrdinal: result.activeMatchOrdinal,
+        matches: result.matches,
+      };
+      this.emitState();
+    });
+    wc.on('focus', () => {
+      if (this.popover !== null || this.omnibox !== null) {
+        this.popover = null;
+        this.popoverAnchor = null;
+        this.omnibox = null;
+        this.syncZOrderAndVisibility();
+        this.emitState();
+      }
+    });
+
+    this.tabs.set(id, tab);
+    this.tabOrder.push(id);
+    if (activate || !this.activeTabId) {
+      this.activeTabId = id;
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+    }
+
+    if (hasUrl && !lazyLoad) {
+      void wc.loadURL(url).catch(() => undefined);
+    }
+    if (tab.devicePreset !== 'desktop') {
+      wc.once('dom-ready', () => {
+        if (!wc.isDestroyed()) {
+          this.applyDevicePresetToTab(tab, tab.devicePreset);
+        }
+      });
+    }
+    if (!opts?.skipPersist) {
+      this.persistSessionTabsSoon();
+      this.syncZOrderAndVisibility();
+      this.emitState();
+    }
+    return tab;
+  }
+
+  private syncTabMetadata(tab: ManagedTab): void {
+    if (tab.view.webContents.isDestroyed()) return;
+    const currentUrl = tab.view.webContents.getURL();
+    if (currentUrl) {
+      tab.url = currentUrl;
+      tab.isBlank = currentUrl === 'about:blank';
+    }
+    const currentTitle = tab.view.webContents.getTitle();
+    if (currentTitle?.trim()) {
+      tab.title = currentTitle.trim();
+    } else if (!tab.isBlank) {
+      tab.title = displayHostForUrl(tab.url) || '加载中...';
+    } else {
+      tab.title = '新标签页';
+    }
+  }
+
+  private handleOverlayEvent(tab: ManagedTab, event: OverlayHostEvent): void {
+    if (event.type === 'annotation.selected') {
+      void this.recordAnnotationSelectionFromOverlay(tab, event.selection);
+      return;
+    }
+    if (event.type === 'annotation.focus') {
+      const target = this.annotations.find((item) => item.id === event.id && item.tabId === tab.id);
+      if (!target) return;
+      if (event.rect) target.rect = { ...event.rect };
+      target.anchor = { ...event.anchor };
+      if (this.popover === 'annotation-comment' && this.activeAnnotationId === target.id) {
+        this.closePopover();
+        return;
+      }
+      this.openAnnotationCommentPopover(target);
+      return;
+    }
+    if (event.type === 'annotation.rects') {
+      let dirty = false;
+      for (const entry of event.rects) {
+        const target = this.annotations.find((item) => item.id === entry.id && item.tabId === tab.id);
+        if (!target) continue;
+        target.rect = { ...entry.rect };
+        if (entry.anchor) target.anchor = { ...entry.anchor };
+        target.visible = entry.visible;
+        dirty = true;
+        if (this.popover === 'annotation-comment' && this.activeAnnotationId === target.id) {
+          this.popoverAnchor = this.annotationPinWindowAnchor(target);
+        }
+      }
+      if (dirty) this.emitState();
+      return;
+    }
+    if (event.type === 'annotation.clear') {
+      this.clearAnnotations();
+      return;
+    }
+    if (event.type === 'annotation.exit') {
+      this.toggleAnnotationMode(false);
+      return;
+    }
+    if (event.type === 'recording.action') {
+      this.handleRecordedOverlayAction(tab, event);
+      return;
+    }
+    if (event.type === 'credentials.submitted') {
+      if (!this.vault.getSettings().autoPromptSavePassword) return;
+      const normalized = normalizeHttpOrigin(event.url);
+      if (!normalized || !event.password) return;
+      this.pendingSaveSecret = {
+        id: `save_${randomUUID().slice(0, 8)}`,
+        tabId: tab.id,
+        origin: normalized.origin,
+        url: normalized.url,
+        label: tab.title || normalized.host,
+        username: event.username,
+        password: event.password,
+      };
+      this.emitState();
+    }
+  }
+
+  private annotationPinWindowAnchor(annotation: BrowserElementAnnotation): BrowserOverlayBounds {
+    const anchorX =
+      annotation.anchor?.x ??
+      annotation.rect.x + Math.min(28, Math.round(annotation.rect.width * 0.25));
+    const anchorY =
+      annotation.anchor?.y ??
+      annotation.rect.y + Math.min(24, Math.round(annotation.rect.height * 0.35));
+    return this.roundBounds({
+      x: this.pageBounds.x + anchorX,
+      y: this.pageBounds.y + anchorY,
+      width: 1,
+      height: 1,
+    });
+  }
+
+  private openAnnotationCommentPopover(annotation: BrowserElementAnnotation): void {
+    this.activeAnnotationId = annotation.id;
+    this.popover = 'annotation-comment';
+    this.omnibox = null;
+    this.popoverAnchor = this.annotationPinWindowAnchor(annotation);
+    this.syncZOrderAndVisibility();
+    void this.syncOverlayForTab(this.getActiveTab());
+    if (this.popoverView && !this.popoverView.webContents.isDestroyed()) {
+      this.popoverView.webContents.focus();
+    }
+    this.emitState();
+  }
+
+  private async recordAnnotationSelectionFromOverlay(
+    tab: ManagedTab,
+    selection: Extract<OverlayHostEvent, { type: 'annotation.selected' }>['selection'],
+  ): Promise<void> {
+    const wc = tab.view.webContents;
+    const id = `ann_${randomUUID().slice(0, 10)}`;
+    const index = this.annotations.length + 1;
+    const annotation = this.overlay.buildAnnotationFromSelection(selection, {
+      id,
+      index,
+      tabId: tab.id,
+      url: tab.url,
+      pageTitle: tab.title,
+    });
+    this.annotations = [...this.annotations, annotation];
+    this.composer.visible = true;
+    // Immediately pop open the shared frosted voice comment pill next to the pin (zero screenshot lag)
+    this.openAnnotationCommentPopover(annotation);
+
+    // Enrich with backendNodeId & cropped region screenshot asynchronously in the background
+    void (async () => {
+      try {
+        const backendNodeId = annotation.cssSelector
+          ? await this.overlay.resolveBackendNodeForSelector(wc, annotation.cssSelector)
+          : undefined;
+        let cropDataUrl: string | undefined;
+        try {
+          const shot = await this.cdp.captureScreenshot(wc, {
+            clip: {
+              x: Math.max(0, annotation.rect.x - 8),
+              y: Math.max(0, annotation.rect.y - 8),
+              width: Math.min(800, Math.max(24, annotation.rect.width + 16)),
+              height: Math.min(600, Math.max(24, annotation.rect.height + 16)),
+            },
+          });
+          cropDataUrl = `data:${shot.mimeType};base64,${shot.data}`;
+        } catch {
+          cropDataUrl = undefined;
+        }
+        const existing = this.annotations.find((item) => item.id === id);
+        if (!existing) return;
+        if (backendNodeId !== undefined) existing.backendNodeId = backendNodeId;
+        if (cropDataUrl) existing.cropDataUrl = cropDataUrl;
+      } catch {
+        // Non-fatal metadata enrichment failure
+      }
+    })();
+  }
+
+  private async syncOverlayForTab(tab: ManagedTab | null): Promise<void> {
+    if (!tab || tab.isBlank || tab.view.webContents.isDestroyed()) return;
+    await this.overlay.syncState(
+      tab.view.webContents,
+      {
+        mode: this.mode,
+        glowPreset: this.vault.getSettings().glowPreset,
+        glowWaveSeq: this.glowWaveSeq,
+        annotations: this.annotations
+          .filter((item) => item.tabId === tab.id)
+          .map((item) => ({
+            id: item.id,
+            index: item.index,
+            mode: item.mode === 'region' ? 'region' : 'element',
+            selector: item.cssSelector,
+            label: item.label || item.axName || item.cssSelector || '选区',
+            comment: item.comment,
+            rect: item.rect,
+            ...(item.anchor ? { anchor: item.anchor } : {}),
+          })),
+        activeAnnotationId: this.activeAnnotationId,
+        annotationsHidden: this.annotationsHidden,
+        agentActivity: this.agentActivity,
+        handover: this.handover && this.handover.tabId === tab.id ? this.handover : null,
+        recording: this.recording.active
+          ? {
+              active: this.recording.active,
+              paused: this.recording.paused,
+              stepCount: this.recording.steps.length,
+            }
+          : undefined,
+      },
+      (event) => this.handleOverlayEvent(tab, event),
+    );
+  }
+
+  private checkHandoverUrlAdvance(tab: ManagedTab): void {
+    const waiter = this.handoverWaiter;
+    if (!waiter || waiter.tabId !== tab.id || !waiter.waitForUrlChange) return;
+    if (tab.url && tab.url !== waiter.initialUrl && !/(login|signin|passport|oauth|auth)/i.test(tab.url)) {
+      this.resumeHandover('url_changed');
+    }
+  }
+
+  // ---- UI & Window IPC APIs ----
+
+  getState(): BrowserWorkStateSnapshot {
+    this.ensureInitialTab();
+    const activeTab = this.getActiveTab();
+    const activeOriginCredentials =
+      activeTab && !activeTab.isBlank ? this.vault.matchCredentialsForUrl(activeTab.url) : [];
+
+    const tabs: BrowserTabSnapshot[] = this.tabOrder
+      .map((id) => this.tabs.get(id))
+      .filter((tab): tab is ManagedTab => Boolean(tab))
+      .map((tab) => {
+        const wc = tab.view.webContents;
+        const alive = !wc.isDestroyed();
+        return {
+          id: tab.id,
+          title: tab.title,
+          url: tab.url,
+          displayHost: displayHostForUrl(tab.url),
+          ...(tab.faviconUrl ? { faviconUrl: tab.faviconUrl } : {}),
+          isLoading: tab.isLoading,
+          canGoBack: alive ? wc.navigationHistory.canGoBack() : false,
+          canGoForward: alive ? wc.navigationHistory.canGoForward() : false,
+          zoomFactor: tab.zoomFactor,
+          devicePreset: tab.devicePreset,
+          active: tab.id === activeTab?.id,
+          isBlank: tab.isBlank,
+        };
+      });
+
+    return {
+      mode: this.mode,
+      tabs,
+      activeTabId: activeTab?.id ?? null,
+      annotations: [...this.annotations],
+      activeAnnotationId: this.activeAnnotationId,
+      annotationsHidden: this.annotationsHidden,
+      bookmarks: this.vault.listBookmarks(),
+      credentialsCount: this.vault.listCredentials().length,
+      activeOriginCredentials,
+      pendingSavePrompt: this.pendingSaveSecret
+        ? {
+            id: this.pendingSaveSecret.id,
+            tabId: this.pendingSaveSecret.tabId,
+            origin: this.pendingSaveSecret.origin,
+            url: this.pendingSaveSecret.url,
+            label: this.pendingSaveSecret.label,
+            username: this.pendingSaveSecret.username,
+          }
+        : null,
+      handover: this.handover ? { ...this.handover } : null,
+      agentActivity: { ...this.agentActivity },
+      recording: {
+        ...this.recording,
+        steps: [...this.recording.steps],
+        snapshots: { ...this.recording.snapshots },
+      },
+      playbooks: this.playbookStore.listSummaries(),
+      pendingPlaybookHealUpdate: this.pendingPlaybookHealUpdate
+        ? {
+            ...this.pendingPlaybookHealUpdate,
+            changes: [...this.pendingPlaybookHealUpdate.changes],
+          }
+        : null,
+      composer: { ...this.composer },
+      popover: this.popover,
+      popoverAnchor: this.popoverAnchor ? { ...this.popoverAnchor } : null,
+      omnibox: this.omnibox
+        ? {
+            query: this.omnibox.query,
+            activeIndex: this.omnibox.activeIndex,
+            suggestions: this.omnibox.suggestions.map((s) => ({ ...s })),
+          }
+        : null,
+      modalPanel: this.modalPanel,
+      findInPage: { ...this.findInPage },
+      downloads: [...this.downloads],
+      settings: this.vault.getSettings(),
+      pagePlaceholderDataUrl: this.pagePlaceholderDataUrl,
+    };
+  }
+
+  private emitState(): void {
+    const snapshot = this.getState();
+    this.onStateChanged(snapshot);
+    this.broadcastHostEvent({ type: 'browser_work.changed', state: snapshot });
+  }
+
+  broadcastHostEvent(event: unknown): void {
+    for (const view of [this.composerView, this.popoverView]) {
+      if (view && !view.webContents.isDestroyed()) {
+        view.webContents.send('seed:event', event);
+      }
+    }
+  }
+
+  setHostVisibility(visible: boolean): void {
+    this.hostVisible = visible;
+    if (visible) this.ensureInitialTab();
+    if (!visible) {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+      this.activeAnnotationId = null;
+    }
+    this.syncZOrderAndVisibility();
+    if (visible && this.pendingPreviewWaveOnModalClose) {
+      this.pendingPreviewWaveOnModalClose = false;
+      setTimeout(() => {
+        if (!this.hostVisible) return;
+        this.glowWaveSeq += 1;
+        void this.syncOverlayForTab(this.getActiveTab());
+        this.emitState();
+      }, 160);
+    }
+    this.emitState();
+  }
+
+  syncPageBounds(bounds: BrowserOverlayBounds): void {
+    this.pageBounds = bounds;
+    this.syncZOrderAndVisibility();
+  }
+
+  syncComposerBounds(bounds: BrowserOverlayBounds, visible?: boolean): void {
+    this.composerBounds = bounds;
+    if (typeof visible === 'boolean') this.composer.visible = visible;
+    this.syncZOrderAndVisibility();
+  }
+
+  async setModalOcclusion(occluded: boolean): Promise<void> {
+    if (this.modalOccluded === occluded) return;
+    if (occluded) {
+      await this.capturePlaceholderBeforeHide();
+    } else if (!this.modalPanel) {
+      this.pagePlaceholderDataUrl = null;
+    }
+    this.modalOccluded = occluded;
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.syncZOrderAndVisibility();
+    this.emitState();
+  }
+
+  async setModalPanel(panel: BrowserWorkModalPanel): Promise<void> {
+    if (panel && !this.modalPanel && !this.modalOccluded) {
+      await this.capturePlaceholderBeforeHide();
+    } else if (!panel && !this.modalOccluded) {
+      this.pagePlaceholderDataUrl = null;
+    }
+    this.modalPanel = panel;
+    if (panel) {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+    }
+    this.syncZOrderAndVisibility();
+    if (!panel && this.pendingPreviewWaveOnModalClose) {
+      this.pendingPreviewWaveOnModalClose = false;
+      this.glowWaveSeq += 1;
+      void this.syncOverlayForTab(this.getActiveTab());
+    }
+    this.emitState();
+  }
+
+  private async capturePlaceholderBeforeHide(): Promise<void> {
+    const active = this.getActiveTab();
+    if (!active || active.isBlank || active.view.webContents.isDestroyed()) {
+      this.pagePlaceholderDataUrl = null;
+      return;
+    }
+    try {
+      const img = await active.view.webContents.capturePage();
+      this.pagePlaceholderDataUrl = img.toDataURL();
+    } catch {
+      this.pagePlaceholderDataUrl = null;
+    }
+  }
+
+  openPopover(kind: BrowserPopoverKind, anchorBounds?: BrowserOverlayBounds): void {
+    if (kind === null || this.popover === kind) {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+      this.activeAnnotationId = null;
+    } else {
+      this.popover = kind;
+      if (kind !== 'omnibox') {
+        this.omnibox = null;
+      }
+      if (kind !== 'annotation-comment') {
+        this.activeAnnotationId = null;
+      }
+      if (kind === 'find') {
+        this.popoverAnchor = null;
+        if (anchorBounds) {
+          this.popoverBounds = this.clampPopoverBounds(anchorBounds);
+        } else {
+          const win = this.getMainWindow();
+          const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+          this.popoverBounds = this.clampPopoverBounds({
+            x: Math.max(16, content.width - 360),
+            y: 88,
+            width: 344,
+            height: 72,
+          });
+        }
+      } else if ((kind === 'composer-options' || kind === 'annotations-preview') && anchorBounds) {
+        const comp = this.computeClampedComposerBounds();
+        this.popoverAnchor = this.roundBounds({
+          x: comp.x + anchorBounds.x,
+          y: comp.y + anchorBounds.y,
+          width: anchorBounds.width,
+          height: anchorBounds.height,
+        });
+      } else {
+        this.popoverAnchor = anchorBounds ? this.roundBounds(anchorBounds) : null;
+      }
+    }
+    this.syncZOrderAndVisibility();
+    if (
+      this.popover &&
+      this.popover !== 'omnibox' &&
+      this.popoverView &&
+      !this.popoverView.webContents.isDestroyed()
+    ) {
+      this.popoverView.webContents.focus();
+    }
+    this.emitState();
+  }
+
+  getOmniboxSuggestions(query?: string, limit = 8): BrowserOmniboxSuggestion[] {
+    return this.vault.getOmniboxSuggestions(query, limit);
+  }
+
+  syncOmnibox(input: {
+    open: boolean;
+    query?: string;
+    activeIndex?: number;
+    anchorBounds?: BrowserOverlayBounds;
+  }): BrowserOmniboxSuggestion[] {
+    if (!input.open) {
+      this.omnibox = null;
+      if (this.popover === 'omnibox') {
+        this.popover = null;
+        this.popoverAnchor = null;
+        this.syncZOrderAndVisibility();
+      }
+      this.emitState();
+      return [];
+    }
+
+    const query = input.query ?? '';
+    const suggestions = this.vault.getOmniboxSuggestions(query, 8);
+    if (suggestions.length === 0) {
+      this.omnibox = null;
+      if (this.popover === 'omnibox') {
+        this.popover = null;
+        this.popoverAnchor = null;
+        this.syncZOrderAndVisibility();
+      }
+      this.emitState();
+      return [];
+    }
+
+    const activeIndex =
+      typeof input.activeIndex === 'number'
+        ? Math.max(-1, Math.min(suggestions.length - 1, input.activeIndex))
+        : -1;
+    this.omnibox = { query, activeIndex, suggestions };
+    this.popover = 'omnibox';
+    if (input.anchorBounds) {
+      this.popoverAnchor = this.roundBounds(input.anchorBounds);
+      const win = this.getMainWindow();
+      const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+      const padX = 16;
+      const padTop = 4;
+      const padBottom = 24;
+      const topY = input.anchorBounds.y + input.anchorBounds.height + 2;
+      const maxCardHeight = Math.max(108, content.height - topY - padTop - padBottom - 8);
+      const cardHeight = Math.min(suggestions.length * 36 + 14, maxCardHeight);
+      this.popoverBounds = this.clampPopoverBounds({
+        x: input.anchorBounds.x - padX,
+        y: topY,
+        width: input.anchorBounds.width + padX * 2,
+        height: cardHeight + padTop + padBottom,
+      });
+    }
+    this.syncZOrderAndVisibility();
+    this.emitState();
+    return suggestions;
+  }
+
+  private clampPopoverBounds(desired: BrowserOverlayBounds): BrowserOverlayBounds {
+    const win = this.getMainWindow();
+    const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+    const width = Math.min(desired.width, Math.max(200, content.width - 8));
+    const height = Math.min(desired.height, Math.max(120, content.height - 24));
+    const x = Math.max(4, Math.min(content.width - width - 4, desired.x));
+    const y = Math.max(20, Math.min(content.height - height - 4, desired.y));
+    return { x, y, width, height };
+  }
+
+  closePopover(): void {
+    if (
+      this.popover === null &&
+      this.popoverAnchor === null &&
+      this.omnibox === null &&
+      this.activeAnnotationId === null
+    ) {
+      return;
+    }
+    const hadActiveAnnotation = this.activeAnnotationId !== null;
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.activeAnnotationId = null;
+    this.syncZOrderAndVisibility();
+    if (hadActiveAnnotation) {
+      void this.syncOverlayForTab(this.getActiveTab());
+    }
+    this.emitState();
+  }
+
+  createTab(url?: string, activate = true): BrowserTabSnapshot {
+    const tab = this.createTabInternal(url, activate);
+    return this.getState().tabs.find((item) => item.id === tab.id)!;
+  }
+
+  switchTab(tabId: string): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
+    this.activeTabId = tabId;
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.activeAnnotationId = null;
+    if (tab.pendingLoadUrl && !tab.view.webContents.isDestroyed()) {
+      const targetUrl = tab.pendingLoadUrl;
+      tab.pendingLoadUrl = undefined;
+      tab.isLoading = true;
+      void tab.view.webContents.loadURL(targetUrl).catch(() => undefined);
+    }
+    this.persistSessionTabsSoon();
+    this.stopFindInPage();
+    this.syncZOrderAndVisibility();
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+  }
+
+  closeTab(tabId: string): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.activeAnnotationId = null;
+    const win = this.getMainWindow();
+    if (win && !win.isDestroyed() && win.contentView.children.includes(tab.view)) {
+      win.contentView.removeChildView(tab.view);
+    }
+    if (!tab.view.webContents.isDestroyed()) {
+      tab.view.webContents.close();
+    }
+    this.tabs.delete(tabId);
+    const idx = this.tabOrder.indexOf(tabId);
+    this.tabOrder = this.tabOrder.filter((id) => id !== tabId);
+    this.annotations = this.annotations.filter((ann) => ann.tabId !== tabId);
+    if (this.activeTabId === tabId) {
+      this.activeTabId = this.tabOrder[Math.max(0, idx - 1)] ?? this.tabOrder[0] ?? null;
+    }
+    if (this.tabOrder.length === 0) {
+      this.persistSessionTabsNow();
+      this.createTabInternal(undefined, true);
+    } else {
+      const nextActive = this.getActiveTab();
+      if (nextActive?.pendingLoadUrl && !nextActive.view.webContents.isDestroyed()) {
+        const targetUrl = nextActive.pendingLoadUrl;
+        nextActive.pendingLoadUrl = undefined;
+        nextActive.isLoading = true;
+        void nextActive.view.webContents.loadURL(targetUrl).catch(() => undefined);
+      }
+      this.persistSessionTabsSoon();
+      this.syncZOrderAndVisibility();
+      this.emitState();
+    }
+  }
+
+  async navigate(input: { tabId?: string; url: string }): Promise<void> {
+    const tab = (input.tabId ? this.tabs.get(input.tabId) : this.getActiveTab()) ?? this.ensureInitialTab();
+    const targetUrl = normalizeNavigableUrl(input.url);
+    tab.pendingLoadUrl = undefined;
+    tab.url = targetUrl;
+    tab.isBlank = targetUrl === 'about:blank';
+    tab.isLoading = !tab.isBlank;
+    tab.title = tab.isBlank ? '新标签页' : displayHostForUrl(targetUrl);
+    this.activeTabId = tab.id;
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.activeAnnotationId = null;
+    this.persistSessionTabsSoon();
+    this.syncZOrderAndVisibility();
+    this.emitState();
+    if (!tab.isBlank) {
+      await tab.view.webContents.loadURL(targetUrl);
+    }
+  }
+
+  navAction(action: 'back' | 'forward' | 'reload' | 'stop', tabId?: string): void {
+    const tab = (tabId ? this.tabs.get(tabId) : this.getActiveTab()) ?? null;
+    if (!tab || tab.view.webContents.isDestroyed()) return;
+    if (this.popover === 'omnibox') {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+      this.syncZOrderAndVisibility();
+      this.emitState();
+    }
+    const wc = tab.view.webContents;
+    if (action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+    else if (action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+    else if (action === 'reload' && !tab.isBlank) wc.reload();
+    else if (action === 'stop') wc.stop();
+  }
+
+  setZoom(action: 'in' | 'out' | 'reset', tabId?: string): number {
+    const tab = (tabId ? this.tabs.get(tabId) : this.getActiveTab()) ?? null;
+    if (!tab || tab.view.webContents.isDestroyed()) return 1;
+    const next =
+      action === 'reset'
+        ? 1
+        : Math.max(0.5, Math.min(2.5, Number((tab.zoomFactor + (action === 'in' ? 0.1 : -0.1)).toFixed(2))));
+    tab.zoomFactor = next;
+    tab.view.webContents.setZoomFactor(next);
+    this.emitState();
+    return next;
+  }
+
+  setDevicePreset(preset: BrowserDevicePreset, tabId?: string): void {
+    const tab = (tabId ? this.tabs.get(tabId) : this.getActiveTab()) ?? null;
+    if (!tab) return;
+    this.applyDevicePresetToTab(tab, preset);
+    this.emitState();
+  }
+
+  private applyDevicePresetToTab(tab: ManagedTab, preset: BrowserDevicePreset): void {
+    tab.devicePreset = preset;
+    if (tab.view.webContents.isDestroyed()) return;
+    const cfg = DEVICE_PRESETS[preset];
+    if (!cfg) {
+      if (tab.deviceEmulationActive || tab.backgroundViewportEmulated) {
+        if (tab.deviceEmulationActive) {
+          tab.view.webContents.disableDeviceEmulation();
+        }
+        if (tab.backgroundViewportEmulated) {
+          void this.cdp.clearLogicalViewport(tab.view.webContents);
+        }
+        tab.deviceEmulationActive = false;
+        tab.backgroundViewportEmulated = false;
+      }
+    } else {
+      tab.backgroundViewportEmulated = false;
+      tab.view.webContents.enableDeviceEmulation({
+        screenPosition: cfg.screenPosition,
+        screenSize: cfg.screenSize,
+        viewPosition: { x: 0, y: 0 },
+        deviceScaleFactor: cfg.deviceScaleFactor,
+        viewSize: cfg.viewSize,
+        scale: 1,
+      });
+      tab.deviceEmulationActive = true;
+    }
+  }
+
+  findInPageQuery(query: string, forward = true): void {
+    const tab = this.getActiveTab();
+    if (!tab || tab.isBlank || tab.view.webContents.isDestroyed()) return;
+    const clean = query.trim();
+    this.findInPage = { ...this.findInPage, active: true, query: clean };
+    if (!clean) {
+      tab.view.webContents.stopFindInPage('clearSelection');
+      this.findInPage.matches = 0;
+      this.findInPage.activeMatchOrdinal = 0;
+    } else {
+      tab.view.webContents.findInPage(clean, { forward, findNext: true });
+    }
+    this.emitState();
+  }
+
+  stopFindInPage(): void {
+    const tab = this.getActiveTab();
+    if (tab && !tab.view.webContents.isDestroyed()) {
+      tab.view.webContents.stopFindInPage('clearSelection');
+    }
+    this.findInPage = { active: false, query: '', activeMatchOrdinal: 0, matches: 0 };
+    this.emitState();
+  }
+
+  printPage(tabId?: string): void {
+    const tab = (tabId ? this.tabs.get(tabId) : this.getActiveTab()) ?? null;
+    if (!tab || tab.isBlank || tab.view.webContents.isDestroyed()) return;
+    tab.view.webContents.print({ silent: false, printBackground: true });
+  }
+
+  async captureScreenshotToDisk(tabId?: string): Promise<{ dataUrl: string; savedPath?: string }> {
+    const tab = (tabId ? this.tabs.get(tabId) : this.getActiveTab()) ?? null;
+    if (!tab || tab.isBlank || tab.view.webContents.isDestroyed()) {
+      throw new Error('当前没有可截取的网页。');
+    }
+    const img = await tab.view.webContents.capturePage();
+    const pngBuffer = img.toPNG();
+    const dir = join(app.getPath('downloads'), 'MotusAI-Seed-Screenshots');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `screenshot-${Date.now()}.png`);
+    writeFileSync(file, pngBuffer);
+    return {
+      dataUrl: img.toDataURL(),
+      savedPath: file,
+    };
+  }
+
+  setComposerExpanded(expanded: boolean): void {
+    this.composer.expanded = expanded;
+    if (expanded) this.composer.visible = true;
+    this.syncZOrderAndVisibility();
+    if (expanded && this.composerView && !this.composerView.webContents.isDestroyed()) {
+      this.composerView.webContents.focus();
+    }
+    this.emitState();
+  }
+
+  updateComposerOptions(patch: BrowserComposerOptionsPatch): void {
+    if (patch.modelId !== undefined) {
+      this.composer.modelId = patch.modelId.trim();
+    }
+    if (patch.thinkingLevel !== undefined) {
+      this.composer.thinkingLevel = patch.thinkingLevel.trim();
+    }
+    if (patch.approvalMode !== undefined) {
+      this.composer.approvalMode = patch.approvalMode;
+    }
+    this.emitState();
+  }
+
+  setComposerSession(sessionId: string, runId?: string | null): void {
+    this.composer.activeSessionId = sessionId;
+    if (runId !== undefined) this.composer.activeRunId = runId;
+    this.emitState();
+  }
+
+  focusOverlay(target: 'page' | 'composer' | 'popover'): void {
+    if (target === 'composer' && this.composerView && !this.composerView.webContents.isDestroyed()) {
+      this.composerView.webContents.focus();
+    } else if (target === 'popover' && this.popoverView && !this.popoverView.webContents.isDestroyed()) {
+      this.popoverView.webContents.focus();
+    } else if (target === 'page') {
+      const tab = this.getActiveTab();
+      if (tab && !tab.isBlank && !tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.focus();
+      }
+    }
+  }
+
+  toggleAnnotationMode(active?: boolean): void {
+    if (this.mode === 'agent_driving' || this.mode === 'waiting_user' || this.mode === 'recording') {
+      return; // Strict mutual exclusion with agent driving / handover / recording.
+    }
+    const next = typeof active === 'boolean' ? active : this.mode !== 'annotating';
+    this.mode = next ? 'annotating' : 'idle';
+    if (next) {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+      this.activeAnnotationId = null;
+    } else if (this.popover === 'annotation-comment') {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.activeAnnotationId = null;
+    }
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.syncZOrderAndVisibility();
+    this.emitState();
+  }
+
+  // ---- "带我做一遍" Recording & YAML Playbook Engine ----
+
+  private appendRecordedStep(step: BrowserPlaybookStep): void {
+    this.recording = {
+      ...this.recording,
+      steps: [...this.recording.steps, step],
+    };
+  }
+
+  private scheduleNavSnapshotCapture(tab: ManagedTab, stepId: string): void {
+    this.pendingNavSnapshotStepId = stepId;
+    if (this.pendingNavSnapshotTimer) {
+      clearTimeout(this.pendingNavSnapshotTimer);
+    }
+    this.pendingNavSnapshotTimer = setTimeout(() => {
+      this.pendingNavSnapshotTimer = null;
+      if (this.pendingNavSnapshotStepId === stepId) {
+        this.pendingNavSnapshotStepId = null;
+        void this.captureRecordedStepSnapshot(tab, stepId);
+      }
+    }, 450);
+  }
+
+  private captureRecordedStepSnapshot(
+    tab: ManagedTab,
+    stepId: string,
+    meta?: {
+      rect?: BrowserPlaybookStepRect;
+      viewport?: { width: number; height: number };
+    },
+  ): Promise<void> {
+    if (!tab || tab.isBlank || tab.view.webContents.isDestroyed()) return Promise.resolve();
+    const task = (async () => {
+      try {
+        const img = await tab.view.webContents.capturePage();
+        if (img.isEmpty()) return;
+        const size = img.getSize();
+        const target = size.width > 640 ? img.resize({ width: 640, quality: 'good' }) : img;
+        const jpegBuf = target.toJPEG(74);
+        const dataUrl = `data:image/jpeg;base64,${jpegBuf.toString('base64')}`;
+        const stillValid =
+          (stepId === '__start__' && this.recording.active) ||
+          this.recording.steps.some((s) => s.id === stepId);
+        if (!stillValid) return;
+        const snapshot: BrowserPlaybookStepSnapshot = {
+          step_id: stepId,
+          data_url: dataUrl,
+          ...(meta?.rect ? { rect: meta.rect } : {}),
+          ...(meta?.viewport ? { viewport: meta.viewport } : {}),
+          captured_at: new Date().toISOString(),
+        };
+        this.recording = {
+          ...this.recording,
+          snapshots: {
+            ...this.recording.snapshots,
+            [stepId]: snapshot,
+          },
+        };
+        this.emitState();
+      } catch {
+        // Non-fatal: recording continues cleanly even if page screenshot fails transiently
+      }
+    })();
+    this.inFlightSnapshotCaptures.add(task);
+    void task.finally(() => {
+      this.inFlightSnapshotCaptures.delete(task);
+    });
+    return task;
+  }
+
+  private handleRecordedOverlayAction(
+    tab: ManagedTab,
+    event: Extract<OverlayHostEvent, { type: 'recording.action' }>,
+  ): void {
+    if (!this.recording.active || this.recording.paused) return;
+    this.recording.tabId = tab.id;
+
+    if (event.isPassword) {
+      const last = this.recording.steps[this.recording.steps.length - 1];
+      if (last?.action !== 'handover_login') {
+        const stepId = `r${++this.recordingStepSeq}`;
+        this.appendRecordedStep({
+          id: stepId,
+          action: 'handover_login',
+          intent: '遇到密码登录步骤，暂停等待人工登录或安全填充',
+        });
+        this.recording = {
+          ...this.recording,
+          snapshots: {
+            ...this.recording.snapshots,
+            [stepId]: {
+              step_id: stepId,
+              redacted_reason: 'password',
+              captured_at: new Date().toISOString(),
+            },
+          },
+        };
+        this.emitState();
+      }
+      return;
+    }
+
+    const label = (event.name || event.text || '').trim().slice(0, 48);
+    const locator = {
+      ...(event.role ? { role: event.role } : {}),
+      ...(event.name ? { name: event.name } : {}),
+      ...(event.text && event.text !== event.name ? { text: event.text } : {}),
+      ...(event.cssSelector ? { fallback_css: event.cssSelector } : {}),
+    };
+    const stepId = `r${++this.recordingStepSeq}`;
+
+    const intent =
+      event.action === 'click'
+        ? label
+          ? `点击「${label}」`
+          : '点击页面元素'
+        : event.action === 'fill'
+          ? label
+            ? `在「${label}」输入内容`
+            : '填写输入框'
+          : event.action === 'select'
+            ? label
+              ? `选择「${label}」下拉项`
+              : '选择下拉选项'
+            : `按下 ${event.key || 'Enter'} 键`;
+
+    // Live-coalesce duplicate change+blur fills and focus-click->fill on the exact same input field
+    // so the live PPT storyboard sidebar stays crisp without duplicate cards.
+    const prevStep = this.recording.steps[this.recording.steps.length - 1];
+    const sameField =
+      Boolean(prevStep && event.cssSelector && prevStep.locator?.fallback_css === event.cssSelector);
+    if (sameField && prevStep && (event.action === 'fill' || event.action === 'select')) {
+      if (prevStep.action === event.action && prevStep.value === event.value) {
+        return;
+      }
+      if (prevStep.action === event.action || (event.action === 'fill' && prevStep.action === 'click')) {
+        const mergedStep: BrowserPlaybookStep = {
+          id: prevStep.id,
+          action: event.action,
+          intent,
+          locator,
+          ...(event.value !== undefined ? { value: event.value } : {}),
+        };
+        this.recording = {
+          ...this.recording,
+          steps: [...this.recording.steps.slice(0, -1), mergedStep],
+        };
+        void this.syncOverlayForTab(tab);
+        this.emitState();
+        void this.captureRecordedStepSnapshot(tab, prevStep.id, {
+          rect: event.rect,
+          viewport: event.viewport,
+        });
+        return;
+      }
+    }
+
+    this.appendRecordedStep({
+      id: stepId,
+      action: event.action,
+      intent,
+      locator,
+      ...(event.value !== undefined ? { value: event.value } : {}),
+      ...(event.key ? { key: event.key } : {}),
+    });
+    void this.syncOverlayForTab(tab);
+    this.emitState();
+    void this.captureRecordedStepSnapshot(tab, stepId, {
+      rect: event.rect,
+      viewport: event.viewport,
+    });
+  }
+
+  startRecording(): BrowserRecordingState {
+    if (this.mode === 'agent_driving' || this.mode === 'waiting_user') {
+      throw new Error('小黑正在执行任务中，请先结束后再开始「带我做一遍」。');
+    }
+    const tab = this.getActiveTab();
+    if (!tab || tab.isBlank) {
+      throw new Error('请先打开目标网页，再点击「带我做一遍」。');
+    }
+    this.mode = 'recording';
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.recordingStepSeq = 0;
+    this.pendingNavSnapshotStepId = null;
+    if (this.pendingNavSnapshotTimer) {
+      clearTimeout(this.pendingNavSnapshotTimer);
+      this.pendingNavSnapshotTimer = null;
+    }
+    // Hide bottom chat composer during recording; controls & storyboard live in the right sidebar
+    this.composer.expanded = false;
+    let origin = '';
+    try {
+      origin = new URL(tab.url).origin;
+    } catch {
+      origin = '';
+    }
+    this.recording = {
+      active: true,
+      paused: false,
+      tabId: tab.id,
+      startUrl: tab.url,
+      siteOrigin: origin,
+      steps: [],
+      snapshots: {},
+      draftPlaybook: null,
+      draftYaml: '',
+      startedAt: new Date().toISOString(),
+    };
+    this.syncZOrderAndVisibility();
+    void this.syncOverlayForTab(tab);
+    this.emitState();
+    // Capture cover snapshot for step 1 ("打开 ...")
+    void this.captureRecordedStepSnapshot(tab, '__start__');
+    return {
+      ...this.recording,
+      steps: [...this.recording.steps],
+      snapshots: { ...this.recording.snapshots },
+    };
+  }
+
+  setRecordingPaused(paused: boolean): BrowserRecordingState {
+    if (!this.recording.active) return { ...this.recording };
+    this.recording = { ...this.recording, paused };
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+    return {
+      ...this.recording,
+      steps: [...this.recording.steps],
+      snapshots: { ...this.recording.snapshots },
+    };
+  }
+
+  removeRecordedStep(stepId: string): BrowserRecordingState {
+    if (!this.recording.active) return { ...this.recording };
+    const nextSteps = this.recording.steps.filter((s) => s.id !== stepId);
+    const nextSnapshots = { ...this.recording.snapshots };
+    delete nextSnapshots[stepId];
+    if (this.pendingNavSnapshotStepId === stepId) {
+      this.pendingNavSnapshotStepId = null;
+    }
+    this.recording = {
+      ...this.recording,
+      steps: nextSteps,
+      snapshots: nextSnapshots,
+    };
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+    return {
+      ...this.recording,
+      steps: [...this.recording.steps],
+      snapshots: { ...this.recording.snapshots },
+    };
+  }
+
+  async stopRecording(): Promise<BrowserRecordingState> {
+    if (!this.recording.active) return { ...this.recording };
+    if (this.pendingNavSnapshotTimer) {
+      clearTimeout(this.pendingNavSnapshotTimer);
+      this.pendingNavSnapshotTimer = null;
+    }
+    this.pendingNavSnapshotStepId = null;
+    if (this.inFlightSnapshotCaptures.size > 0) {
+      await Promise.race([
+        Promise.allSettled(Array.from(this.inFlightSnapshotCaptures)),
+        new Promise<void>((resolve) => setTimeout(resolve, 400)),
+      ]);
+    }
+    if (!this.recording.active) return { ...this.recording };
+    const tab = (this.recording.tabId ? this.tabs.get(this.recording.tabId) : null) ?? this.getActiveTab();
+    const { playbook: draft, snapshots: distilledSnapshots } = distillRecordedPlaybookWithSnapshots({
+      startUrl: this.recording.startUrl || tab?.url || '',
+      pageTitle: tab?.title,
+      rawSteps: this.recording.steps,
+      rawSnapshots: this.recording.snapshots,
+    });
+    const draftYaml = serializePlaybookYaml(draft);
+    this.mode = 'idle';
+    this.recording = {
+      ...this.recording,
+      active: false,
+      paused: false,
+      snapshots: distilledSnapshots,
+      draftPlaybook: draft,
+      draftYaml,
+    };
+    // Expand composer so user immediately sees the Playbook Review & Save Card with visual storyboard
+    this.composer.visible = true;
+    this.composer.expanded = true;
+    this.syncZOrderAndVisibility();
+    this.focusOverlay('composer');
+    void this.syncOverlayForTab(tab);
+    this.emitState();
+    return {
+      ...this.recording,
+      steps: [...this.recording.steps],
+      snapshots: { ...this.recording.snapshots },
+    };
+  }
+
+  cancelRecording(): BrowserRecordingState {
+    if (this.mode === 'recording') {
+      this.mode = 'idle';
+    }
+    this.resetRecordingState();
+    this.composer.expanded = false;
+    this.syncZOrderAndVisibility();
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+    return { ...this.recording };
+  }
+
+  listPlaybooks(): BrowserPlaybookSummary[] {
+    return this.playbookStore.listSummaries();
+  }
+
+  getPlaybook(id: string): {
+    playbook: BrowserPlaybook;
+    yaml: string;
+    snapshots: Record<string, BrowserPlaybookStepSnapshot>;
+  } | null {
+    return this.playbookStore.get(id);
+  }
+
+  savePlaybook(input: {
+    playbook?: BrowserPlaybook;
+    yaml?: string;
+    includeSnapshots?: boolean;
+  }): { playbook: BrowserPlaybook; yaml: string } {
+    const snapshotsToPersist =
+      this.recording.draftPlaybook
+        ? input.includeSnapshots === false
+          ? null
+          : this.recording.snapshots
+        : input.includeSnapshots === false
+          ? null
+          : undefined;
+    const saved =
+      typeof input.yaml === 'string' && input.yaml.trim()
+        ? this.playbookStore.saveYaml(input.yaml, input.playbook?.id, snapshotsToPersist)
+        : input.playbook
+          ? this.playbookStore.save(input.playbook, snapshotsToPersist)
+          : (() => {
+              throw new Error('缺少要保存的剧本内容。');
+            })();
+    if (this.recording.draftPlaybook) {
+      this.resetRecordingState();
+      this.composer.expanded = false;
+    }
+    this.syncZOrderAndVisibility();
+    this.emitState();
+    return saved;
+  }
+
+  clearPlaybookSnapshots(id: string): boolean {
+    const ok = this.playbookStore.clearSnapshots(id);
+    if (ok) {
+      this.emitState();
+    }
+    return ok;
+  }
+
+  deletePlaybook(id: string): boolean {
+    const ok = this.playbookStore.delete(id);
+    if (ok) {
+      if (this.pendingPlaybookHealUpdate?.playbook_id === id) {
+        this.pendingPlaybookHealUpdate = null;
+      }
+      this.emitState();
+    }
+    return ok;
+  }
+
+  proposePlaybookHealUpdate(input: {
+    playbookId: string;
+    changes: Array<{
+      step_id: string;
+      intent?: string;
+      reason?: string;
+      updated_locator: BrowserPlaybookLocator;
+    }>;
+  }): BrowserPlaybookHealProposal | null {
+    const loaded = this.playbookStore.get(input.playbookId);
+    if (!loaded) return null;
+    const validChanges: BrowserPlaybookHealStepChange[] = [];
+    for (const change of input.changes) {
+      const step = loaded.playbook.steps.find((s) => s.id === change.step_id);
+      if (!step || !change.updated_locator) continue;
+      const loc = change.updated_locator;
+      if (!loc.role && !loc.name && !loc.text && !loc.fallback_css) continue;
+      const prev = step.locator;
+      const same =
+        (prev?.role || '') === (loc.role || '') &&
+        (prev?.name || '') === (loc.name || '') &&
+        (prev?.fallback_css || '') === (loc.fallback_css || '');
+      if (same) continue;
+      validChanges.push({
+        step_id: step.id,
+        intent: change.intent || step.intent,
+        reason: change.reason || '页面元素定位发生变化',
+        ...(prev ? { previous_locator: prev } : {}),
+        updated_locator: {
+          ...(loc.role ? { role: loc.role } : {}),
+          ...(loc.name ? { name: loc.name } : {}),
+          ...(loc.text ? { text: loc.text } : {}),
+          ...(loc.fallback_css ? { fallback_css: loc.fallback_css } : {}),
+        },
+      });
+    }
+    if (validChanges.length === 0) return null;
+    const proposal: BrowserPlaybookHealProposal = {
+      id: `pb_heal_${randomUUID().slice(0, 8)}`,
+      playbook_id: loaded.playbook.id,
+      playbook_name: loaded.playbook.name,
+      changes: validChanges,
+      created_at: new Date().toISOString(),
+    };
+    this.pendingPlaybookHealUpdate = proposal;
+    this.emitState();
+    return proposal;
+  }
+
+  applyPlaybookHealUpdate(proposalId?: string): { playbook: BrowserPlaybook; yaml: string } | null {
+    const proposal = this.pendingPlaybookHealUpdate;
+    if (!proposal) return null;
+    if (proposalId && proposal.id !== proposalId) return null;
+    const saved = this.playbookStore.applyLocatorUpdates(
+      proposal.playbook_id,
+      proposal.changes.map((c) => ({ step_id: c.step_id, updated_locator: c.updated_locator })),
+    );
+    this.pendingPlaybookHealUpdate = null;
+    this.emitState();
+    return saved;
+  }
+
+  dismissPlaybookHealUpdate(): void {
+    if (!this.pendingPlaybookHealUpdate) return;
+    this.pendingPlaybookHealUpdate = null;
+    this.emitState();
+  }
+
+  async extractStructuredDataFromTab(input: {
+    tabId?: string;
+    selector?: string;
+    mode: 'auto' | 'table' | 'list' | 'text';
+  }): Promise<unknown> {
+    const tab = this.resolveTargetTab(input.tabId);
+    if (tab.isBlank || tab.view.webContents.isDestroyed()) return null;
+    const expr = `(() => {
+      const root = ${input.selector ? `document.querySelector(${JSON.stringify(input.selector)})` : 'null'} || document.body;
+      if (!root) return null;
+      const mode = ${JSON.stringify(input.mode)};
+      const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const parseTable = (table) => {
+        const rowsEl = Array.from(table.querySelectorAll('tr, [role="row"]'));
+        if (rowsEl.length < 2) return null;
+        const headerCells = Array.from(rowsEl[0].querySelectorAll('th, td, [role="columnheader"], [role="gridcell"]'))
+          .map((c, i) => clean(c.innerText || c.textContent) || ('列' + (i + 1)));
+        const dataRows = [];
+        for (let r = 1; r < Math.min(rowsEl.length, 201); r++) {
+          const cells = Array.from(rowsEl[r].querySelectorAll('td, th, [role="gridcell"]')).map((c) => clean(c.innerText || c.textContent));
+          if (cells.every((v) => !v)) continue;
+          const obj = {};
+          for (let c = 0; c < Math.max(headerCells.length, cells.length); c++) {
+            obj[headerCells[c] || ('列' + (c + 1))] = cells[c] ?? '';
+          }
+          dataRows.push(obj);
+        }
+        if (dataRows.length === 0) return null;
+        const caption = clean(
+          table.getAttribute('aria-label') ||
+          (table.querySelector('caption') ? table.querySelector('caption').textContent : ''),
+        );
+        return { ...(caption ? { title: caption } : {}), columns: headerCells, row_count: dataRows.length, rows: dataRows };
+      };
+      if (mode === 'auto') {
+        const allTables = Array.from(root.querySelectorAll('table, [role="grid"]'))
+          .map(parseTable)
+          .filter(Boolean)
+          .sort((a, b) => b.row_count - a.row_count)
+          .slice(0, 3);
+        const text = clean(root.innerText || root.textContent).slice(0, 6000);
+        if (allTables.length > 0) {
+          return { primary_table: allTables[0], tables: allTables, ...(text ? { text } : {}) };
+        }
+        return text ? { text } : null;
+      }
+      if (mode === 'table') {
+        const table = root.matches && root.matches('table, [role="grid"]') ? root : root.querySelector('table, [role="grid"]');
+        if (table) {
+          const parsed = parseTable(table);
+          if (parsed) return parsed;
+        }
+      }
+      if (mode === 'list') {
+        const items = Array.from(root.querySelectorAll('li, [role="listitem"]'))
+          .map((el) => clean(el.innerText || el.textContent))
+          .filter(Boolean)
+          .slice(0, 120);
+        if (items.length > 0) return { item_count: items.length, items };
+      }
+      return { text: clean(root.innerText || root.textContent).slice(0, 12000) };
+    })()`;
+    return await this.cdp.evaluateJson<unknown>(tab.view.webContents, expr);
+  }
+
+  async runPlaybook(input: {
+    playbookId?: string;
+    yaml?: string;
+    playbook?: BrowserPlaybook;
+    params?: Record<string, unknown>;
+    tabId?: string;
+    callerPluginId?: string;
+    healStep?: PlaybookExecutionDriver['healStep'];
+  }): Promise<BrowserPlaybookRunResult> {
+    let playbook: BrowserPlaybook;
+    let isPersistedLocal = false;
+    if (typeof input.yaml === 'string' && input.yaml.trim()) {
+      playbook = parsePlaybookYaml(input.yaml, input.playbookId || undefined);
+    } else if (input.playbook) {
+      playbook = parsePlaybookYaml(serializePlaybookYaml(input.playbook), input.playbook.id);
+    } else if (typeof input.playbookId === 'string' && input.playbookId.trim()) {
+      const loaded = this.playbookStore.get(input.playbookId.trim());
+      if (!loaded) {
+        throw new Error(`找不到 ID 为「${input.playbookId}」的跑腿剧本。`);
+      }
+      playbook = loaded.playbook;
+      isPersistedLocal = true;
+    } else {
+      throw new Error('run_playbook 需要提供 playbook_id 或 yaml 剧本内容。');
+    }
+
+    const isExternalPluginCaller =
+      Boolean(input.callerPluginId) &&
+      input.callerPluginId !== 'builtin.browser' &&
+      input.callerPluginId !== 'builtin.workbench' &&
+      input.callerPluginId !== 'builtin.agent';
+
+    const runId = `pb_run_${randomUUID().slice(0, 8)}`;
+    this.activeCapabilityOps += 1;
+    this.setAgentRunState({
+      runId,
+      stepCount: 0,
+      stepLabel: isExternalPluginCaller
+        ? `插件驱动跑腿剧本「${playbook.name}」`
+        : `准备运行剧本「${playbook.name}」`,
+      paused: false,
+      status: 'running',
+    });
+
+    try {
+      const driver: PlaybookExecutionDriver = {
+        invokeBrowserTool: (method, args) => this.handleCapabilityInvokeInner(method, args),
+        extractStructuredData: (req) => this.extractStructuredDataFromTab(req),
+        listCompletedDownloadsSince: (sinceMs) =>
+          this.downloads
+            .filter((d) => d.state === 'completed' && Date.parse(d.startedAt) >= sinceMs)
+            .map((d): BrowserPlaybookRunDownload => ({
+              filename: d.filename,
+              save_path: d.savePath,
+              mime_type: d.mimeType,
+              url: d.url,
+            })),
+        onProgress: ({ stepIndex, stepLabel }) => {
+          this.setAgentRunState({ stepCount: stepIndex, stepLabel });
+        },
+        ...(input.healStep ? { healStep: input.healStep } : {}),
+      };
+      const result = await runBrowserPlaybook(playbook, input.params, driver, {
+        ...(input.tabId ? { tabId: input.tabId } : {}),
+      });
+      if (result.ok && isPersistedLocal) {
+        this.playbookStore.recordRun(playbook.id);
+        const locatorFixes = result.healed_steps
+          .filter((h): h is typeof h & { updated_locator: BrowserPlaybookLocator } => Boolean(h.updated_locator))
+          .map((h) => ({
+            step_id: h.step_id,
+            intent: h.intent,
+            reason: h.reason,
+            updated_locator: h.updated_locator,
+          }));
+        if (locatorFixes.length > 0) {
+          this.proposePlaybookHealUpdate({ playbookId: playbook.id, changes: locatorFixes });
+        } else {
+          this.emitState();
+        }
+      }
+      return result;
+    } finally {
+      this.activeCapabilityOps = Math.max(0, this.activeCapabilityOps - 1);
+      if (this.agentActivity.runId === runId) {
+        this.setAgentRunState({
+          runId: null,
+          stepLabel: '',
+          paused: false,
+          status: 'idle',
+        });
+      } else {
+        this.syncBackgroundThrottling();
+      }
+    }
+  }
+
+  setAnnotationsHidden(hidden: boolean): void {
+    this.annotationsHidden = hidden;
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+  }
+
+  removeAnnotation(annotationId: string): void {
+    this.annotations = this.annotations
+      .filter((item) => item.id !== annotationId)
+      .map((item, idx) => ({ ...item, index: idx + 1 }));
+    if (this.activeAnnotationId === annotationId) {
+      this.activeAnnotationId = null;
+      if (this.popover === 'annotation-comment') {
+        this.popover = null;
+        this.popoverAnchor = null;
+      }
+    }
+    if (this.annotations.length === 0 && this.popover === 'annotations-preview') {
+      this.popover = null;
+      this.popoverAnchor = null;
+    }
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.syncZOrderAndVisibility();
+    this.emitState();
+  }
+
+  updateAnnotationComment(annotationId: string, comment: string): void {
+    const target = this.annotations.find((item) => item.id === annotationId);
+    if (!target) return;
+    target.comment = comment;
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+  }
+
+  async focusAnnotation(annotationId: string | null): Promise<void> {
+    if (!annotationId) {
+      if (this.activeAnnotationId !== null || this.popover === 'annotation-comment') {
+        this.activeAnnotationId = null;
+        if (this.popover === 'annotation-comment') {
+          this.popover = null;
+          this.popoverAnchor = null;
+        }
+        this.syncZOrderAndVisibility();
+        void this.syncOverlayForTab(this.getActiveTab());
+        this.emitState();
+      }
+      return;
+    }
+    const target = this.annotations.find((item) => item.id === annotationId);
+    if (!target) return;
+    if (target.tabId !== this.activeTabId && this.tabs.has(target.tabId)) {
+      this.switchTab(target.tabId);
+    }
+    const tab = this.getActiveTab();
+    if (tab && !tab.isBlank && !tab.view.webContents.isDestroyed()) {
+      const focused = await this.overlay.focusSelection(tab.view.webContents, target.id, (ev) =>
+        this.handleOverlayEvent(tab, ev),
+      );
+      if (focused?.rect) target.rect = { ...focused.rect };
+      if (focused?.anchor) target.anchor = { ...focused.anchor };
+    }
+    this.openAnnotationCommentPopover(target);
+  }
+
+  clearAnnotations(): void {
+    this.annotations = [];
+    this.activeAnnotationId = null;
+    if (this.popover === 'annotation-comment' || this.popover === 'annotations-preview') {
+      this.popover = null;
+      this.popoverAnchor = null;
+    }
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.syncZOrderAndVisibility();
+    this.emitState();
+  }
+
+  consumeAnnotationsForSubmit(): BrowserElementAnnotation[] {
+    const items = [...this.annotations];
+    this.annotations = [];
+    this.activeAnnotationId = null;
+    if (this.popover === 'annotation-comment' || this.popover === 'annotations-preview') {
+      this.popover = null;
+      this.popoverAnchor = null;
+    }
+    if (this.mode === 'annotating') this.mode = 'idle';
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.syncZOrderAndVisibility();
+    this.emitState();
+    return items;
+  }
+
+  sendAnnotationsToComposer(): void {
+    this.mode = 'idle';
+    this.composer.visible = true;
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.syncZOrderAndVisibility();
+    this.focusOverlay('composer');
+    this.emitState();
+  }
+
+  setAgentRunState(patch: Partial<BrowserAgentActivityState>): void {
+    const prevMode = this.mode;
+    const prevRunId = this.agentActivity.runId;
+    this.agentActivity = { ...this.agentActivity, ...patch };
+    if (this.agentActivity.status === 'running' || this.agentActivity.status === 'paused') {
+      this.mode = this.handover ? 'waiting_user' : 'agent_driving';
+      this.composer.visible = true;
+    } else if (this.agentActivity.status === 'waiting_user') {
+      this.mode = 'waiting_user';
+      this.composer.visible = true;
+    } else if (this.mode === 'agent_driving' || this.mode === 'waiting_user') {
+      this.mode = 'idle';
+      this.agentActivity = { ...this.agentActivity, cursor: null };
+    }
+    // Trigger one clean Lumno edge swell-in wave whenever a new agent run takes control
+    if (
+      this.mode === 'agent_driving' &&
+      (prevMode !== 'agent_driving' || (patch.runId && patch.runId !== prevRunId))
+    ) {
+      this.glowWaveSeq += 1;
+    }
+    if (!this.agentActivity.paused) {
+      const waiters = this.pauseWaiters.splice(0);
+      for (const resume of waiters) resume();
+    }
+    this.syncBackgroundThrottling();
+    this.syncZOrderAndVisibility();
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+  }
+
+  private syncBackgroundThrottling(): void {
+    const keepAwake = this.activeCapabilityOps > 0 || this.agentActivity.status === 'running';
+    for (const tab of this.tabs.values()) {
+      if (tab.view.webContents.isDestroyed()) continue;
+      if (typeof tab.view.webContents.setBackgroundThrottling === 'function') {
+        tab.view.webContents.setBackgroundThrottling(!keepAwake);
+      }
+    }
+  }
+
+  private openOrReuseRecentTab(rawUrl: string, activate = true): ManagedTab {
+    const normalized = normalizeNavigableUrl(rawUrl);
+    const now = Date.now();
+    for (const existing of this.tabs.values()) {
+      if (existing.url === normalized && now - existing.createdAt <= DUPLICATE_TAB_WINDOW_MS) {
+        if (activate) {
+          this.switchTab(existing.id);
+        }
+        return existing;
+      }
+    }
+    return this.createTabInternal(normalized, activate);
+  }
+
+  /**
+   * Ensures a tab has a valid non-zero logical viewport and is attached to the host window
+   * even when running invisibly in the background (e.g. triggered from Home or Workbench
+   * before the user has ever opened the Errands page).
+   */
+  private ensureTabReadyForAutomation(tab: ManagedTab): void {
+    if (tab.view.webContents.isDestroyed()) return;
+    const win = this.getMainWindow();
+    if (win && !win.isDestroyed()) {
+      if (!win.contentView.children.includes(tab.view)) {
+        win.contentView.addChildView(tab.view, 0);
+      }
+      const effectiveBounds =
+        this.pageBounds.width > 10 && this.pageBounds.height > 10
+          ? this.roundBounds(this.pageBounds)
+          : BACKGROUND_FALLBACK_BOUNDS;
+      tab.view.setBounds(effectiveBounds);
+      const isHidden =
+        !this.hostVisible || tab.id !== this.activeTabId || this.modalOccluded || Boolean(this.modalPanel) || tab.isBlank;
+      if (isHidden) {
+        tab.view.setVisible(false);
+      }
+    }
+    if (tab.pendingLoadUrl) {
+      const targetUrl = tab.pendingLoadUrl;
+      tab.pendingLoadUrl = undefined;
+      tab.isLoading = true;
+      void tab.view.webContents.loadURL(targetUrl).catch(() => undefined);
+    }
+    if (typeof tab.view.webContents.setBackgroundThrottling === 'function') {
+      tab.view.webContents.setBackgroundThrottling(false);
+    }
+  }
+
+  setAgentPaused(paused: boolean): void {
+    this.agentActivity = {
+      ...this.agentActivity,
+      paused,
+      status: paused ? 'paused' : this.agentActivity.runId ? 'running' : 'idle',
+    };
+    if (!paused) {
+      const waiters = this.pauseWaiters.splice(0);
+      for (const resume of waiters) resume();
+    }
+    this.syncBackgroundThrottling();
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+  }
+
+  resumeHandover(reason = 'user_confirmed'): void {
+    const waiter = this.handoverWaiter;
+    this.handoverWaiter = null;
+    this.handover = null;
+    if (this.mode === 'waiting_user') {
+      this.mode = this.agentActivity.runId ? 'agent_driving' : 'idle';
+    }
+    if (waiter) {
+      clearTimeout(waiter.timer);
+      const tab = this.tabs.get(waiter.tabId) ?? this.getActiveTab();
+      waiter.resolve({
+        resumed: true,
+        reason,
+        url: tab?.url ?? '',
+        title: tab?.title ?? '',
+      });
+    }
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+  }
+
+  // ---- Bookmarks / History / Vault / Settings ----
+
+  listHistory(query?: string, limit?: number): BrowserHistoryEntry[] {
+    return this.vault.listHistory(query, limit);
+  }
+
+  async clearData(options: BrowserClearDataOptions): Promise<void> {
+    const ses = this.ensureGuestSession();
+    if (options.cache) await ses.clearCache();
+    const storages: Array<'cookies' | 'localstorage' | 'indexdb' | 'serviceworkers' | 'shadercache' | 'filesystem'> = [];
+    if (options.cookies) storages.push('cookies');
+    if (options.storage) storages.push('localstorage', 'indexdb', 'serviceworkers');
+    if (storages.length > 0) {
+      await ses.clearStorageData({ storages });
+    }
+    if (options.downloads) {
+      this.downloads = [];
+    }
+    this.vault.clearStoredData(options);
+    this.emitState();
+  }
+
+  addBookmark(input: { title: string; url: string; faviconUrl?: string; folder?: string }): BrowserBookmarkItem {
+    const item = this.vault.addBookmark(input);
+    this.emitState();
+    return item;
+  }
+
+  removeBookmark(id: string): void {
+    this.vault.removeBookmark(id);
+    this.emitState();
+  }
+
+  async importBookmarks(source: 'chrome' | 'edge'): Promise<BrowserBookmarkImportResult> {
+    const res = await this.vault.importExternalBookmarks(source);
+    this.emitState();
+    return res;
+  }
+
+  listCredentials(): BrowserCredentialSummary[] {
+    return this.vault.listCredentials();
+  }
+
+  saveCredential(input: {
+    id?: string;
+    url: string;
+    label?: string;
+    username: string;
+    password: string;
+  }): BrowserCredentialSummary {
+    const summary = this.vault.saveCredential(input);
+    this.emitState();
+    return summary;
+  }
+
+  deleteCredential(id: string): void {
+    this.vault.deleteCredential(id);
+    this.emitState();
+  }
+
+  decideSavePrompt(save: boolean): void {
+    const pending = this.pendingSaveSecret;
+    this.pendingSaveSecret = null;
+    if (save && pending) {
+      this.vault.saveCredential({
+        url: pending.url,
+        label: pending.label,
+        username: pending.username,
+        password: pending.password,
+      });
+    }
+    this.emitState();
+  }
+
+  async importPasswordsCsv(input: {
+    filePath: string;
+    deleteSourceAfterImport: boolean;
+  }): Promise<BrowserCsvImportResult> {
+    const res = await this.vault.importPasswordsCsvFile(input);
+    this.emitState();
+    return res;
+  }
+
+  async autofillManual(credentialId: string): Promise<{ ok: boolean }> {
+    const tab = this.getActiveTab();
+    if (!tab || tab.isBlank) throw new Error('当前没有打开目标网页。');
+    const decrypted = this.vault.decryptCredentialForExactOrigin(credentialId, tab.url);
+    const res = await this.cdp.autofillCredentials(tab.view.webContents, {
+      username: decrypted.username,
+      password: decrypted.password,
+      submit: false,
+    });
+    return { ok: res.ok };
+  }
+
+  getSettings(): BrowserSettingsState {
+    return this.vault.getSettings();
+  }
+
+  updateSettings(patch: Partial<BrowserSettingsState>): BrowserSettingsState {
+    const prevGlow = this.vault.getSettings().glowPreset;
+    const next = this.vault.updateSettings(patch);
+    if (patch.glowPreset && patch.glowPreset !== prevGlow) {
+      if (!this.hostVisible || this.modalPanel) {
+        this.pendingPreviewWaveOnModalClose = true;
+      } else {
+        this.glowWaveSeq += 1;
+        void this.syncOverlayForTab(this.getActiveTab());
+      }
+    }
+    this.emitState();
+    return next;
+  }
+
+  async pickCsvFile(): Promise<{ filePath: string | null }> {
+    const win = this.getMainWindow();
+    const res = win
+      ? await dialog.showOpenDialog(win, {
+          title: '选择浏览器导出的密码 CSV 文件',
+          filters: [{ name: 'CSV 文件', extensions: ['csv'] }],
+          properties: ['openFile'],
+        })
+      : await dialog.showOpenDialog({
+          title: '选择浏览器导出的密码 CSV 文件',
+          filters: [{ name: 'CSV 文件', extensions: ['csv'] }],
+          properties: ['openFile'],
+        });
+    if (res.canceled || !res.filePaths[0]) return { filePath: null };
+    return { filePath: res.filePaths[0] };
+  }
+
+  revealDownload(id: string): void {
+    const found = this.downloads.find((item) => item.id === id);
+    if (found?.savePath) shell.showItemInFolder(found.savePath);
+  }
+
+  openExternal(url?: string): void {
+    const target = url || this.getActiveTab()?.url;
+    if (target && (target.startsWith('http://') || target.startsWith('https://'))) {
+      void shell.openExternal(target);
+    }
+  }
+
+  // ---- BuiltinBrowserBridge (8 orthogonal capabilities for BrowserSubagent) ----
+
+  private async waitIfPaused(): Promise<void> {
+    if (!this.agentActivity.paused) return;
+    await new Promise<void>((resolve) => {
+      this.pauseWaiters.push(resolve);
+    });
+  }
+
+  private resolveTargetTab(tabId?: string): ManagedTab {
+    const tab = tabId && this.tabs.has(tabId) ? this.tabs.get(tabId)! : this.ensureInitialTab();
+    this.ensureTabReadyForAutomation(tab);
+    return tab;
+  }
+
+  async handleCapabilityInvoke(
+    method: string,
+    args: Record<string, unknown>,
+    callerPluginId?: string,
+  ): Promise<unknown> {
+    this.activeCapabilityOps += 1;
+    this.syncBackgroundThrottling();
+    try {
+      return await this.handleCapabilityInvokeInner(method, args, callerPluginId);
+    } finally {
+      this.activeCapabilityOps = Math.max(0, this.activeCapabilityOps - 1);
+      this.syncBackgroundThrottling();
+    }
+  }
+
+  private async handleCapabilityInvokeInner(
+    method: string,
+    args: Record<string, unknown>,
+    callerPluginId?: string,
+  ): Promise<unknown> {
+    await this.waitIfPaused();
+
+    if (method === 'tabs') {
+      const action = String(args.action || 'list');
+      if (action === 'new') {
+        const created =
+          typeof args.url === 'string' && args.url.trim()
+            ? this.openOrReuseRecentTab(args.url, args.background !== true)
+            : this.createTabInternal(undefined, args.background !== true);
+        this.ensureTabReadyForAutomation(created);
+        if (typeof args.url === 'string' && args.url.trim()) {
+          await this.waitForLoadSettle(created, 10_000);
+        }
+      } else if (action === 'switch' && typeof args.tab_id === 'string') {
+        this.switchTab(args.tab_id);
+      } else if (action === 'close' && typeof args.tab_id === 'string') {
+        this.closeTab(args.tab_id);
+      }
+      const state = this.getState();
+      return {
+        active_tab_id: state.activeTabId,
+        tabs: state.tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, active: t.active })),
+      };
+    }
+
+    if (method === 'navigate') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      const action = String(args.action || (typeof args.url === 'string' ? 'goto' : 'wait'));
+      const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 15_000;
+
+      if (action === 'goto' && typeof args.url === 'string') {
+        this.setAgentRunState({ stepLabel: `打开 ${displayHostForUrl(args.url)}` });
+        await this.navigate({ tabId: tab.id, url: args.url });
+        await this.waitForLoadSettle(tab, timeoutMs);
+        await this.ensureTabViewportReady(tab);
+      } else if (action === 'back') {
+        this.navAction('back', tab.id);
+        await this.waitForLoadSettle(tab, timeoutMs);
+      } else if (action === 'forward') {
+        this.navAction('forward', tab.id);
+        await this.waitForLoadSettle(tab, timeoutMs);
+      } else if (action === 'reload') {
+        this.navAction('reload', tab.id);
+        await this.waitForLoadSettle(tab, timeoutMs);
+      }
+
+      if (typeof args.wait_for_text === 'string' && args.wait_for_text.trim()) {
+        await this.waitForPageCondition(
+          tab,
+          `Boolean((document.body?.innerText || '').includes(${JSON.stringify(args.wait_for_text.trim())}))`,
+          timeoutMs,
+        );
+      } else if (typeof args.wait_for_selector === 'string' && args.wait_for_selector.trim()) {
+        await this.waitForPageCondition(
+          tab,
+          `Boolean(document.querySelector(${JSON.stringify(args.wait_for_selector.trim())}))`,
+          timeoutMs,
+        );
+      }
+
+      this.syncTabMetadata(tab);
+      return { tab_id: tab.id, url: tab.url, title: tab.title, loaded: !tab.isLoading };
+    }
+
+    if (method === 'snapshot') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      if (tab.isBlank) {
+        return {
+          tab_id: tab.id,
+          url: 'about:blank',
+          title: '新标签页',
+          viewport: { width: this.pageBounds.width || 1280, height: this.pageBounds.height || 800 },
+          scroll: { x: 0, y: 0, max_y: 0 },
+          is_login_page: false,
+          available_credentials: [],
+          element_count: 0,
+          elements: [],
+          text_excerpt: '',
+        };
+      }
+      await this.ensureTabViewportReady(tab);
+      const creds = this.vault.matchCredentialsForUrl(tab.url).map((c) => ({
+        id: c.id,
+        label: c.label,
+        username: c.username,
+      }));
+      const built = await buildAxPageSnapshot({
+        tabId: tab.id,
+        webContents: tab.view.webContents,
+        cdp: this.cdp,
+        availableCredentials: creds,
+        includeOffscreen: args.include_offscreen === true,
+        maxElements: typeof args.max_elements === 'number' ? args.max_elements : 120,
+      });
+      tab.refMap = built.refMap;
+      return built.snapshot;
+    }
+
+    if (method === 'act') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      if (tab.isBlank) throw new Error('当前标签页为空白页，请先调用 browser_navigate 打开目标网页。');
+      await this.ensureTabViewportReady(tab);
+      const actInput = args as unknown as BrowserActInput;
+      const humanStepLabel =
+        actInput.action === 'click' || actInput.action === 'double_click'
+          ? '正在点击页面'
+          : actInput.action === 'fill' || actInput.action === 'type'
+            ? '正在填写内容'
+            : actInput.action === 'select'
+              ? '正在选择选项'
+              : actInput.action === 'scroll'
+                ? '正在浏览页面'
+                : actInput.action === 'hover'
+                  ? '正在定位元素'
+                  : '正在操作页面';
+      this.setAgentRunState({
+        stepCount: this.agentActivity.stepCount + 1,
+        stepLabel: humanStepLabel,
+      });
+      const popupCapture: { openedTab: ManagedTab | null } = { openedTab: null };
+      this.pendingActPopupCapture = popupCapture;
+      let res;
+      try {
+        res = await this.cdp.performAction(
+          tab.view.webContents,
+          actInput,
+          tab.refMap,
+          async (cursorEvt) => {
+            this.cursorSeq += 1;
+            const label =
+              cursorEvt.action === 'type'
+                ? '小黑 · 输入中'
+                : cursorEvt.action === 'scroll'
+                  ? '小黑 · 浏览中'
+                  : '小黑';
+            this.agentActivity = {
+              ...this.agentActivity,
+              cursor: {
+                x: cursorEvt.x,
+                y: cursorEvt.y,
+                action: cursorEvt.action,
+                seq: this.cursorSeq,
+                label,
+              },
+            };
+            await this.syncOverlayForTab(tab);
+          },
+        );
+      } finally {
+        if (this.pendingActPopupCapture === popupCapture) {
+          this.pendingActPopupCapture = null;
+        }
+      }
+      if (popupCapture.openedTab) {
+        const opened = popupCapture.openedTab;
+        this.ensureTabReadyForAutomation(opened);
+        await this.waitForLoadSettle(opened, 10_000);
+        this.syncTabMetadata(opened);
+        return {
+          ...res,
+          tab_id: opened.id,
+          url: opened.url,
+          title: opened.title,
+          opened_tab_id: opened.id,
+          opened_url: opened.url,
+          opened_title: opened.title,
+        };
+      }
+      if (res.navigated) {
+        await this.waitForLoadSettle(tab, 8_000);
+        tab.refMap.clear();
+      }
+      this.syncTabMetadata(tab);
+      return {
+        ...res,
+        tab_id: tab.id,
+        url: tab.url,
+        title: tab.title,
+      };
+    }
+
+    if (method === 'screenshot') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      if (tab.isBlank) throw new Error('当前标签页为空白页，无法截图。');
+      let clip: { x: number; y: number; width: number; height: number } | undefined;
+      if (typeof args.ref === 'string' && tab.refMap.has(args.ref.trim())) {
+        clip = tab.refMap.get(args.ref.trim())?.rect;
+      }
+      const annotate = args.annotate_refs === true && tab.refMap.size > 0;
+      if (annotate) {
+        await this.overlay.showTempRefBadges(tab.view.webContents, tab.refMap, (ev) =>
+          this.handleOverlayEvent(tab, ev),
+        );
+      }
+      try {
+        const shot = await this.cdp.captureScreenshot(tab.view.webContents, clip ? { clip } : undefined);
+        return {
+          tab_id: tab.id,
+          url: tab.url,
+          title: tab.title,
+          mime_type: shot.mimeType,
+          image_base64: shot.data,
+          content: [
+            { type: 'text', text: `Captured screenshot of ${tab.title || tab.url} (${tab.url})` },
+            { type: 'image', data: shot.data, mimeType: shot.mimeType },
+          ],
+        };
+      } finally {
+        if (annotate) {
+          await this.overlay.clearTempRefBadges(tab.view.webContents);
+        }
+      }
+    }
+
+    if (method === 'read') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      if (tab.isBlank) return { tab_id: tab.id, url: 'about:blank', title: '新标签页', content: '' };
+      const mode =
+        args.mode === 'text' || args.mode === 'console' || args.mode === 'network' ? args.mode : 'markdown';
+      const result = await this.cdp.readPageContent(tab.view.webContents, {
+        mode,
+        selector: typeof args.selector === 'string' ? args.selector : undefined,
+        maxChars: typeof args.max_chars === 'number' ? args.max_chars : 12_000,
+      });
+      return { tab_id: tab.id, ...result };
+    }
+
+    if (method === 'autofill') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      const credentialId = typeof args.credential_id === 'string' ? args.credential_id.trim() : '';
+      if (!credentialId) throw new Error('autofill 需要提供 credential_id。');
+      const decrypted = this.vault.decryptCredentialForExactOrigin(credentialId, tab.url);
+      this.setAgentRunState({ stepLabel: `安全填充 ${decrypted.label} 登录凭据` });
+      return await this.cdp.autofillCredentials(tab.view.webContents, {
+        username: decrypted.username,
+        password: decrypted.password,
+        submit: args.submit === true,
+      });
+    }
+
+    if (method === 'handover') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      const reason =
+        args.reason === 'captcha' ||
+        args.reason === 'payment' ||
+        args.reason === 'two_factor' ||
+        args.reason === 'manual'
+          ? args.reason
+          : 'login';
+      const message =
+        typeof args.message === 'string' && args.message.trim()
+          ? args.message.trim()
+          : '请完成登录或验证，完成后我会自动继续。';
+      const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 300_000;
+      const waitForUrlChange = args.wait_for_url_change !== false;
+
+      if (this.handoverWaiter) {
+        this.resumeHandover('superseded');
+      }
+
+      const handoverId = `ho_${randomUUID().slice(0, 8)}`;
+      this.handover = {
+        id: handoverId,
+        tabId: tab.id,
+        reason,
+        message,
+        url: tab.url,
+        createdAt: new Date().toISOString(),
+      };
+      this.activeTabId = tab.id;
+      this.mode = 'waiting_user';
+      this.composer.visible = true;
+      this.composer.expanded = false;
+      this.agentActivity = { ...this.agentActivity, status: 'waiting_user', stepLabel: message };
+      this.syncZOrderAndVisibility();
+      await this.syncOverlayForTab(tab);
+      this.emitState();
+
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          this.handoverWaiter = null;
+          this.handover = null;
+          if (this.mode === 'waiting_user') this.mode = 'agent_driving';
+          void this.syncOverlayForTab(tab);
+          this.emitState();
+          resolve({ resumed: false, reason: 'timeout', url: tab.url, title: tab.title });
+        }, timeoutMs);
+        this.handoverWaiter = {
+          id: handoverId,
+          tabId: tab.id,
+          initialUrl: tab.url,
+          waitForUrlChange,
+          resolve,
+          timer,
+        };
+      });
+    }
+
+    if (method === 'list_playbooks') {
+      return { playbooks: this.listPlaybooks() };
+    }
+
+    if (method === 'run_playbook') {
+      const playbookId = typeof args.playbook_id === 'string' ? args.playbook_id.trim() : '';
+      const rawYaml = typeof args.yaml === 'string' ? args.yaml.trim() : '';
+      if (!playbookId && !rawYaml) {
+        throw new Error('run_playbook 需要提供 playbook_id（已保存剧本 ID）或 yaml（标准剧本内容）。');
+      }
+      const params =
+        args.params && typeof args.params === 'object' && !Array.isArray(args.params)
+          ? (args.params as Record<string, unknown>)
+          : undefined;
+      return await this.runPlaybook({
+        ...(playbookId ? { playbookId } : {}),
+        ...(rawYaml ? { yaml: rawYaml } : {}),
+        params,
+        ...(typeof args.tab_id === 'string' ? { tabId: args.tab_id } : {}),
+        ...(callerPluginId ? { callerPluginId } : {}),
+      });
+    }
+
+    if (method === 'propose_playbook_heal') {
+      const playbookId = typeof args.playbook_id === 'string' ? args.playbook_id.trim() : '';
+      const rawChanges = Array.isArray(args.changes) ? args.changes : [];
+      if (!playbookId || rawChanges.length === 0) {
+        return { proposed: false };
+      }
+      const changes = rawChanges
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => ({
+          step_id: typeof item.step_id === 'string' ? item.step_id : '',
+          ...(typeof item.intent === 'string' ? { intent: item.intent } : {}),
+          ...(typeof item.reason === 'string' ? { reason: item.reason } : {}),
+          updated_locator: (item.updated_locator && typeof item.updated_locator === 'object'
+            ? item.updated_locator
+            : {}) as BrowserPlaybookLocator,
+        }))
+        .filter((c) => Boolean(c.step_id));
+      const proposal = this.proposePlaybookHealUpdate({ playbookId, changes });
+      return { proposed: Boolean(proposal), proposal };
+    }
+
+    throw new Error(`Unsupported builtin.browser method: ${method}`);
+  }
+
+  private async ensureTabViewportReady(tab: ManagedTab): Promise<void> {
+    if (tab.isBlank || tab.view.webContents.isDestroyed() || tab.deviceEmulationActive) return;
+    const isHidden =
+      !this.hostVisible || tab.id !== this.activeTabId || this.modalOccluded || Boolean(this.modalPanel);
+    if (!isHidden) return;
+    const w = this.pageBounds.width > 10 ? this.pageBounds.width : BACKGROUND_FALLBACK_BOUNDS.width;
+    const h = this.pageBounds.height > 10 ? this.pageBounds.height : BACKGROUND_FALLBACK_BOUNDS.height;
+    const applied = await this.cdp.ensureLogicalViewport(tab.view.webContents, w, h);
+    if (applied) {
+      tab.backgroundViewportEmulated = true;
+    }
+  }
+
+  private async waitForLoadSettle(tab: ManagedTab, timeoutMs: number): Promise<void> {
+    if (tab.view.webContents.isDestroyed()) return;
+    if (!tab.isLoading) {
+      await new Promise((r) => setTimeout(r, 120));
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        tab.view.webContents.removeListener('did-stop-loading', done);
+        tab.view.webContents.removeListener('dom-ready', done);
+        setTimeout(resolve, 120);
+      };
+      const timer = setTimeout(done, Math.max(500, timeoutMs));
+      tab.view.webContents.once('did-stop-loading', done);
+      tab.view.webContents.once('dom-ready', done);
+    });
+  }
+
+  private async waitForPageCondition(tab: ManagedTab, predicateExpr: string, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + Math.max(500, timeoutMs);
+    while (Date.now() < deadline) {
+      if (tab.view.webContents.isDestroyed()) return;
+      const matched = await this.cdp.evaluateJson<boolean>(tab.view.webContents, predicateExpr).catch(() => false);
+      if (matched) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
+  private disposeTabsOnly(): void {
+    const win = this.getMainWindow();
+    for (const tab of this.tabs.values()) {
+      if (win && !win.isDestroyed() && win.contentView.children.includes(tab.view)) {
+        win.contentView.removeChildView(tab.view);
+      }
+      if (!tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.close();
+      }
+    }
+    this.tabs.clear();
+    this.tabOrder = [];
+    this.activeTabId = null;
+  }
+
+  dispose(): void {
+    this.persistSessionTabsNow();
+    if (this.handoverWaiter) {
+      clearTimeout(this.handoverWaiter.timer);
+      this.handoverWaiter = null;
+    }
+    this.disposeTabsOnly();
+    const win = this.getMainWindow();
+    for (const view of [this.composerView, this.popoverView]) {
+      if (!view) continue;
+      if (win && !win.isDestroyed() && win.contentView.children.includes(view)) {
+        win.contentView.removeChildView(view);
+      }
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.close();
+      }
+    }
+    this.composerView = null;
+    this.popoverView = null;
+  }
+}

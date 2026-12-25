@@ -36,7 +36,13 @@ describe('builtin agent profiles', () => {
       'workbench-build',
       'workbench-copilot',
       'workbench-run',
+      'browser-work',
     ]);
+    const browserWork = getProfilePolicy('browser-work');
+    expect(browserWork.allowPluginTools).toBe(true);
+    expect(browserWork.allowMemoryRead).toBe(true);
+    expect(browserWork.allowMemoryWrite).toBe(true);
+    expect(browserWork.allowInteractiveQuestions).toBe(true);
     const personal = getProfilePolicy('personal');
     expect(personal.allowPluginTools).toBe(true);
     expect(personal.allowMemoryRead).toBe(true);

@@ -73,10 +73,22 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
     --seed-window-control-width: 46px;
   }
 
-  html,
-  body,
-  #root {
+  :root:not([data-browser-overlay='true']),
+  :root:not([data-browser-overlay='true']) body,
+  :root:not([data-browser-overlay='true']) #root {
     min-width: 900px;
+  }
+
+  :root[data-browser-overlay='true'],
+  :root[data-browser-overlay='true'] body,
+  :root[data-browser-overlay='true'] #root {
+    min-width: 0 !important;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent !important;
+    overflow: hidden;
   }
   .seed-window-chrome {
     position: absolute;

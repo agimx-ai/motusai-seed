@@ -206,6 +206,8 @@
       "executorModel": "执行模型",
       "executorModelDesc": "负责编写代码、调试验证与落地实现，建议选用响应快、性价比高的模型"
     },
+    "browserExecutorModel": "浏览器执行快模型",
+    "browserExecutorModelDesc": "网页点击、填表与批量脚本由短上下文子代理调用低延迟模型",
     "externalAgent": {
       "title": "编程工具",
       "mcpTitle": "允许编程工具连接工作台",
@@ -292,6 +294,8 @@
     "home": "小黑",
     "workmate": "搭子",
     "meeting": "面聊",
+    "browserWork": "跑腿",
+    "browser": "浏览器",
     "agent": "智能体",
     "externalAgents": "集成",
     "switchOrganization": "切换组织",
@@ -1071,6 +1075,9 @@
       "deleteFunction": "删除云函数",
       "testFunction": "试运行云函数",
       "listFunctionRuns": "查看云函数运行记录",
+      "browserTask": "操作网页",
+      "browserListPlaybooks": "查看跑腿剧本",
+      "browserRunPlaybook": "运行跑腿剧本",
       "summary": {
         "issuesToFix": "{{count}} 个待修复",
         "verifyFailed": "未通过",
@@ -1906,5 +1913,32 @@
       "computed": "系统推算",
       "estimated": "估算"
     }
+  },
+  "browserSettings": {
+    "browsingSection": "浏览与隐私",
+    "glowPresetTitle": "接管光效与协作光标风格",
+    "glowPresets": {
+      "aurora": {
+        "label": "极光",
+        "desc": "蓝紫粉橙极光涌入"
+      },
+      "halo": {
+        "label": "日晕",
+        "desc": "橙金暖阳镜头光晕"
+      },
+      "frost": {
+        "label": "冰霜",
+        "desc": "薄荷青蓝清透流光"
+      },
+      "spark": {
+        "label": "星火",
+        "desc": "冷紫渐入暖金星芒"
+      }
+    },
+    "homeUrlTitle": "默认首页网址",
+    "homeUrlDescription": "留空时新建标签页显示极简搜索起始页",
+    "homeUrlPlaceholder": "例如 https://motusseed.com",
+    "autoPromptSavePasswordTitle": "登录后询问记住密码",
+    "autoPromptSavePasswordDescription": "仅本机系统级加密存储，不上传云端且不暴露给 AI"
   }
 }

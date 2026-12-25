@@ -106,6 +106,7 @@ describe('AgentSettingsPage', () => {
 
     expect(await page.findByText('Built-in tools')).toBeTruthy();
     expect(page.getByText('Enable built-in terminal')).toBeTruthy();
+    expect(page.getByText('Browser fast executor model')).toBeTruthy();
   });
 
   it('filters out virtual router model from physical pickers and toggles dual model routing', async () => {

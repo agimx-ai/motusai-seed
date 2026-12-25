@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { isIP } from 'node:net';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { closeSync, openSync, readSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -254,10 +255,13 @@ import {
   WORKBENCH_VOICE_OWNER_ID,
   transcribeWorkbenchVoiceStream,
 } from './workbench/workbench-voice';
+import { BrowserWorkspaceManager } from './browser/browser-workspace-manager';
 
 const entitlementManagedValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
 
 const BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES: Record<string, SeedLocalizedText> = {
+  browser_task: { en_US: 'Operate Browser Task', zh_Hans: '执行网页任务' },
+  codemode: { en_US: 'Batch Browser Script', zh_Hans: '批量执行网页步骤' },
   ask_user: { en_US: 'Ask User', zh_Hans: '向用户提问' },
   update_goal_progress: { en_US: 'Update Goal Progress', zh_Hans: '更新目标进度' },
   request_work_mode: { en_US: 'Request Work Mode', zh_Hans: '申请工作模式' },
@@ -458,6 +462,8 @@ export class SeedRuntime {
   private readonly workbenchExporter = new WorkbenchExportRunner();
   private readonly meetingManager: MeetingManager;
   private readonly workmateManager: WorkmateManager;
+  private readonly browserWorkspace: BrowserWorkspaceManager;
+  private activeBrowserWorkRunId: string | null = null;
   private readonly personalScheduler: PersonalScheduler;
   private readonly personalSpeech: PersonalSpeechSynthesizer;
   private workbenchDatasetCatalogCache: {
@@ -1557,6 +1563,28 @@ export class SeedRuntime {
           if (ownerId === 'builtin.personal' && run.status !== 'running') {
             this.handlePersonalRunSettled(run);
           }
+          if (ownerId === 'builtin.browser-work' && run.status !== 'running') {
+            if (this.activeBrowserWorkRunId === run.run_id) {
+              this.activeBrowserWorkRunId = null;
+            }
+            this.browserWorkspace.setAgentRunState({
+              runId: null,
+              stepLabel: '',
+              stepCount: 0,
+              paused: false,
+              status: 'idle',
+            });
+            this.browserWorkspace.setComposerSession(run.session_id, null);
+            if (run.status === 'completed' || run.status === 'failed') {
+              this.browserWorkspace.setComposerExpanded(true);
+            }
+          } else if (
+            ownerId === 'builtin.browser-work' &&
+            run.status === 'running' &&
+            (run.pending_capability_approval || run.pending_question)
+          ) {
+            this.browserWorkspace.setComposerExpanded(true);
+          }
         }
       },
       (event, error) => {
@@ -1579,6 +1607,12 @@ export class SeedRuntime {
           this.obsidianBridge.handleRunEvent(ownerId, contextId, sessionId, runId, event);
           if (ownerId === 'builtin.personal') {
             this.handlePersonalRunEvent(runId, event);
+          } else if (ownerId === 'builtin.browser-work' && event.type === 'browser_subagent.progress') {
+            const label = typeof event.payload?.label === 'string' ? event.payload.label.trim() : '';
+            const phase = event.payload?.phase;
+            if (label && phase !== 'completed' && phase !== 'failed') {
+              this.browserWorkspace.setAgentRunState({ stepLabel: label });
+            }
           }
         }
       },
@@ -1672,6 +1706,17 @@ export class SeedRuntime {
       },
     });
     this.builtinCapabilities.setRecordingBridge(this.meetingManager);
+    this.browserWorkspace = new BrowserWorkspaceManager(
+      this.window,
+      (hashRoute) =>
+        process.env.VITE_DEV_SERVER_URL
+          ? `${process.env.VITE_DEV_SERVER_URL.replace(/\/$/, '')}/#${hashRoute}`
+          : `${pathToFileURL(join(__dirname, '../../renderer/index.html')).toString()}#${hashRoute}`,
+      join(__dirname, '../preload/index.js'),
+      join(app.getPath('userData'), 'browser-work'),
+      (state) => this.emit({ type: 'browser_work.changed', state }),
+    );
+    this.builtinCapabilities.setBrowserBridge(this.browserWorkspace);
     this.workmateManager = new WorkmateManager({
       userDataPath: app.getPath('userData'),
       seedCloudUrl: this.seedCloudUrl,
@@ -2090,6 +2135,9 @@ export class SeedRuntime {
 
   private emit(event: SeedEvent) {
     this.window()?.webContents.send('seed:event', event);
+    if (event.type === 'snapshot.changed') {
+      this.browserWorkspace?.broadcastHostEvent(event);
+    }
   }
 
   private enqueuePluginCatalogRefresh(options?: {
@@ -2637,6 +2685,11 @@ export class SeedRuntime {
     this.experienceEditContexts.clear();
     this.experienceTipsRouter.reset();
     this.cloudResources.reset();
+    this.browserWorkspace.cancelRecording();
+    this.browserWorkspace.dismissPlaybookHealUpdate();
+    this.browserWorkspace.closePopover();
+    this.browserWorkspace.setHostVisibility(false);
+    this.workbenchMentionSourcesCache = null;
     const pluginUpdatesStopped = this.pluginUpdates.stop();
     this.pluginBrowserAuthorization.cancelAll();
     this.pendingCloudAuthorization?.reject(new Error('登录已取消。'));
@@ -8058,6 +8111,85 @@ export class SeedRuntime {
     );
   }
 
+  private buildBuiltinPlaybookMentionSource(
+    query: string,
+    includeWhenEmpty: boolean,
+  ): import('../shared/contracts').WorkbenchMentionSourceResult | null {
+    this.syncBrowserWorkScope();
+    const allPlaybooks = this.browserWorkspace.listPlaybooks();
+    if (allPlaybooks.length === 0 && !includeWhenEmpty) {
+      return null;
+    }
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const isEn = locale === 'en-US';
+    const tabLabel = isEn ? 'Errands Playbooks' : '跑腿剧本';
+    const providerName = isEn ? 'Errands Browser' : '跑腿浏览器';
+    const sourceKey = 'builtin.browser/browser/playbooks';
+    const q = query.trim().toLowerCase();
+    const matched = q
+      ? allPlaybooks.filter(
+          (pb) =>
+            pb.name.toLowerCase().includes(q) ||
+            pb.description.toLowerCase().includes(q) ||
+            pb.site_origin.toLowerCase().includes(q) ||
+            pb.id.toLowerCase().includes(q),
+        )
+      : allPlaybooks;
+
+    const items: import('../shared/contracts').WorkbenchMentionSourceItem[] = matched.map((pb) => {
+      const host = (() => {
+        try {
+          return new URL(pb.site_origin).host || pb.site_origin;
+        } catch {
+          return pb.site_origin;
+        }
+      })();
+      const paramHint =
+        pb.inputs.length > 0
+          ? isEn
+            ? `Params: ${pb.inputs.map((p) => p.label || p.key).join(', ')}`
+            : `参数：${pb.inputs.map((p) => p.label || p.key).join('、')}`
+          : '';
+      const outputHint =
+        pb.outputs.length > 0
+          ? isEn
+            ? `Outputs: ${pb.outputs.map((o) => o.key).join(', ')}`
+            : `输出：${pb.outputs.map((o) => o.key).join('、')}`
+          : '';
+      const descParts = [pb.description, paramHint, outputHint].filter(Boolean);
+      return {
+        sourceKey,
+        providerPluginId: 'builtin.browser',
+        providerName,
+        tabLabel,
+        itemId: pb.id,
+        label: pb.name,
+        subtitle: host,
+        ...(descParts.length > 0 ? { description: descParts.join(' · ') } : {}),
+        badge: isEn ? `${pb.step_count} steps` : `${pb.step_count} 步`,
+        uri: pb.site_origin,
+      };
+    });
+
+    return {
+      source: {
+        sourceKey,
+        providerPluginId: 'builtin.browser',
+        providerName,
+        capability: 'browser',
+        listMethod: 'list_playbooks',
+        resolveMethod: 'get_playbook',
+        tabLabel,
+        description: isEn
+          ? 'Reusable YAML web automation playbooks recorded in Errands'
+          : '在「跑腿」中通过「带我做一遍」录制的网页自动化剧本',
+        supportsSearch: true,
+      },
+      status: 'ready',
+      items,
+    };
+  }
+
   async workbenchListMentionSources(options?: {
     query?: string;
     sourceKey?: string;
@@ -8179,8 +8311,15 @@ export class SeedRuntime {
       }),
     );
 
+    const builtinPlaybookSourceKey = 'builtin.browser/browser/playbooks';
+    const wantPlaybooks = !sourceKeyFilter || sourceKeyFilter === builtinPlaybookSourceKey;
+    const builtinPlaybookSource = wantPlaybooks
+      ? this.buildBuiltinPlaybookMentionSource(query, sourceKeyFilter === builtinPlaybookSourceKey)
+      : null;
+    const mergedSources = builtinPlaybookSource ? [builtinPlaybookSource, ...sources] : sources;
+
     const result: import('../shared/contracts').WorkbenchMentionSourcesCatalogResult = {
-      sources,
+      sources: mergedSources,
       fetchedAt: new Date().toISOString(),
     };
     if (cacheable) {
@@ -10009,6 +10148,55 @@ export class SeedRuntime {
               content: item.content.slice(0, 24_000),
             };
           }
+          if (
+            item.sourceKey === 'builtin.browser/browser/playbooks' ||
+            item.providerPluginId === 'builtin.browser'
+          ) {
+            this.syncBrowserWorkScope();
+            const loaded = this.browserWorkspace.getPlaybook(item.itemId);
+            if (!loaded) {
+              return item;
+            }
+            const { playbook, yaml } = loaded;
+            const inputsText =
+              playbook.inputs.length > 0
+                ? playbook.inputs
+                    .map(
+                      (p) =>
+                        `  - ${p.key} (${p.label}, type=${p.type}${p.default ? `, default="${p.default}"` : ''})`,
+                    )
+                    .join('\n')
+                : '  (none)';
+            const outputsText =
+              playbook.outputs.length > 0
+                ? playbook.outputs
+                    .map((o) => `  - ${o.key} (${o.kind}${o.label ? `: ${o.label}` : ''})`)
+                    .join('\n')
+                : '  (page state / downloads if triggered)';
+            const content = [
+              `[Errands Browser Automation Playbook]`,
+              `playbook_id: ${playbook.id}`,
+              `name: ${playbook.name}`,
+              `site_origin: ${playbook.site_origin}`,
+              `start_url: ${playbook.start_url}`,
+              `risk_level: ${playbook.risk_level}`,
+              `description: ${playbook.description || playbook.name}`,
+              `inputs:\n${inputsText}`,
+              `outputs:\n${outputsText}`,
+              `execution_hint: Call browser_run_playbook({ playbook_id: "${playbook.id}", params: { ... } }) directly to execute this automation in the background built-in browser and collect its structured outputs / downloaded files.`,
+              `yaml:\n\`\`\`yaml\n${yaml.slice(0, 12_000)}\n\`\`\``,
+            ].join('\n');
+            return {
+              ...item,
+              providerName: item.providerName || '跑腿浏览器',
+              tabLabel: item.tabLabel || '跑腿剧本',
+              label: playbook.name,
+              subtitle: playbook.site_origin,
+              uri: playbook.start_url,
+              mimeType: 'application/yaml',
+              content,
+            };
+          }
           const meta =
             getMentionSourceMetas().find((candidate) => candidate.sourceKey === item.sourceKey) ??
             getMentionSourceMetas().find(
@@ -11474,6 +11662,23 @@ export class SeedRuntime {
         },
       });
       return { ok: true, opened_app_id: appId, handed_off: Boolean(handoffPrompt) };
+    }
+    if (action === 'browser_work.open') {
+      const tabId = typeof args.tab_id === 'string' && args.tab_id.trim() ? args.tab_id.trim() : undefined;
+      const url = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : undefined;
+      if (tabId) {
+        this.browserWorkspace.switchTab(tabId);
+      } else if (url) {
+        await this.browserWorkspace.navigate({ url });
+      }
+      this.emit({
+        type: 'home.navigate',
+        target: {
+          destination: 'browser-work',
+          ...(tabId ? { tabId } : {}),
+        },
+      });
+      return { ok: true, destination: 'browser-work', ...(tabId ? { tab_id: tabId } : {}) };
     }
     if (action === 'workmate.rooms') {
       const q = typeof args.q === 'string' ? args.q : undefined;
@@ -13007,6 +13212,7 @@ export class SeedRuntime {
       powerSaveBlocker.stop(this.powerSaveBlockerId);
     this.powerSaveBlockerId = null;
     this.workbenchExporter.dispose();
+    this.browserWorkspace.dispose();
     await this.workbenchRuntime.stop();
     await this.agentRuntime.stop();
     this.builtinCapabilities.stopAll();
@@ -13021,5 +13227,538 @@ export class SeedRuntime {
     this.fileBroker.dispose();
     this.sandboxHost.destroy();
     await this.store.close();
+  }
+
+  // ---- Built-in Errands Browser & Agent APIs ----
+
+  private syncBrowserWorkScope(): void {
+    const user = this.store.cloudSession()?.user;
+    const scope = `${user?.id || 'local'}_${this.activeOrganizationId || 'personal'}`;
+    this.browserWorkspace.setScope(scope);
+  }
+
+  private browserWorkContextId(): string {
+    return `${this.workbenchAssistantScopePrefix()}browser-work:main`;
+  }
+
+  browserWorkGetState() {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.getState();
+  }
+
+  browserWorkSetHostVisibility(visible: boolean) {
+    this.syncBrowserWorkScope();
+    if (visible && !this.store.cloudSession()?.user) {
+      this.browserWorkspace.setHostVisibility(false);
+      return;
+    }
+    this.browserWorkspace.setHostVisibility(visible);
+  }
+
+  browserWorkSyncPageBounds(bounds: import('../shared/browser-work').BrowserOverlayBounds) {
+    this.browserWorkspace.syncPageBounds(bounds);
+  }
+
+  browserWorkSyncComposerBounds(bounds: import('../shared/browser-work').BrowserOverlayBounds, visible?: boolean) {
+    this.browserWorkspace.syncComposerBounds(bounds, visible);
+  }
+
+  async browserWorkSetModalOcclusion(occluded: boolean) {
+    await this.browserWorkspace.setModalOcclusion(occluded);
+  }
+
+  browserWorkOpenPopover(
+    kind: import('../shared/browser-work').BrowserPopoverKind,
+    anchorBounds?: import('../shared/browser-work').BrowserOverlayBounds,
+  ) {
+    this.browserWorkspace.openPopover(kind, anchorBounds);
+  }
+
+  browserWorkClosePopover() {
+    this.browserWorkspace.closePopover();
+  }
+
+  browserWorkOpenSettings() {
+    this.browserWorkspace.closePopover();
+    this.emit({ type: 'browser_work.open_settings' });
+  }
+
+  async browserWorkSetModalPanel(panel: import('../shared/browser-work').BrowserWorkModalPanel) {
+    await this.browserWorkspace.setModalPanel(panel);
+  }
+
+  browserWorkTabCreate(url?: string, activate?: boolean) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.createTab(url, activate);
+  }
+
+  browserWorkTabSwitch(tabId: string) {
+    this.browserWorkspace.switchTab(tabId);
+  }
+
+  browserWorkTabClose(tabId: string) {
+    this.browserWorkspace.closeTab(tabId);
+  }
+
+  async browserWorkNavigate(input: { tabId?: string; url: string }) {
+    this.syncBrowserWorkScope();
+    await this.browserWorkspace.navigate(input);
+  }
+
+  browserWorkNavAction(action: 'back' | 'forward' | 'reload' | 'stop', tabId?: string) {
+    this.browserWorkspace.navAction(action, tabId);
+  }
+
+  browserWorkSetZoom(action: 'in' | 'out' | 'reset', tabId?: string) {
+    return this.browserWorkspace.setZoom(action, tabId);
+  }
+
+  browserWorkSetDevicePreset(preset: import('../shared/browser-work').BrowserDevicePreset, tabId?: string) {
+    this.browserWorkspace.setDevicePreset(preset, tabId);
+  }
+
+  browserWorkFindInPage(query: string, forward?: boolean) {
+    this.browserWorkspace.findInPageQuery(query, forward);
+  }
+
+  browserWorkStopFindInPage() {
+    this.browserWorkspace.stopFindInPage();
+  }
+
+  browserWorkPrint(tabId?: string) {
+    this.browserWorkspace.printPage(tabId);
+  }
+
+  browserWorkCaptureScreenshot(tabId?: string) {
+    return this.browserWorkspace.captureScreenshotToDisk(tabId);
+  }
+
+  browserWorkSetComposerExpanded(expanded: boolean) {
+    this.browserWorkspace.setComposerExpanded(expanded);
+  }
+
+  browserWorkUpdateComposerOptions(
+    patch: import('../shared/browser-work').BrowserComposerOptionsPatch,
+  ) {
+    this.browserWorkspace.updateComposerOptions(patch);
+  }
+
+  browserWorkFocusOverlay(target: 'page' | 'composer' | 'popover') {
+    this.browserWorkspace.focusOverlay(target);
+  }
+
+  browserWorkToggleAnnotationMode(active?: boolean) {
+    this.browserWorkspace.toggleAnnotationMode(active);
+  }
+
+  browserWorkRemoveAnnotation(annotationId: string) {
+    this.browserWorkspace.removeAnnotation(annotationId);
+  }
+
+  browserWorkUpdateAnnotationComment(annotationId: string, comment: string) {
+    this.browserWorkspace.updateAnnotationComment(annotationId, comment);
+  }
+
+  async browserWorkFocusAnnotation(annotationId: string | null) {
+    await this.browserWorkspace.focusAnnotation(annotationId);
+  }
+
+  browserWorkClearAnnotations() {
+    this.browserWorkspace.clearAnnotations();
+  }
+
+  browserWorkResumeHandover() {
+    this.browserWorkspace.resumeHandover('user_confirmed');
+  }
+
+  browserWorkSetAgentPaused(paused: boolean) {
+    this.browserWorkspace.setAgentPaused(paused);
+  }
+
+  browserWorkRecordingStart() {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.startRecording();
+  }
+
+  browserWorkRecordingSetPaused(paused: boolean) {
+    return this.browserWorkspace.setRecordingPaused(paused);
+  }
+
+  browserWorkRecordingRemoveStep(stepId: string) {
+    return this.browserWorkspace.removeRecordedStep(stepId);
+  }
+
+  browserWorkRecordingStop() {
+    return this.browserWorkspace.stopRecording();
+  }
+
+  browserWorkRecordingCancel() {
+    return this.browserWorkspace.cancelRecording();
+  }
+
+  browserWorkPlaybooksList() {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.listPlaybooks();
+  }
+
+  browserWorkPlaybookGet(id: string) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.getPlaybook(id);
+  }
+
+  browserWorkPlaybookSave(input: {
+    playbook?: import('../shared/browser-work').BrowserPlaybook;
+    yaml?: string;
+    includeSnapshots?: boolean;
+  }) {
+    this.syncBrowserWorkScope();
+    const saved = this.browserWorkspace.savePlaybook(input);
+    this.workbenchMentionSourcesCache = null;
+    return saved;
+  }
+
+  browserWorkPlaybookClearSnapshots(id: string) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.clearPlaybookSnapshots(id);
+  }
+
+  browserWorkPlaybookDelete(id: string) {
+    this.syncBrowserWorkScope();
+    const ok = this.browserWorkspace.deletePlaybook(id);
+    if (ok) {
+      this.workbenchMentionSourcesCache = null;
+    }
+    return ok;
+  }
+
+  browserWorkPlaybookRun(input: {
+    playbookId: string;
+    params?: Record<string, unknown>;
+    tabId?: string;
+  }) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.runPlaybook(input);
+  }
+
+  browserWorkPlaybookHealApply(proposalId?: string) {
+    this.syncBrowserWorkScope();
+    const saved = this.browserWorkspace.applyPlaybookHealUpdate(proposalId);
+    if (saved) {
+      this.workbenchMentionSourcesCache = null;
+    }
+    return saved;
+  }
+
+  browserWorkPlaybookHealDismiss() {
+    this.syncBrowserWorkScope();
+    this.browserWorkspace.dismissPlaybookHealUpdate();
+  }
+
+  browserWorkListHistory(query?: string, limit?: number) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.listHistory(query, limit);
+  }
+
+  browserWorkSuggest(query?: string, limit?: number) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.getOmniboxSuggestions(query, limit);
+  }
+
+  browserWorkSyncOmnibox(input: {
+    open: boolean;
+    query?: string;
+    activeIndex?: number;
+    anchorBounds?: import('../shared/browser-work').BrowserOverlayBounds;
+  }) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.syncOmnibox(input);
+  }
+
+  browserWorkClearData(options: import('../shared/browser-work').BrowserClearDataOptions) {
+    return this.browserWorkspace.clearData(options);
+  }
+
+  browserWorkBookmarkAdd(input: { title: string; url: string; faviconUrl?: string; folder?: string }) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.addBookmark(input);
+  }
+
+  browserWorkBookmarkRemove(id: string) {
+    this.browserWorkspace.removeBookmark(id);
+  }
+
+  browserWorkImportBookmarks(source: 'chrome' | 'edge') {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.importBookmarks(source);
+  }
+
+  browserWorkListCredentials() {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.listCredentials();
+  }
+
+  browserWorkSaveCredential(input: {
+    id?: string;
+    url: string;
+    label?: string;
+    username: string;
+    password: string;
+  }) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.saveCredential(input);
+  }
+
+  browserWorkDeleteCredential(id: string) {
+    this.browserWorkspace.deleteCredential(id);
+  }
+
+  browserWorkDecideSavePrompt(save: boolean) {
+    this.browserWorkspace.decideSavePrompt(save);
+  }
+
+  browserWorkImportPasswordsCsv(input: { filePath: string; deleteSourceAfterImport: boolean }) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.importPasswordsCsv(input);
+  }
+
+  browserWorkAutofillManual(credentialId: string) {
+    return this.browserWorkspace.autofillManual(credentialId);
+  }
+
+  async browserWorkUpdateSettings(patch: Partial<import('../shared/browser-work').BrowserSettingsState>) {
+    this.syncBrowserWorkScope();
+    const updated = this.browserWorkspace.updateSettings(patch);
+    if (typeof patch.executorModelProfileId === 'string') {
+      await this.agentRuntime
+        .call({
+          type: 'models.save_browser_executor',
+          executor_model_profile_id: updated.executorModelProfileId,
+        })
+        .catch(() => undefined);
+    }
+    return updated;
+  }
+
+  browserWorkPickCsvFile() {
+    return this.browserWorkspace.pickCsvFile();
+  }
+
+  browserWorkRevealDownload(id: string) {
+    this.browserWorkspace.revealDownload(id);
+  }
+
+  browserWorkOpenExternal(url?: string) {
+    this.browserWorkspace.openExternal(url);
+  }
+
+  async browserWorkAgentGetSession(sessionId?: string): Promise<{
+    session_id: string;
+    title: string;
+    messages: import('../shared/agent-runtime').BuiltinAgentSessionMessage[];
+  } | null> {
+    const contextId = this.browserWorkContextId();
+    const cleanId = sessionId?.trim();
+    if (!cleanId) return null;
+    const detail = (await this.agentRuntime
+      .call({
+        type: 'sessions.get',
+        owner_id: 'builtin.browser-work',
+        context_id: contextId,
+        session_id: cleanId,
+      })
+      .catch(() => null)) as {
+      session_id?: string;
+      title?: string;
+      messages?: import('../shared/agent-runtime').BuiltinAgentSessionMessage[];
+    } | null;
+    if (!detail?.session_id) return null;
+    return {
+      session_id: detail.session_id,
+      title: detail.title?.trim() || '跑腿',
+      messages: Array.isArray(detail.messages) ? detail.messages : [],
+    };
+  }
+
+  async browserWorkAgentRun(input: {
+    prompt: string;
+    sessionId?: string;
+    createNewSession?: boolean;
+    model?: string;
+    thinking?: string;
+    approvalMode?: import('../shared/agent-runtime').BuiltinAgentApprovalMode;
+    attachments?: import('../shared/contracts').WorkbenchBuildAttachment[];
+    useAnnotations?: boolean;
+  }) {
+    this.syncBrowserWorkScope();
+    if (this.browserWorkspace.getState().popover === 'composer-options') {
+      this.browserWorkspace.closePopover();
+    }
+    const contextId = this.browserWorkContextId();
+    const cwd = app.getPath('userData');
+    const annotations = input.useAnnotations !== false ? this.browserWorkspace.consumeAnnotationsForSubmit() : [];
+    const activeTab = this.browserWorkspace.getActiveTab();
+    const composerState = this.browserWorkspace.getState().composer;
+    const effectiveModel = input.model?.trim() || composerState.modelId || undefined;
+    const effectiveThinking = input.thinking?.trim() || composerState.thinkingLevel || undefined;
+    const effectiveApprovalMode =
+      input.approvalMode ||
+      composerState.approvalMode ||
+      (typeof this.store.agentApprovalMode === 'function'
+        ? this.store.agentApprovalMode()
+        : ('request_approval' as const));
+    const rawPrompt = input.prompt.trim();
+    const effectivePrompt =
+      rawPrompt || (annotations.length > 0 ? '请根据我刚刚在页面上标注的批注要求处理当前网页。' : '请查看当前打开的网页并告诉我概况。');
+
+    const opened = (await this.agentRuntime.call({
+      type: 'sessions.open',
+      owner_id: 'builtin.browser-work',
+      profile: 'browser-work',
+      context_id: contextId,
+      ...(input.sessionId && !input.createNewSession ? { session_id: input.sessionId } : { create_new: true }),
+      cwd,
+    })) as { context_id: string; session_id: string };
+
+    const settings = this.browserWorkspace.getSettings();
+    const activeContextHint = activeTab
+      ? `当前活跃标签页：tab_id=${activeTab.id}，title=${JSON.stringify(activeTab.title)}，url=${JSON.stringify(activeTab.url)}。`
+      : '当前尚未打开网页。';
+
+    const result = (await this.agentRuntime.call({
+      type: 'messages.submit',
+      owner_id: 'builtin.browser-work',
+      profile: 'browser-work',
+      context_id: opened.context_id,
+      session_id: opened.session_id,
+      text: effectivePrompt,
+      ...(effectiveModel ? { model: effectiveModel } : {}),
+      ...(effectiveThinking ? { thinking: effectiveThinking } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(annotations.length > 0 ? { browser_annotations: annotations } : {}),
+      ...(settings.executorModelProfileId ? { browser_executor_model: settings.executorModelProfileId } : {}),
+      ...(activeTab ? { browser_tab_id: activeTab.id } : {}),
+      append_system_prompt: activeContextHint,
+      auth_id: this.workbenchApprovalAuthId,
+      approval_mode: effectiveApprovalMode,
+      organization_id: this.activeOrganizationId ?? null,
+      cwd,
+    })) as {
+      run_id: string;
+      session_id: string;
+      status: import('../shared/agent-runtime').BuiltinAgentRunState['status'];
+    };
+
+    if (result.status === 'running') {
+      this.activeAgentRuns.add(result.run_id);
+      this.activeBrowserWorkRunId = result.run_id;
+      this.browserWorkspace.setComposerSession(result.session_id, result.run_id);
+      // Always collapse to the compact single-line status capsule while driving the webpage.
+      this.browserWorkspace.setComposerExpanded(false);
+      this.browserWorkspace.setAgentRunState({
+        runId: result.run_id,
+        stepLabel: '正在分析页面…',
+        stepCount: 0,
+        paused: false,
+        status: 'running',
+      });
+      this.syncPreventSystemSleep();
+    }
+    return result;
+  }
+
+  async browserWorkAgentPoll(input: { runId: string; after?: number; waitMs?: number }) {
+    const polled = (await this.agentRuntime.call({
+      type: 'runs.events',
+      owner_id: 'builtin.browser-work',
+      run_id: input.runId,
+      ...(input.after !== undefined ? { after: input.after } : {}),
+      ...(input.waitMs !== undefined ? { wait_ms: input.waitMs } : {}),
+    })) as {
+      run: import('../shared/agent-runtime').BuiltinAgentRunState;
+      events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
+      next_cursor: number;
+    };
+    if (polled.run.status === 'running') {
+      this.activeAgentRuns.add(polled.run.run_id);
+    } else {
+      this.activeAgentRuns.delete(polled.run.run_id);
+      if (this.activeBrowserWorkRunId === polled.run.run_id) {
+        this.activeBrowserWorkRunId = null;
+        this.browserWorkspace.setAgentRunState({
+          runId: null,
+          stepLabel: '',
+          stepCount: 0,
+          paused: false,
+          status: 'idle',
+        });
+        this.browserWorkspace.setComposerSession(polled.run.session_id, null);
+      }
+    }
+    this.syncPreventSystemSleep();
+    return polled;
+  }
+
+  async browserWorkAgentCancel(runId: string) {
+    this.browserWorkspace.resumeHandover('cancelled');
+    const cancelled = (await this.agentRuntime.call({
+      type: 'runs.cancel',
+      owner_id: 'builtin.browser-work',
+      run_id: runId,
+    })) as import('../shared/agent-runtime').BuiltinAgentRunState;
+    if (cancelled.status !== 'running') {
+      this.activeAgentRuns.delete(runId);
+      if (this.activeBrowserWorkRunId === runId) this.activeBrowserWorkRunId = null;
+      this.browserWorkspace.setAgentRunState({
+        runId: null,
+        stepLabel: '',
+        stepCount: 0,
+        paused: false,
+        status: 'idle',
+      });
+      this.browserWorkspace.setComposerSession(cancelled.session_id, null);
+    }
+    this.syncPreventSystemSleep();
+    return cancelled;
+  }
+
+  async browserWorkAgentResolveApproval(input: {
+    runId: string;
+    approvalId: string;
+    allowed: boolean;
+    allowForRun?: boolean;
+    feedback?: string;
+  }) {
+    return await this.agentRuntime.call({
+      type: 'runs.respond_approval',
+      owner_id: 'builtin.browser-work',
+      run_id: input.runId,
+      approval_id: input.approvalId,
+      auth_id: this.workbenchApprovalAuthId,
+      allowed: input.allowed,
+      ...(input.allowForRun ? { allow_for_run: true } : {}),
+      ...(input.feedback?.trim() ? { feedback: input.feedback.trim() } : {}),
+    });
+  }
+
+  async browserWorkAgentAnswerQuestion(input: {
+    runId: string;
+    questionId: string;
+    answers: import('../shared/agent-runtime').BuiltinAgentQuestionResponseItem[];
+    skipped?: boolean;
+  }) {
+    return await this.agentRuntime.call({
+      type: 'runs.answer_question',
+      owner_id: 'builtin.browser-work',
+      run_id: input.runId,
+      question_id: input.questionId,
+      answers: input.answers,
+      ...(input.skipped ? { skipped: true } : {}),
+      auth_id: this.workbenchApprovalAuthId,
+      approval_mode:
+        typeof this.store.agentApprovalMode === 'function'
+          ? this.store.agentApprovalMode()
+          : ('request_approval' as const),
+      organization_id: this.activeOrganizationId ?? null,
+    });
   }
 }

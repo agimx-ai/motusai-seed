@@ -1,0 +1,483 @@
+import type { CapabilityDefinition, SeedInvocation, TranslationMessages } from '@motus-ai/seed-sdk';
+import { BUILTIN_BROWSER_PLUGIN_ID } from '../../shared/builtin-capabilities';
+
+export type BuiltinBrowserBridge = {
+  handleCapabilityInvoke(
+    method: string,
+    args: Record<string, unknown>,
+    callerPluginId?: string,
+  ): Promise<unknown>;
+};
+
+export const builtinBrowserCapability: CapabilityDefinition = {
+  id: 'browser',
+  version: 1,
+  exposure: 'plugin',
+  descriptionKey: 'capabilities.browser.description',
+  methods: [
+    {
+      name: 'tabs',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.tabs.display_name',
+      descriptionKey: 'capabilities.browser.methods.tabs.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'new', 'switch', 'close'] },
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          background: { type: 'boolean' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          active_tab_id: { type: ['string', 'null'] },
+          tabs: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'navigate',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.navigate.display_name',
+      descriptionKey: 'capabilities.browser.methods.navigate.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['goto', 'back', 'forward', 'reload', 'wait'] },
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          wait_for_text: { type: 'string' },
+          wait_for_selector: { type: 'string' },
+          timeout_ms: { type: 'integer', minimum: 500, maximum: 30000 },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          title: { type: 'string' },
+          loaded: { type: 'boolean' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'snapshot',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.snapshot.display_name',
+      descriptionKey: 'capabilities.browser.methods.snapshot.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          include_offscreen: { type: 'boolean' },
+          max_elements: { type: 'integer', minimum: 10, maximum: 300 },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          title: { type: 'string' },
+          is_login_page: { type: 'boolean' },
+          available_credentials: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          element_count: { type: 'integer' },
+          elements: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          text_excerpt: { type: 'string' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'act',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.act.display_name',
+      descriptionKey: 'capabilities.browser.methods.act.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'write',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          action: {
+            type: 'string',
+            enum: ['click', 'double_click', 'fill', 'type', 'select', 'hover', 'scroll', 'press_key', 'upload'],
+          },
+          ref: { type: 'string' },
+          selector: { type: 'string' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          text: { type: 'string' },
+          value: { type: 'string' },
+          key: { type: 'string' },
+          delta_x: { type: 'number' },
+          delta_y: { type: 'number' },
+          file_paths: { type: 'array', items: { type: 'string' } },
+          clear_first: { type: 'boolean' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          title: { type: 'string' },
+          navigated: { type: 'boolean' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'screenshot',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.screenshot.display_name',
+      descriptionKey: 'capabilities.browser.methods.screenshot.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          ref: { type: 'string' },
+          selector: { type: 'string' },
+          annotate_refs: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'read',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.read.display_name',
+      descriptionKey: 'capabilities.browser.methods.read.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          mode: { type: 'string', enum: ['markdown', 'text', 'console', 'network'] },
+          selector: { type: 'string' },
+          max_chars: { type: 'integer', minimum: 200, maximum: 40000 },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          title: { type: 'string' },
+          content: { type: 'string' },
+          entries: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'autofill',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.autofill.display_name',
+      descriptionKey: 'capabilities.browser.methods.autofill.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'control',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          credential_id: { type: 'string' },
+          submit: { type: 'boolean' },
+        },
+        required: ['credential_id'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          filled_username: { type: 'boolean' },
+          filled_password: { type: 'boolean' },
+          submitted: { type: 'boolean' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'handover',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.handover.display_name',
+      descriptionKey: 'capabilities.browser.methods.handover.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          reason: { type: 'string', enum: ['login', 'captcha', 'payment', 'two_factor', 'manual'] },
+          message: { type: 'string' },
+          wait_for_url_change: { type: 'boolean' },
+          timeout_ms: { type: 'integer', minimum: 5000, maximum: 600000 },
+        },
+        required: ['reason', 'message'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          resumed: { type: 'boolean' },
+          reason: { type: 'string' },
+          url: { type: 'string' },
+          title: { type: 'string' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'list_playbooks',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.list_playbooks.display_name',
+      descriptionKey: 'capabilities.browser.methods.list_playbooks.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          playbooks: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'run_playbook',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.run_playbook.display_name',
+      descriptionKey: 'capabilities.browser.methods.run_playbook.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'write',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          playbook_id: {
+            type: 'string',
+            description: 'Saved local Errands playbook ID (from list_playbooks). Omit when passing inline yaml.',
+          },
+          yaml: {
+            type: 'string',
+            description:
+              'Inline validated Errands Playbook YAML (for plugins or bundled workbench playbooks to drive background web collection safely without bundling Chromium/Playwright).',
+          },
+          params: { type: 'object', additionalProperties: true },
+          tab_id: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          playbook_id: { type: 'string' },
+          playbook_name: { type: 'string' },
+          run_mode: { type: 'string' },
+          steps_total: { type: 'integer' },
+          steps_executed: { type: 'integer' },
+          outputs: { type: 'object', additionalProperties: true },
+          downloads: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          final_url: { type: 'string' },
+          final_title: { type: 'string' },
+          error: { type: 'string' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'propose_playbook_heal',
+      annotations: { 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.propose_playbook_heal.display_name',
+      descriptionKey: 'capabilities.browser.methods.propose_playbook_heal.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          playbook_id: { type: 'string' },
+          changes: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        required: ['playbook_id', 'changes'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          proposed: { type: 'boolean' },
+          proposal: { type: ['object', 'null'], additionalProperties: true },
+        },
+        additionalProperties: true,
+      },
+    },
+  ],
+};
+
+export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
+  'en-US': {
+    capabilities: {
+      browser: {
+        description: 'Inspect and operate the built-in Errands browser via in-process CDP.',
+        methods: {
+          tabs: {
+            display_name: 'Manage browser tabs',
+            description: 'List, open, switch, or close tabs in the built-in Errands browser.',
+          },
+          navigate: {
+            display_name: 'Navigate browser page',
+            description: 'Open a URL, go back/forward, reload, or wait for page text/selector.',
+          },
+          snapshot: {
+            display_name: 'Inspect page structure',
+            description: 'Extract compact interactive accessibility elements (@e1, @e2...) and login metadata.',
+          },
+          act: {
+            display_name: 'Operate page element',
+            description: 'Click, fill, type, select, hover, scroll, press key, or upload file via trusted CDP events.',
+          },
+          screenshot: {
+            display_name: 'Capture browser screenshot',
+            description: 'Capture viewport or element screenshot when visual verification is needed.',
+          },
+          read: {
+            display_name: 'Read page content or diagnostics',
+            description: 'Extract readable page text/markdown, console errors, or failed network requests.',
+          },
+          autofill: {
+            display_name: 'Securely autofill saved credentials',
+            description: 'Fill an exact-origin saved credential into the login form without exposing plaintext passwords to the model.',
+          },
+          handover: {
+            display_name: 'Pause for user takeover',
+            description: 'Pause execution and invite the user to complete login, QR scan, CAPTCHA, or payment in the embedded browser.',
+          },
+          list_playbooks: {
+            display_name: 'List browser playbooks',
+            description: 'List saved Teach-Me YAML browser automation playbooks with their inputs and output definitions.',
+          },
+          run_playbook: {
+            display_name: 'Run browser playbook',
+            description:
+              'Run a saved local YAML playbook (playbook_id) or an inline plugin/workbench YAML playbook (yaml) deterministically along the fast CDP lane and return structured outputs or downloads.',
+          },
+          propose_playbook_heal: {
+            display_name: 'Propose playbook locator update',
+            description: 'Surface a one-click prompt to save healed element locators back into a saved YAML playbook.',
+          },
+        },
+      },
+    },
+  },
+  'zh-CN': {
+    capabilities: {
+      browser: {
+        description: '通过进程内 CDP 查看并操作「跑腿」内置浏览器。',
+        methods: {
+          tabs: {
+            display_name: '管理浏览器标签页',
+            description: '列出、新建、切换或关闭内置浏览器中的标签页。',
+          },
+          navigate: {
+            display_name: '浏览与跳转网页',
+            description: '打开网址、前进/后退、刷新或等待页面元素/文本出现。',
+          },
+          snapshot: {
+            display_name: '读取页面可交互结构',
+            description: '抽取紧凑无障碍树与 @eN 短引用，并识别登录态及可用凭据摘要。',
+          },
+          act: {
+            display_name: '操作网页元素',
+            description: '通过浏览器级可信 CDP 事件执行点击、填写、选择、滚动、按键或上传文件。',
+          },
+          screenshot: {
+            display_name: '截取网页画面',
+            description: '按需截取当前视口或指定元素画面用于视觉核验。',
+          },
+          read: {
+            display_name: '读取网页正文或日志',
+            description: '抽取网页正文摘要、控制台报错或失败网络请求。',
+          },
+          autofill: {
+            display_name: '零明文自动填充密码',
+            description: '经用户确认后由宿主按同源凭据 ID 直接填充登录表单，大模型不接触明文密码。',
+          },
+          handover: {
+            display_name: '暂停等待人工接管',
+            description: '遇到登录、扫码、验证码或支付时暂停并提示用户在内嵌网页中完成，完成后自动续跑。',
+          },
+          list_playbooks: {
+            display_name: '列出跑腿剧本',
+            description: '列出已保存的「带我做一遍」YAML 自动化剧本及其入参和产出物定义。',
+          },
+          run_playbook: {
+            display_name: '运行跑腿剧本',
+            description:
+              '按确定性快车道高速回放已保存的 YAML 跑腿剧本（playbook_id），或直接执行插件/工作台自带的标准 YAML 剧本（yaml），并返回采集的表格、文件或执行结果。',
+          },
+          propose_playbook_heal: {
+            display_name: '建议更新剧本定位',
+            description: '当 AI 语义自愈找到改版后的新元素定位时，向用户轻提示是否一键写回原跑腿剧本。',
+          },
+        },
+      },
+    },
+  },
+};
+
+export class BuiltinBrowserService {
+  private bridge: BuiltinBrowserBridge | null = null;
+
+  setBridge(bridge: BuiltinBrowserBridge | null): void {
+    this.bridge = bridge;
+  }
+
+  async invoke(method: string, invocation: SeedInvocation): Promise<unknown> {
+    if (!this.bridge) {
+      throw Object.assign(new Error('内置浏览器尚未就绪，请先打开「跑腿」页面。'), {
+        code: 'browser_unavailable',
+      });
+    }
+    const args =
+      invocation.arguments && typeof invocation.arguments === 'object' && !Array.isArray(invocation.arguments)
+        ? (invocation.arguments as Record<string, unknown>)
+        : {};
+    const caller =
+      invocation.principal?.kind === 'plugin'
+        ? invocation.principal.plugin_id
+        : invocation.principal?.kind === 'local_client'
+          ? invocation.principal.client_id
+          : BUILTIN_BROWSER_PLUGIN_ID;
+    return await this.bridge.handleCapabilityInvoke(method, args, caller);
+  }
+}

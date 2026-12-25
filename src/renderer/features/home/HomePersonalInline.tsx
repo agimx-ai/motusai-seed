@@ -185,7 +185,7 @@ export function useHomePersonalAgent({
  * (same attack/release envelope + rolling peak cadence as Meeting's live waveform,
  * mutating DOM heights directly in 60fps rAF with zero React re-renders and zero fake idle motion).
  */
-function LiveVoiceWave({
+export function LiveVoiceWave({
   levelRef,
   active,
 }: {

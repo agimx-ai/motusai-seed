@@ -9,6 +9,7 @@ export type PersonalHostAction =
   | 'workbench.query'
   | 'workbench.consult'
   | 'workbench.open'
+  | 'browser_work.open'
   | 'workmate.rooms'
   | 'workmate.room_detail'
   | 'workmate.send_message'
@@ -188,6 +189,21 @@ export function buildPersonalAgentTools(
       }),
       execute: async (_id, params, signal) => {
         const res = await invokePersonal('workbench.open', params as Record<string, unknown>, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
+      name: 'personal_open_browser_work',
+      label: '打开「跑腿」内置浏览器页面',
+      description:
+        '当用户想直观查看网页跑腿过程、或后台网页任务需要用户手动扫码登录/完成验证时，切换到「跑腿」页面并可指定聚焦的标签页或打开网址。',
+      parameters: Type.Object({
+        tab_id: Type.Optional(Type.String({ description: '可选：要切换聚焦的跑腿标签页 tab_id。' })),
+        url: Type.Optional(Type.String({ maxLength: 2000, description: '可选：顺手打开的网页地址。' })),
+      }),
+      execute: async (_id, params, signal) => {
+        const res = await invokePersonal('browser_work.open', params as Record<string, unknown>, signal);
         return formatJsonResult(res);
       },
     }),

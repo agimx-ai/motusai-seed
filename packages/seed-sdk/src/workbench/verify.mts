@@ -60,9 +60,142 @@ const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs']);
 const FUNCTION_CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '.cts', '.cjs']);
 const ALLOWED_IMPORT_SET = new Set<string>(WORKBENCH_ALLOWED_IMPORTS);
 const MANAGED_COLLECTION_KEY_RE = /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9_]+)\.[a-z][a-z0-9_]{0,63}$/i;
+const BUNDLED_PLAYBOOK_PATH_RE = /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i;
+const BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE = /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.snapshots\.json$/i;
+const MAX_PLAYBOOK_YAML_BYTES = 512 * 1024;
+const MAX_PLAYBOOK_SNAPSHOTS_BYTES = 768 * 1024;
+const SAFE_PLAYBOOK_SNAPSHOT_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|webp|png);base64,[A-Za-z0-9+/=]+$/;
+const FORBIDDEN_PLAYBOOK_URL_SCHEME_RE = /\b(?:javascript|data|file|chrome|about|vbscript)\s*:/i;
 
 function isCloudFunctionSourcePath(relPath: string): boolean {
   return relPath.replace(/\\/g, '/').startsWith('functions/');
+}
+
+function isBundledPlaybookPath(relPath: string): boolean {
+  return relPath.replace(/\\/g, '/').startsWith('playbooks/');
+}
+
+function validateBundledPlaybookSnapshotsJson(relPath: string, content: string): WorkbenchVerifyIssue[] {
+  const issues: WorkbenchVerifyIssue[] = [];
+  if (Buffer.byteLength(content, 'utf8') > MAX_PLAYBOOK_SNAPSHOTS_BYTES) {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbook snapshots sidecar exceeds the 768 KiB limit.',
+    });
+    return issues;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbook snapshots sidecar must be valid UTF-8 JSON.',
+    });
+    return issues;
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    (parsed as { version?: unknown }).version !== 1 ||
+    !(parsed as { snapshots?: unknown }).snapshots ||
+    typeof (parsed as { snapshots?: unknown }).snapshots !== 'object' ||
+    Array.isArray((parsed as { snapshots?: unknown }).snapshots)
+  ) {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbook snapshots sidecar must declare version: 1 and a snapshots object.',
+    });
+    return issues;
+  }
+  const snapshots = (parsed as { snapshots: Record<string, unknown> }).snapshots;
+  for (const [stepId, entry] of Object.entries(snapshots)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const snap = entry as { data_url?: unknown; redacted_reason?: unknown };
+    if (snap.redacted_reason === 'password' && snap.data_url) {
+      issues.push({
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: `Snapshot "${stepId}" is marked as password-redacted and must not embed an image.`,
+      });
+      break;
+    }
+    if (snap.data_url !== undefined) {
+      if (typeof snap.data_url !== 'string' || !SAFE_PLAYBOOK_SNAPSHOT_DATA_URL_RE.test(snap.data_url)) {
+        issues.push({
+          stage: 'security',
+          severity: 'error',
+          file: relPath,
+          message: `Snapshot "${stepId}" must only use a raster image base64 data URL (jpeg/webp/png).`,
+        });
+        break;
+      }
+    }
+  }
+  return issues;
+}
+
+function validateBundledPlaybookYaml(relPath: string, content: string): WorkbenchVerifyIssue[] {
+  const normalized = relPath.replace(/\\/g, '/');
+  if (BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE.test(normalized)) {
+    return validateBundledPlaybookSnapshotsJson(relPath, content);
+  }
+  const issues: WorkbenchVerifyIssue[] = [];
+  if (!BUNDLED_PLAYBOOK_PATH_RE.test(normalized)) {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbooks must use safe filenames under playbooks/<slug>.yaml (or optional .snapshots.json sidecar).',
+    });
+    return issues;
+  }
+  if (Buffer.byteLength(content, 'utf8') > MAX_PLAYBOOK_YAML_BYTES) {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbook YAML exceeds the 512 KiB limit.',
+    });
+    return issues;
+  }
+  if (!/^\s*steps\s*:/m.test(content)) {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbook YAML must declare a valid "steps:" list.',
+    });
+  }
+  const urlLines = content.match(/^\s*(?:start_url|url|site_origin)\s*:\s*.+$/gm) ?? [];
+  for (const line of urlLines) {
+    if (FORBIDDEN_PLAYBOOK_URL_SCHEME_RE.test(line)) {
+      issues.push({
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: 'Bundled playbook URLs must only use http:// or https:// (forbidden URI scheme detected).',
+      });
+      break;
+    }
+  }
+  if (/^\s*password\s*:\s*(?!\s*(?:""|''|\{\{|$))\S+/im.test(content)) {
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      message: 'Bundled playbook YAML must never contain hardcoded plaintext passwords; use handover_login instead.',
+    });
+  }
+  return issues;
 }
 
 function isAllowedCloudFunctionImport(
@@ -86,6 +219,7 @@ function realpathOrResolve(targetPath: string): string {
 
 function forbidFunctionImportsInFrontendPlugin(sourceDir: string): esbuild.Plugin {
   const functionsRoot = join(realpathOrResolve(sourceDir), 'functions');
+  const playbooksRoot = join(realpathOrResolve(sourceDir), 'playbooks');
   return {
     name: 'forbid-function-imports-in-frontend',
     setup(build) {
@@ -94,12 +228,22 @@ function forbidFunctionImportsInFrontendPlugin(sourceDir: string): esbuild.Plugi
         if (!args.path.startsWith('.') && !args.path.startsWith('/')) return null;
         const baseDir = realpathOrResolve(args.resolveDir || sourceDir);
         const resolved = resolve(baseDir, args.path);
-        const rel = relative(functionsRoot, resolved);
-        if (rel === '' || (!rel.startsWith('..') && !rel.startsWith('/'))) {
+        const relFn = relative(functionsRoot, resolved);
+        if (relFn === '' || (!relFn.startsWith('..') && !relFn.startsWith('/'))) {
           return {
             errors: [
               {
                 text: `Frontend modules cannot import Cloud Function files directly ("${args.path}"). Call them via useFunction() or edge.functions.invoke().`,
+              },
+            ],
+          };
+        }
+        const relPb = relative(playbooksRoot, resolved);
+        if (relPb === '' || (!relPb.startsWith('..') && !relPb.startsWith('/'))) {
+          return {
+            errors: [
+              {
+                text: `Frontend modules cannot import Errands Playbook YAML files directly ("${args.path}"). Execute them via the workbench Business Copilot (browser_run_playbook).`,
               },
             ],
           };
@@ -533,6 +677,11 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         file: relPath,
         message: 'Local SQLite database files must never be bundled in app source.',
       });
+      continue;
+    }
+    if (isBundledPlaybookPath(relPath)) {
+      const content = await readFile(join(options.sourceDir, relPath), 'utf8');
+      issues.push(...validateBundledPlaybookYaml(relPath, content));
       continue;
     }
     const isFunctionFile = isCloudFunctionSourcePath(relPath);

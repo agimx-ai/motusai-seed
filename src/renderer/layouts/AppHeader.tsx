@@ -54,6 +54,7 @@ type AppHeaderProps = {
   activityActions?: ReactNode;
   homeActionsRef?: Ref<HTMLDivElement>;
   workmateActionsRef?: Ref<HTMLDivElement>;
+  browserWorkHeaderRef?: Ref<HTMLDivElement>;
   experienceTipsActionsRef?: Ref<HTMLDivElement>;
   experienceArticle?: { onBack: () => void };
   meetingHeader?: { title: string; onBack: () => void };
@@ -76,6 +77,7 @@ export function AppHeader({
   activityActions,
   homeActionsRef,
   workmateActionsRef,
+  browserWorkHeaderRef,
   experienceTipsActionsRef,
   experienceArticle,
   meetingHeader,
@@ -115,8 +117,12 @@ export function AppHeader({
         ? activeWorkbenchApp?.name ?? ''
       : view === 'meeting'
         ? t('nav.meeting')
+      : view === 'browser-work'
+        ? t('nav.browserWork')
       : view === 'agent-settings'
         ? t('nav.agent')
+        : view === 'browser-settings'
+          ? t('nav.browser')
         : view === 'external-agent-settings'
           ? t('nav.externalAgents')
         : view === 'plugins' || view === 'plugin-settings'
@@ -557,6 +563,16 @@ export function AppHeader({
             </Fragment>
           ))}
         </nav>
+      ) : view === 'browser-work' ? (
+        <div className="flex h-full min-w-0 flex-1 items-center gap-2.5">
+          <h1 className="m-0 shrink-0 truncate text-[13.5px] font-medium">{title}</h1>
+          <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+          <div
+            ref={browserWorkHeaderRef}
+            data-slot="browser-work-header-slot"
+            className="flex h-full min-w-0 flex-1 items-center"
+          />
+        </div>
       ) : view === 'plugin-view' ? (
         <h1 className="m-0 min-w-0 truncate text-[13.5px] font-medium" title={title}>{title}</h1>
       ) : (
@@ -570,7 +586,7 @@ export function AppHeader({
         return <HeaderActionButton compact key={action.id} aria-label={action.label} onClick={action.onClick}>
           {Icon && <Icon size={size} strokeWidth={1.8} className={lowerIcon ? 'translate-y-[0.75px]' : undefined} aria-hidden="true" />}
         </HeaderActionButton>;
-      })}</div> : (actions || <span />)}
+      })}</div> : view === 'browser-work' ? null : (actions || <span />)}
     </header>
   );
 }

@@ -196,6 +196,9 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_delete_function: { labelKey: 'workbench.tools.deleteFunction', iconKey: 'icon:trash', icon: () => <Trash2 size={12} /> },
   workbench_test_function: { labelKey: 'workbench.tools.testFunction', iconKey: 'icon:play', icon: () => <Play size={12} /> },
   workbench_list_function_runs: { labelKey: 'workbench.tools.listFunctionRuns', iconKey: 'icon:history', icon: () => <History size={12} /> },
+  browser_task: { labelKey: 'workbench.tools.browserTask', iconKey: 'icon:globe', icon: () => <Globe size={12} /> },
+  browser_list_playbooks: { labelKey: 'workbench.tools.browserListPlaybooks', iconKey: 'icon:list-checks', icon: () => <ListChecks size={12} /> },
+  browser_run_playbook: { labelKey: 'workbench.tools.browserRunPlaybook', iconKey: 'icon:play', icon: () => <Play size={12} /> },
 };
 
 function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {
@@ -632,6 +635,35 @@ export function summarizeWorkbenchToolOutcome(
       ? String(t('workbench.tools.summary.runsCount', { count: out.runs.length }))
       : '';
     return makeOutcome(target, badge);
+  }
+
+  if (toolName === 'browser_run_playbook') {
+    const pbName =
+      typeof out?.playbook_name === 'string' && out.playbook_name.trim()
+        ? out.playbook_name.trim()
+        : typeof inp?.playbook_id === 'string'
+          ? inp.playbook_id.trim()
+          : '';
+    const stepsExecuted = typeof out?.steps_executed === 'number' ? out.steps_executed : 0;
+    const badge = stepsExecuted > 0 ? String(t('workbench.tools.summary.stepsCount', { count: stepsExecuted })) : '';
+    return makeOutcome(pbName, badge);
+  }
+
+  if (toolName === 'browser_task') {
+    let host = '';
+    if (typeof inp?.url === 'string' && inp.url.trim()) {
+      try {
+        host = new URL(inp.url.trim()).hostname.replace(/^www\./i, '');
+      } catch {
+        host = inp.url.trim().slice(0, 32);
+      }
+    }
+    const stepCount = typeof out?.step_count === 'number' ? out.step_count : undefined;
+    const badge =
+      stepCount && stepCount > 0
+        ? String(t('workbench.builder.stepsCompleted', { count: stepCount }))
+        : '';
+    return makeOutcome(host, badge);
   }
 
   if (toolName === 'workbench_export_file') {

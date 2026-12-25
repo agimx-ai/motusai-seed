@@ -21,6 +21,7 @@ export type BrainConfig = {
   model_profiles: BuiltinAgentModelProfile[];
   default_model_profile_id: string;
   dual_model_routing: BuiltinAgentDualModelConfig;
+  browser_executor_model_profile_id?: string;
   system_prompt: string;
 };
 

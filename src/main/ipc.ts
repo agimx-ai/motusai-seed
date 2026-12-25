@@ -1113,6 +1113,377 @@ export function registerIpc(runtime: SeedRuntime) {
       z.string().max(1000).optional().parse(reason),
     ),
   );
+  const browserOverlayBoundsSchema = z.object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite().min(0),
+    height: z.number().finite().min(0),
+  });
+  handle(ipcChannels.browserWorkGetState, () => runtime.browserWorkGetState());
+  handle(ipcChannels.browserWorkSetHostVisibility, (_event, visible) =>
+    runtime.browserWorkSetHostVisibility(z.boolean().parse(visible)),
+  );
+  handle(ipcChannels.browserWorkSyncPageBounds, (_event, bounds) =>
+    runtime.browserWorkSyncPageBounds(browserOverlayBoundsSchema.parse(bounds)),
+  );
+  handle(ipcChannels.browserWorkSyncComposerBounds, (_event, bounds, visible) =>
+    runtime.browserWorkSyncComposerBounds(
+      browserOverlayBoundsSchema.parse(bounds),
+      z.boolean().optional().parse(visible),
+    ),
+  );
+  handle(ipcChannels.browserWorkSetModalOcclusion, (_event, occluded) =>
+    runtime.browserWorkSetModalOcclusion(z.boolean().parse(occluded)),
+  );
+  handle(ipcChannels.browserWorkOpenPopover, (_event, kind, anchorBounds) =>
+    runtime.browserWorkOpenPopover(
+      z
+        .enum([
+          'more-menu',
+          'vault',
+          'device',
+          'find',
+          'composer-options',
+          'omnibox',
+          'playbooks',
+          'annotation-comment',
+          'annotations-preview',
+        ])
+        .nullable()
+        .parse(kind),
+      browserOverlayBoundsSchema.optional().parse(anchorBounds),
+    ),
+  );
+  handle(ipcChannels.browserWorkClosePopover, () => runtime.browserWorkClosePopover());
+  handle(ipcChannels.browserWorkOpenSettings, () => runtime.browserWorkOpenSettings());
+  handle(ipcChannels.browserWorkSetModalPanel, (_event, panel) =>
+    runtime.browserWorkSetModalPanel(
+      z
+        .enum(['import-bookmarks', 'import-passwords', 'passwords', 'downloads', 'history', 'clear-data'])
+        .nullable()
+        .parse(panel),
+    ),
+  );
+  handle(ipcChannels.browserWorkTabCreate, (_event, url, activate) =>
+    runtime.browserWorkTabCreate(
+      z.string().max(4000).optional().parse(url),
+      z.boolean().optional().parse(activate),
+    ),
+  );
+  handle(ipcChannels.browserWorkTabSwitch, (_event, tabId) =>
+    runtime.browserWorkTabSwitch(z.string().min(1).max(120).parse(tabId)),
+  );
+  handle(ipcChannels.browserWorkTabClose, (_event, tabId) =>
+    runtime.browserWorkTabClose(z.string().min(1).max(120).parse(tabId)),
+  );
+  handle(ipcChannels.browserWorkNavigate, (_event, input) =>
+    runtime.browserWorkNavigate(
+      z
+        .object({
+          tabId: z.string().min(1).max(120).optional(),
+          url: z.string().max(4000),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkNavAction, (_event, action, tabId) =>
+    runtime.browserWorkNavAction(
+      z.enum(['back', 'forward', 'reload', 'stop']).parse(action),
+      z.string().min(1).max(120).optional().parse(tabId),
+    ),
+  );
+  handle(ipcChannels.browserWorkSetZoom, (_event, action, tabId) =>
+    runtime.browserWorkSetZoom(
+      z.enum(['in', 'out', 'reset']).parse(action),
+      z.string().min(1).max(120).optional().parse(tabId),
+    ),
+  );
+  handle(ipcChannels.browserWorkSetDevicePreset, (_event, preset, tabId) =>
+    runtime.browserWorkSetDevicePreset(
+      z.enum(['desktop', 'mobile', 'tablet']).parse(preset),
+      z.string().min(1).max(120).optional().parse(tabId),
+    ),
+  );
+  handle(ipcChannels.browserWorkFindInPage, (_event, query, forward) =>
+    runtime.browserWorkFindInPage(
+      z.string().max(500).parse(query),
+      z.boolean().optional().parse(forward),
+    ),
+  );
+  handle(ipcChannels.browserWorkStopFindInPage, () => runtime.browserWorkStopFindInPage());
+  handle(ipcChannels.browserWorkPrint, (_event, tabId) =>
+    runtime.browserWorkPrint(z.string().min(1).max(120).optional().parse(tabId)),
+  );
+  handle(ipcChannels.browserWorkCaptureScreenshot, (_event, tabId) =>
+    runtime.browserWorkCaptureScreenshot(z.string().min(1).max(120).optional().parse(tabId)),
+  );
+  handle(ipcChannels.browserWorkSetComposerExpanded, (_event, expanded) =>
+    runtime.browserWorkSetComposerExpanded(z.boolean().parse(expanded)),
+  );
+  handle(ipcChannels.browserWorkUpdateComposerOptions, (_event, patch) =>
+    runtime.browserWorkUpdateComposerOptions(
+      z
+        .object({
+          modelId: z.string().max(200).optional(),
+          thinkingLevel: z.string().max(64).optional(),
+          approvalMode: z.enum(['', 'request_approval', 'auto_write', 'full_access']).optional(),
+        })
+        .parse(patch),
+    ),
+  );
+  handle(ipcChannels.browserWorkFocusOverlay, (_event, target) =>
+    runtime.browserWorkFocusOverlay(z.enum(['page', 'composer', 'popover']).parse(target)),
+  );
+  handle(ipcChannels.browserWorkToggleAnnotationMode, (_event, active) =>
+    runtime.browserWorkToggleAnnotationMode(z.boolean().optional().parse(active)),
+  );
+  handle(ipcChannels.browserWorkRemoveAnnotation, (_event, annotationId) =>
+    runtime.browserWorkRemoveAnnotation(z.string().min(1).max(120).parse(annotationId)),
+  );
+  handle(ipcChannels.browserWorkUpdateAnnotationComment, (_event, annotationId, comment) =>
+    runtime.browserWorkUpdateAnnotationComment(
+      z.string().min(1).max(120).parse(annotationId),
+      z.string().max(4000).parse(comment),
+    ),
+  );
+  handle(ipcChannels.browserWorkFocusAnnotation, (_event, annotationId) =>
+    runtime.browserWorkFocusAnnotation(z.string().min(1).max(120).nullable().parse(annotationId)),
+  );
+  handle(ipcChannels.browserWorkClearAnnotations, () => runtime.browserWorkClearAnnotations());
+  handle(ipcChannels.browserWorkResumeHandover, () => runtime.browserWorkResumeHandover());
+  handle(ipcChannels.browserWorkSetAgentPaused, (_event, paused) =>
+    runtime.browserWorkSetAgentPaused(z.boolean().parse(paused)),
+  );
+  handle(ipcChannels.browserWorkRecordingStart, () => runtime.browserWorkRecordingStart());
+  handle(ipcChannels.browserWorkRecordingSetPaused, (_event, paused) =>
+    runtime.browserWorkRecordingSetPaused(z.boolean().parse(paused)),
+  );
+  handle(ipcChannels.browserWorkRecordingRemoveStep, (_event, stepId) =>
+    runtime.browserWorkRecordingRemoveStep(z.string().min(1).max(80).parse(stepId)),
+  );
+  handle(ipcChannels.browserWorkRecordingStop, () => runtime.browserWorkRecordingStop());
+  handle(ipcChannels.browserWorkRecordingCancel, () => runtime.browserWorkRecordingCancel());
+  handle(ipcChannels.browserWorkPlaybooksList, () => runtime.browserWorkPlaybooksList());
+  handle(ipcChannels.browserWorkPlaybookGet, (_event, id) =>
+    runtime.browserWorkPlaybookGet(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkPlaybookSave, (_event, input) =>
+    runtime.browserWorkPlaybookSave(
+      z
+        .object({
+          playbook: z.record(z.string(), z.unknown()).optional(),
+          yaml: z.string().max(200_000).optional(),
+          includeSnapshots: z.boolean().optional(),
+        })
+        .parse(input) as {
+        playbook?: import('../shared/browser-work').BrowserPlaybook;
+        yaml?: string;
+        includeSnapshots?: boolean;
+      },
+    ),
+  );
+  handle(ipcChannels.browserWorkPlaybookClearSnapshots, (_event, id) =>
+    runtime.browserWorkPlaybookClearSnapshots(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkPlaybookDelete, (_event, id) =>
+    runtime.browserWorkPlaybookDelete(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkPlaybookRun, (_event, input) =>
+    runtime.browserWorkPlaybookRun(
+      z
+        .object({
+          playbookId: z.string().min(1).max(120),
+          params: z.record(z.string(), z.unknown()).optional(),
+          tabId: z.string().min(1).max(120).optional(),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkPlaybookHealApply, (_event, proposalId) =>
+    runtime.browserWorkPlaybookHealApply(
+      proposalId === undefined ? undefined : z.string().min(1).max(120).parse(proposalId),
+    ),
+  );
+  handle(ipcChannels.browserWorkPlaybookHealDismiss, () => runtime.browserWorkPlaybookHealDismiss());
+  handle(ipcChannels.browserWorkListHistory, (_event, query, limit) =>
+    runtime.browserWorkListHistory(
+      z.string().max(400).optional().parse(query),
+      z.number().int().min(1).max(500).optional().parse(limit),
+    ),
+  );
+  handle(ipcChannels.browserWorkSuggest, (_event, query, limit) =>
+    runtime.browserWorkSuggest(
+      z.string().max(400).optional().parse(query),
+      z.number().int().min(1).max(20).optional().parse(limit),
+    ),
+  );
+  handle(ipcChannels.browserWorkSyncOmnibox, (_event, input) =>
+    runtime.browserWorkSyncOmnibox(
+      z
+        .object({
+          open: z.boolean(),
+          query: z.string().max(400).optional(),
+          activeIndex: z.number().int().min(-1).max(50).optional(),
+          anchorBounds: browserOverlayBoundsSchema.optional(),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkClearData, (_event, options) =>
+    runtime.browserWorkClearData(
+      z
+        .object({
+          cookies: z.boolean().optional(),
+          cache: z.boolean().optional(),
+          storage: z.boolean().optional(),
+          history: z.boolean().optional(),
+          downloads: z.boolean().optional(),
+        })
+        .parse(options),
+    ),
+  );
+  handle(ipcChannels.browserWorkBookmarkAdd, (_event, input) =>
+    runtime.browserWorkBookmarkAdd(
+      z
+        .object({
+          title: z.string().max(400),
+          url: z.string().min(1).max(4000),
+          faviconUrl: z.string().max(2000).optional(),
+          folder: z.string().max(200).optional(),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkBookmarkRemove, (_event, id) =>
+    runtime.browserWorkBookmarkRemove(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkImportBookmarks, (_event, source) =>
+    runtime.browserWorkImportBookmarks(z.enum(['chrome', 'edge']).parse(source)),
+  );
+  handle(ipcChannels.browserWorkListCredentials, () => runtime.browserWorkListCredentials());
+  handle(ipcChannels.browserWorkSaveCredential, (_event, input) =>
+    runtime.browserWorkSaveCredential(
+      z
+        .object({
+          id: z.string().min(1).max(120).optional(),
+          url: z.string().min(1).max(4000),
+          label: z.string().max(200).optional(),
+          username: z.string().max(400),
+          password: z.string().min(1).max(2000),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkDeleteCredential, (_event, id) =>
+    runtime.browserWorkDeleteCredential(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkDecideSavePrompt, (_event, save) =>
+    runtime.browserWorkDecideSavePrompt(z.boolean().parse(save)),
+  );
+  handle(ipcChannels.browserWorkImportPasswordsCsv, (_event, input) =>
+    runtime.browserWorkImportPasswordsCsv(
+      z
+        .object({
+          filePath: z.string().min(1).max(4000),
+          deleteSourceAfterImport: z.boolean(),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkAutofillManual, (_event, credentialId) =>
+    runtime.browserWorkAutofillManual(z.string().min(1).max(120).parse(credentialId)),
+  );
+  handle(ipcChannels.browserWorkUpdateSettings, (_event, patch) =>
+    runtime.browserWorkUpdateSettings(
+      z
+        .object({
+          homeUrl: z.string().max(2000).optional(),
+          autoPromptSavePassword: z.boolean().optional(),
+          executorModelProfileId: z.string().max(200).optional(),
+          defaultDevicePreset: z.enum(['desktop', 'mobile', 'tablet']).optional(),
+          glowPreset: z.enum(['aurora', 'halo', 'frost', 'spark']).optional(),
+        })
+        .parse(patch),
+    ),
+  );
+  handle(ipcChannels.browserWorkPickCsvFile, () => runtime.browserWorkPickCsvFile());
+  handle(ipcChannels.browserWorkRevealDownload, (_event, id) =>
+    runtime.browserWorkRevealDownload(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkOpenExternal, (_event, url) =>
+    runtime.browserWorkOpenExternal(z.string().max(4000).optional().parse(url)),
+  );
+  handle(ipcChannels.browserWorkAgentGetSession, (_event, sessionId) =>
+    runtime.browserWorkAgentGetSession(z.string().max(160).optional().parse(sessionId)),
+  );
+  handle(ipcChannels.browserWorkAgentRun, (_event, input) =>
+    runtime.browserWorkAgentRun(
+      z
+        .object({
+          prompt: z.string().max(40_000),
+          sessionId: z.string().max(160).optional(),
+          createNewSession: z.boolean().optional(),
+          model: z.string().max(200).optional(),
+          thinking: z.string().max(64).optional(),
+          approvalMode: z.enum(['request_approval', 'auto_write', 'full_access']).optional(),
+          attachments: z.array(workbenchAttachmentSchema).max(20).optional(),
+          useAnnotations: z.boolean().optional(),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkAgentPoll, (_event, input) =>
+    runtime.browserWorkAgentPoll(
+      z
+        .object({
+          runId: z.string().min(1).max(160),
+          after: z.number().int().min(0).optional(),
+          waitMs: z.number().int().min(0).max(30_000).optional(),
+        })
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkAgentCancel, (_event, runId) =>
+    runtime.browserWorkAgentCancel(z.string().min(1).max(160).parse(runId)),
+  );
+  handle(ipcChannels.browserWorkAgentResolveApproval, (_event, input) =>
+    runtime.browserWorkAgentResolveApproval(
+      z
+        .object({
+          runId: z.string().min(1).max(160),
+          approvalId: z.string().min(1).max(160),
+          allowed: z.boolean(),
+          allowForRun: z.boolean().optional(),
+          feedback: z.string().max(4_000).optional(),
+        })
+        .strict()
+        .parse(input),
+    ),
+  );
+  handle(ipcChannels.browserWorkAgentAnswerQuestion, (_event, input) =>
+    runtime.browserWorkAgentAnswerQuestion(
+      z
+        .object({
+          runId: z.string().min(1).max(160),
+          questionId: z.string().min(1).max(160),
+          answers: z
+            .array(
+              z
+                .object({
+                  question_id: z.string().min(1).max(128),
+                  question: z.string().min(1).max(1_000),
+                  selected: z.array(z.string().max(240)).max(12),
+                  other_text: z.string().max(2_000).optional(),
+                })
+                .strict(),
+            )
+            .max(10),
+          skipped: z.boolean().optional(),
+        })
+        .strict()
+        .parse(input),
+    ),
+  );
   handle(ipcChannels.homeRecordEvent, (_event, input) => {
     const parsed = z
       .object({

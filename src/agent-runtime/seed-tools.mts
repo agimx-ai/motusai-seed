@@ -604,7 +604,9 @@ export function filterToolsByPolicy(
   descriptors: readonly DynamicAgentToolDescriptor[],
   policy: BuiltinAgentToolPolicy,
 ): DynamicAgentToolDescriptor[] {
-  const visible = descriptors.filter((item) => item.annotations?.['agent.hidden'] !== true);
+  const visible = descriptors.filter(
+    (item) => item.annotations?.['agent.hidden'] !== true && item.annotations?.['browser.only'] !== true,
+  );
   if (policy === 'none') return [];
   if (policy === 'read_only') {
     return visible.filter((item) => item.risk === 'read');

@@ -15,6 +15,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import type { Look } from '@motus-ai/seed-sdk/companion';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import type { SeedSnapshot } from '../../shared/contracts';
+import type { BrowserHandoverState } from '../../shared/browser-work';
 import type {
   HomeBriefingSnapshot,
   HomeSignalAction,
@@ -119,6 +120,7 @@ export function HomePage({
   onOpenWorkbench,
   onOpenWorkmate,
   onOpenMeeting,
+  onOpenBrowserWork,
 }: {
   snapshot: SeedSnapshot;
   resolvedTheme: 'light' | 'dark';
@@ -129,6 +131,7 @@ export function HomePage({
   onOpenWorkbench: (appId?: string, handoffPrompt?: string) => void;
   onOpenWorkmate: (roomId?: string) => void;
   onOpenMeeting: (meetingId?: string) => void;
+  onOpenBrowserWork?: (tabId?: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const reducedMotion = useReducedMotion();
@@ -146,6 +149,7 @@ export function HomePage({
   const [nextAutomationHint, setNextAutomationHint] = useState<string | null>(null);
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const [browserHandover, setBrowserHandover] = useState<BrowserHandoverState | null>(null);
 
   const personalScopeKey = `${snapshot.user?.id ?? 'anon'}:${snapshot.activeOrganizationId ?? ''}`;
 
@@ -228,11 +232,17 @@ export function HomePage({
     void loadBriefing(false);
   }, [loadBriefing, snapshot.activeOrganizationId]);
 
-  // Live sync whenever Workmate receipts, scheduled tasks, or Personal Agent navigation happen
+  // Live sync whenever Workmate receipts, scheduled tasks, background browser handovers, or Personal Agent navigation happen
   useEffect(() => {
+    void window.motusSeed
+      .browserWorkGetState?.()
+      .then((s) => setBrowserHandover(s?.handover ?? null))
+      .catch(() => undefined);
     return window.motusSeed.subscribe((event) => {
       if (event.type === 'workmate.changed' || event.type === 'home.changed') {
         void loadBriefing(true);
+      } else if (event.type === 'browser_work.changed') {
+        setBrowserHandover(event.state.handover ?? null);
       } else if (event.type === 'home.navigate') {
         if (event.target.destination === 'workbench') {
           onOpenWorkbench(event.target.appId, event.target.handoffPrompt);
@@ -240,10 +250,12 @@ export function HomePage({
           onOpenWorkmate(event.target.roomId);
         } else if (event.target.destination === 'meeting') {
           onOpenMeeting(event.target.meetingId);
+        } else if (event.target.destination === 'browser-work') {
+          onOpenBrowserWork?.(event.target.tabId);
         }
       }
     });
-  }, [loadBriefing, onOpenMeeting, onOpenWorkbench, onOpenWorkmate]);
+  }, [loadBriefing, onOpenBrowserWork, onOpenMeeting, onOpenWorkbench, onOpenWorkmate]);
 
   const speech = usePersonalSpeech();
   voiceReplyEnabledRef.current = speech.voiceReplyEnabled;
@@ -1163,6 +1175,22 @@ export function HomePage({
             <p className="mt-1.5 min-h-[22px] max-w-lg text-[13.5px] leading-relaxed text-muted-foreground transition-opacity">
               {heroSubtitle}
             </p>
+
+            {browserHandover && onOpenBrowserWork && (
+              <div className="home-slot-panel-enter mt-3 inline-flex max-w-lg items-center gap-2.5 rounded-full border border-amber-500/35 bg-amber-500/10 py-1.5 pr-1.5 pl-3.5 text-[12.5px] text-amber-800 dark:border-amber-400/35 dark:bg-amber-400/12 dark:text-amber-200">
+                <span className="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
+                <span className="min-w-0 truncate">
+                  {browserHandover.message || '后台网页任务需要你完成登录或验证'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenBrowserWork(browserHandover.tabId)}
+                  className="shrink-0 cursor-pointer rounded-full bg-amber-500 px-3 py-1 text-[11.5px] font-medium text-zinc-950 transition-colors hover:bg-amber-400"
+                >
+                  前往跑腿处理
+                </button>
+              </div>
+            )}
           </section>
 
           {/* MUTUALLY EXCLUSIVE LOWER SLOT: Idle Briefing Carousel vs Voice/Typing/Thinking Pill vs Inline Reply */}

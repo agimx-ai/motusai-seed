@@ -1,3 +1,4 @@
+import { CANVAS_SELECTION_CSS } from './canvas-selection-engine.js';
 import { WORKBENCH_DRAW_ENGINE_CSS } from './workbench-draw-engine-css.js';
 
 export const WORKBENCH_SANDBOX_ORIGIN = 'seed-workbench://sandbox';
@@ -115,76 +116,7 @@ export const WORKBENCH_SANDBOX_INDEX_HTML = `<!doctype html>
       cursor: crosshair !important;
       user-select: none !important;
     }
-    .wb-ov-box {
-      position: fixed;
-      top: 0;
-      left: 0;
-      pointer-events: none;
-      border-radius: 8px;
-      opacity: 0;
-      box-sizing: border-box;
-      transition:
-        transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
-        width 110ms cubic-bezier(0.22, 1, 0.36, 1),
-        height 110ms cubic-bezier(0.22, 1, 0.36, 1),
-        opacity 140ms ease;
-    }
-    #wb-hover-box {
-      border: 1.5px solid var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 8%, transparent);
-    }
-    .wb-selected-item {
-      border: 2px solid var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 6%, transparent);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-select, #007aff) 14%, transparent);
-    }
-    .wb-selected-item.wb-selected-active {
-      background: color-mix(in srgb, var(--wb-select, #007aff) 10%, transparent);
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--wb-select, #007aff) 24%, transparent);
-    }
-    .wb-corner-dot {
-      position: absolute;
-      width: 7px;
-      height: 7px;
-      border-radius: 999px;
-      background: #ffffff;
-      border: 1.5px solid var(--wb-select, #007aff);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-    }
-    .wb-corner-dot.tl { top: -4px; left: -4px; }
-    .wb-corner-dot.tr { top: -4px; right: -4px; }
-    .wb-corner-dot.bl { bottom: -4px; left: -4px; }
-    .wb-corner-dot.br { bottom: -4px; right: -4px; }
-
-    #wb-marquee-box {
-      border: 1.5px dashed var(--wb-select, #007aff);
-      background: color-mix(in srgb, var(--wb-select, #007aff) 11%, transparent);
-      transition: none;
-    }
-    .wb-ov-tag {
-      position: absolute;
-      left: 0;
-      top: -24px;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      max-width: 240px;
-      padding: 2px 8px;
-      border-radius: 6px;
-      background: var(--wb-select, #007aff);
-      color: var(--wb-select-fg, #ffffff);
-      font-size: 11px;
-      font-weight: 500;
-      line-height: 1.35;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28);
-    }
-    .wb-ov-tag.inside-top {
-      top: 6px;
-      left: 6px;
-    }
+    ${CANVAS_SELECTION_CSS}
     .wb-ai-spotlight {
       border: 1.5px solid color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 85%, transparent);
       background: color-mix(in srgb, var(--wb-cursor-color, var(--wb-select, #007aff)) 7%, transparent);

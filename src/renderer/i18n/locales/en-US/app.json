@@ -206,6 +206,8 @@
       "executorModel": "Executor model",
       "executorModelDesc": "Implements edits, builds, and verification. Choose a faster, cost-effective model"
     },
+    "browserExecutorModel": "Browser fast executor model",
+    "browserExecutorModelDesc": "Short-context subagent model for clicking, form filling, and browser scripts",
     "externalAgent": {
       "title": "Coding Tools",
       "mcpTitle": "Allow coding tools to connect to Workbench",
@@ -292,6 +294,8 @@
     "home": "Hey",
     "workmate": "Workmate",
     "meeting": "Meetings",
+    "browserWork": "Errands",
+    "browser": "Browser",
     "agent": "Agent",
     "externalAgents": "Integrations",
     "switchOrganization": "Switch Organization",
@@ -1071,6 +1075,9 @@
       "deleteFunction": "Delete cloud function",
       "testFunction": "Test cloud function",
       "listFunctionRuns": "View function runs",
+      "browserTask": "Operate webpage",
+      "browserListPlaybooks": "List browser playbooks",
+      "browserRunPlaybook": "Run browser playbook",
       "summary": {
         "issuesToFix": "{{count}} issue(s)",
         "verifyFailed": "Failed",
@@ -1906,5 +1913,32 @@
       "computed": "Computed",
       "estimated": "Estimated"
     }
+  },
+  "browserSettings": {
+    "browsingSection": "Browsing & Privacy",
+    "glowPresetTitle": "Takeover Glow & Collaborative Cursor Style",
+    "glowPresets": {
+      "aurora": {
+        "label": "Aurora",
+        "desc": "Cool blue-violet to peach"
+      },
+      "halo": {
+        "label": "Halo",
+        "desc": "Warm amber solar flare"
+      },
+      "frost": {
+        "label": "Frost",
+        "desc": "Crisp mint-cyan shimmer"
+      },
+      "spark": {
+        "label": "Spark",
+        "desc": "Violet into golden spark"
+      }
+    },
+    "homeUrlTitle": "Default Homepage URL",
+    "homeUrlDescription": "Leave blank to show the minimal search start page on new tabs",
+    "homeUrlPlaceholder": "e.g. https://motusseed.com",
+    "autoPromptSavePasswordTitle": "Ask to save passwords on login",
+    "autoPromptSavePasswordDescription": "Encrypted locally via OS keychain; never uploaded or exposed to AI"
   }
 }

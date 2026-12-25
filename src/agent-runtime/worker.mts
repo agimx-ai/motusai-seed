@@ -149,15 +149,27 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
     );
   }
   await mkdir(config.dataPath, { recursive: true });
-  const [customModels, hostedSelection, dualModelRouting, memorySetting, cloudModels] = await Promise.all([
-    readStoredSetting('custom-conversation-models').catch(() => undefined),
-    readStoredSetting('hosted-conversation-model').catch(() => undefined),
-    readStoredSetting('dual-model-routing').catch(() => undefined),
-    readStoredSetting('global-memory').catch(() => undefined),
-    fetchHostedModels(),
-  ]);
+  const [customModels, hostedSelection, dualModelRouting, browserExecutorSetting, memorySetting, cloudModels] =
+    await Promise.all([
+      readStoredSetting('custom-conversation-models').catch(() => undefined),
+      readStoredSetting('hosted-conversation-model').catch(() => undefined),
+      readStoredSetting('dual-model-routing').catch(() => undefined),
+      readStoredSetting('browser-executor-model').catch(() => undefined),
+      readStoredSetting('global-memory').catch(() => undefined),
+      fetchHostedModels(),
+    ]);
   preferredDefaultId = preferredDefaultProfileId(customModels, hostedSelection);
   brainConfig = normalizeBrainConfig(customModels, cloudModels, hostedSelection, dualModelRouting);
+  const rawBrowserExec =
+    browserExecutorSetting && typeof browserExecutorSetting === 'object'
+      ? 'values' in browserExecutorSetting
+        ? (browserExecutorSetting as { values?: { executor_model_profile_id?: unknown } }).values
+            ?.executor_model_profile_id
+        : (browserExecutorSetting as { executor_model_profile_id?: unknown }).executor_model_profile_id
+      : undefined;
+  if (typeof rawBrowserExec === 'string' && rawBrowserExec.trim()) {
+    brainConfig.browser_executor_model_profile_id = rawBrowserExec.trim();
+  }
 
   memoryStore = new BuiltinMemoryStore(join(config.dataPath, 'memory', 'state.json'));
   await memoryStore.initialize(normalizeMemoryMode(memorySetting));
@@ -249,6 +261,9 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         custom_profiles: customProfiles,
         default_model_profile_id: brainConfig.default_model_profile_id,
         dual_model_routing: brainConfig.dual_model_routing,
+        ...(brainConfig.browser_executor_model_profile_id
+          ? { browser_executor_model_profile_id: brainConfig.browser_executor_model_profile_id }
+          : {}),
         memory: memoryStore.view(operation.organization_id),
         skills: await skillRegistry.summaries(),
       };
@@ -305,6 +320,15 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         dual_model_routing: brainConfig.dual_model_routing,
         models: listAvailableModels(brainConfig, runtime, hostedModels),
       };
+    }
+    case 'models.save_browser_executor': {
+      const executorId = operation.executor_model_profile_id.trim();
+      await writeStoredSetting('browser-executor-model', { executor_model_profile_id: executorId });
+      brainConfig = {
+        ...brainConfig,
+        browser_executor_model_profile_id: executorId,
+      };
+      return { browser_executor_model_profile_id: executorId };
     }
     case 'models.select_default': {
       const target = brainConfig.model_profiles.find((item) => item.id === operation.profile_id);

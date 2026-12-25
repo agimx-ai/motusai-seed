@@ -239,6 +239,37 @@ export function WorkbenchImportDialog({
                     )}
                 </DialogDescription>
               )}
+
+              {inspection?.bundledPlaybooks && inspection.bundledPlaybooks.length > 0 && (
+                <div className="rounded-[10px] border border-border/60 bg-muted/35 px-3 py-2 text-[11.5px] leading-relaxed text-muted-foreground">
+                  <div className="font-medium text-foreground">
+                    {t('workbench.importModal.bundledPlaybooksTitle', {
+                      count: inspection.bundledPlaybooks.length,
+                      defaultValue: `随包包含 ${inspection.bundledPlaybooks.length} 个跑腿自动化剧本（仅操作步骤，不含账号密码）`,
+                    })}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {inspection.bundledPlaybooks.map((pb) => (
+                      <span
+                        key={pb.slug}
+                        className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background px-2 py-0.5 text-[11px] text-foreground/85"
+                      >
+                        <span>{pb.name}</span>
+                        {pb.siteOrigin ? (
+                          <span className="text-muted-foreground">
+                            · {pb.siteOrigin.replace(/^https?:\/\//i, '')}
+                          </span>
+                        ) : null}
+                        {pb.snapshotCount && pb.snapshotCount > 0 ? (
+                          <span className="text-muted-foreground">
+                            · {pb.snapshotCount} 张分镜图
+                          </span>
+                        ) : null}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

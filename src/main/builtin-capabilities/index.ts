@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { CapabilityDefinition, SeedInvocation } from '@motus-ai/seed-sdk';
 import {
+  BUILTIN_BROWSER_PLUGIN_ID,
   BUILTIN_CAPABILITY_NAMES,
   BUILTIN_FILES_PLUGIN_ID,
   BUILTIN_HOME_PLUGIN_ID,
@@ -10,6 +11,12 @@ import {
 } from '../../shared/builtin-capabilities';
 import type { NativePluginRuntimeSnapshot, SeedPluginRuntimeDefinition } from '../../shared/contracts';
 import type { FileBroker } from '../brokers/files';
+import {
+  BuiltinBrowserService,
+  builtinBrowserCapability,
+  builtinBrowserTranslations,
+  type BuiltinBrowserBridge,
+} from './browser-capability';
 import {
   BuiltinFilesService,
   builtinFileBytesCapability,
@@ -36,15 +43,21 @@ export class BuiltinCapabilityRegistry {
   private readonly filesService: BuiltinFilesService;
   private readonly terminalService: BuiltinTerminalService;
   private readonly recordingService: BuiltinRecordingService;
+  private readonly browserService: BuiltinBrowserService;
 
   constructor(options: { fileBroker: FileBroker; dataRoot: string }) {
     this.filesService = new BuiltinFilesService(options.fileBroker);
     this.terminalService = new BuiltinTerminalService(join(options.dataRoot, 'terminal'));
     this.recordingService = new BuiltinRecordingService();
+    this.browserService = new BuiltinBrowserService();
   }
 
   setRecordingBridge(bridge: BuiltinRecordingBridge | null): void {
     this.recordingService.setBridge(bridge);
+  }
+
+  setBrowserBridge(bridge: BuiltinBrowserBridge | null): void {
+    this.browserService.setBridge(bridge);
   }
 
   isBuiltin(packageId: string): boolean {
@@ -60,6 +73,9 @@ export class BuiltinCapabilityRegistry {
     }
     if (packageId === BUILTIN_RECORDING_PLUGIN_ID) {
       return [builtinRecordingCapability];
+    }
+    if (packageId === BUILTIN_BROWSER_PLUGIN_ID) {
+      return [builtinBrowserCapability];
     }
     return [];
   }
@@ -187,6 +203,35 @@ export class BuiltinCapabilityRegistry {
       capabilities: [],
     });
 
+    definitions.push({
+      api_version: 2,
+      has_service: true,
+      resources: [],
+      sdk_manifest: {
+        id: BUILTIN_BROWSER_PLUGIN_ID,
+        name: 'Errands Browser',
+        version: options.appVersion,
+        minAppVersion: '0.0.0',
+        description: 'Built-in embedded browser capability exclusively for the Errands workspace.',
+        author: 'MotusAI',
+        translations: {
+          defaultLocale: 'en-US',
+          resources: builtinBrowserTranslations,
+        },
+      },
+      package_id: BUILTIN_BROWSER_PLUGIN_ID,
+      version: options.appVersion,
+      name: BUILTIN_CAPABILITY_NAMES[BUILTIN_BROWSER_PLUGIN_ID],
+      publisher_type: 'official',
+      runtime_kind: 'native-host',
+      root_path: '',
+      entry_path: '',
+      sidecars: [],
+      permissions: [],
+      consumes: [],
+      capabilities: [],
+    });
+
     return definitions;
   }
 
@@ -223,6 +268,14 @@ export class BuiltinCapabilityRegistry {
         connections: [],
       };
     }
+    if (packageId === BUILTIN_BROWSER_PLUGIN_ID) {
+      const capabilityDefinitions = this.capabilityDefinitions(BUILTIN_BROWSER_PLUGIN_ID);
+      return {
+        capabilities: capabilityDefinitions.map((item) => item.id),
+        capabilityDefinitions,
+        connections: [],
+      };
+    }
     throw new Error(`Unknown built-in capability provider: ${packageId}`);
   }
 
@@ -248,6 +301,9 @@ export class BuiltinCapabilityRegistry {
         capabilityDefinitions: [],
         connections: [],
       };
+    }
+    if (packageId === BUILTIN_BROWSER_PLUGIN_ID) {
+      return await this.browserService.invoke(method, invocation);
     }
     throw new Error(`Unknown built-in capability provider: ${packageId}`);
   }

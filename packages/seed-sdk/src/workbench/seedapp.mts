@@ -10,6 +10,7 @@ import {
   type DataCatalog,
   type SeedAppImportCollectionSummary,
   type SeedAppImportInspection,
+  type SeedAppImportPlaybookSummary,
   type WorkbenchAppMeta,
   type WorkbenchVerifyIssue,
 } from './contracts.js';
@@ -48,6 +49,8 @@ const rawUnzipper = require('unzipper') as typeof unzipperType | { default?: typ
 const unzipper = ('Open' in rawUnzipper ? rawUnzipper : rawUnzipper.default!) as typeof unzipperType;
 
 const ALLOWED_ARCHIVE_EXTENSIONS = new Set(['.json', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.css', '.md']);
+const BUNDLED_PLAYBOOK_PATH_RE = /^playbooks\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})\.ya?ml$/i;
+const BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE = /^playbooks\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})\.snapshots\.json$/i;
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_JS_BYTES = 8 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_CSS_BYTES = 2 * 1024 * 1024;
@@ -89,6 +92,57 @@ function collectBundledCollections(sourceContents: Record<string, string>): Seed
   return results.sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+function stripYamlScalarQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function collectBundledPlaybooks(sourceContents: Record<string, string>): SeedAppImportPlaybookSummary[] {
+  const snapshotCounts = new Map<string, number>();
+  for (const [rel, raw] of Object.entries(sourceContents)) {
+    const snapMatch = BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE.exec(rel);
+    if (!snapMatch) continue;
+    const slug = snapMatch[1]!;
+    try {
+      const parsed = JSON.parse(raw) as { version?: unknown; snapshots?: Record<string, unknown> };
+      if (parsed && parsed.version === 1 && parsed.snapshots && typeof parsed.snapshots === 'object') {
+        snapshotCounts.set(slug, Object.keys(parsed.snapshots).length);
+      }
+    } catch {
+      // Malformed sidecar snapshots are caught by verifyWorkbenchApp
+    }
+  }
+  const results: SeedAppImportPlaybookSummary[] = [];
+  for (const [rel, raw] of Object.entries(sourceContents)) {
+    const match = BUNDLED_PLAYBOOK_PATH_RE.exec(rel);
+    if (!match) continue;
+    const slug = match[1]!;
+    const nameMatch = /^name\s*:\s*(.+)$/m.exec(raw);
+    const originMatch = /^site_origin\s*:\s*(.+)$/m.exec(raw);
+    const riskMatch = /^risk_level\s*:\s*(read|write|external_impact)\b/m.exec(raw);
+    const stepMatches = raw.match(/^\s*-\s+(?:id|action)\s*:/gm);
+    const name = nameMatch?.[1] ? stripYamlScalarQuotes(nameMatch[1]) || slug : slug;
+    const siteOrigin = originMatch?.[1] ? stripYamlScalarQuotes(originMatch[1]) : undefined;
+    const riskLevel = riskMatch?.[1] as SeedAppImportPlaybookSummary['riskLevel'] | undefined;
+    const snapshotCount = snapshotCounts.get(slug);
+    results.push({
+      slug,
+      name: name.slice(0, 100),
+      ...(siteOrigin ? { siteOrigin: siteOrigin.slice(0, 200) } : {}),
+      ...(riskLevel ? { riskLevel } : {}),
+      stepCount: stepMatches ? stepMatches.length : 0,
+      ...(snapshotCount && snapshotCount > 0 ? { snapshotCount } : {}),
+    });
+  }
+  return results.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
 function parsePrebuiltBundlePayload(
   rawBuffer: Buffer,
   expectedSourceTreeHash: string,
@@ -126,6 +180,7 @@ function isSafeArchivePath(entryPath: string): boolean {
     return false;
   }
   if (/\.sqlite(?:-wal|-shm)?$/i.test(normalized)) return false;
+  if (BUNDLED_PLAYBOOK_PATH_RE.test(normalized) || BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE.test(normalized)) return true;
   return ALLOWED_ARCHIVE_EXTENSIONS.has(extname(normalized).toLowerCase());
 }
 
@@ -378,6 +433,7 @@ export async function inspectSeedAppArchive(input: {
   }
 
   const bundledCollections = collectBundledCollections(sourceContents);
+  const bundledPlaybooks = collectBundledPlaybooks(sourceContents);
   const ok = Boolean(meta && !issues.some((issue) => issue.severity === 'error'));
   return {
     ok,
@@ -387,6 +443,7 @@ export async function inspectSeedAppArchive(input: {
     requestedDatasets: meta?.datasets ?? [],
     requestedCapabilities: meta?.capabilities ?? [],
     ...(bundledCollections.length > 0 ? { bundledCollections } : {}),
+    ...(bundledPlaybooks.length > 0 ? { bundledPlaybooks } : {}),
     ...(ok && prebuiltBundle ? { prebuiltBundle } : {}),
     issues,
   };

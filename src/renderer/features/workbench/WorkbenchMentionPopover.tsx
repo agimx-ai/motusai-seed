@@ -8,6 +8,7 @@ import {
   FolderOpen,
   LayoutGrid,
   Loader2,
+  SquareMousePointer,
   Table2,
 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
@@ -291,10 +292,12 @@ export function computeVisibleMentionItems(input: {
 }
 
 function MentionSourceIcon({
+  sourceKey,
   iconDataUrl,
   iconDarkDataUrl,
   sizeClass = 'size-3.5',
 }: {
+  sourceKey?: string;
   iconDataUrl?: string;
   iconDarkDataUrl?: string;
   sizeClass?: string;
@@ -324,6 +327,14 @@ function MentionSourceIcon({
         alt=""
         aria-hidden="true"
         className={`${sizeClass} shrink-0 object-contain`}
+      />
+    );
+  }
+  if (sourceKey === 'builtin.browser/browser/playbooks') {
+    return (
+      <SquareMousePointer
+        data-slot="mention-item-icon-playbook"
+        className={`${sizeClass} shrink-0 opacity-65`}
       />
     );
   }
@@ -541,6 +552,7 @@ export function WorkbenchMentionPopover({
         title: entry.source.description || entry.source.providerName,
         icon: (
           <MentionSourceIcon
+            sourceKey={entry.source.sourceKey}
             iconDataUrl={entry.source.iconDataUrl}
             iconDarkDataUrl={entry.source.iconDarkDataUrl}
             sizeClass="size-3"
@@ -1119,6 +1131,7 @@ export function WorkbenchMentionPopover({
                         key={refId}
                         icon={
                           <MentionSourceIcon
+                            sourceKey={item.sourceKey}
                             iconDataUrl={item.iconDataUrl}
                             iconDarkDataUrl={item.iconDarkDataUrl}
                           />

@@ -54,6 +54,9 @@ import {
   previewAnnotationMessageType,
   type PreviewAnnotation,
 } from './preview-annotations.mjs';
+import { BrowserAnnotationExtension } from './browser-context-hygiene.mjs';
+import { BrowserSubagentPool } from './browser-subagent.mjs';
+import type { BrowserElementAnnotation } from '../shared/browser-work.js';
 import {
   CapabilityApprovalController,
   type CapabilityApprovalInput,
@@ -1217,6 +1220,7 @@ export class BuiltinAgentSessionEngine {
   private readonly eventIds = new Map<string, string>();
   private readonly activeTitleControllers = new Set<AbortController>();
   private readonly activeNextPromptControllers = new Map<string, AbortController>();
+  private readonly browserSubagentPool = new BrowserSubagentPool();
   private persistQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -2498,6 +2502,9 @@ export class BuiltinAgentSessionEngine {
       session_control?: BuiltinAgentSessionControl;
       auth_id?: string;
       annotations?: PreviewAnnotation[];
+      browser_annotations?: BrowserElementAnnotation[];
+      browser_executor_model?: string;
+      browser_tab_id?: string;
       prompt_attachments?: PromptAttachment[];
       append_system_prompt?: string;
       cwd?: string;
@@ -2521,7 +2528,7 @@ export class BuiltinAgentSessionEngine {
     buildMode: WorkbenchBuildMode;
   }> {
     const modelRuntime = await this.getModelRuntime();
-    const { model } = this.resolveModelSelection(modelRuntime, input.model, input.profile);
+    const { model, profileId: resolvedProfileId } = this.resolveModelSelection(modelRuntime, input.model, input.profile);
     const modelInputModalities = Array.isArray(model.input) && model.input.length ? model.input : ['text'];
     const supportsImageInput = modelInputModalities.includes('image');
     if ((input.promptImagesCount ?? 0) > 0 && !supportsImageInput) {
@@ -2590,7 +2597,13 @@ export class BuiltinAgentSessionEngine {
     let approveDynamicTool:
       | ((req: CapabilityApprovalInput) => Promise<import('@motus-ai/seed-sdk').SeedLocalClientCapabilityApproval>)
       | undefined;
-    if ((input.profile === 'general' || input.profile === 'personal' || input.profile === 'workbench-copilot') && authId) {
+    if (
+      (input.profile === 'general' ||
+        input.profile === 'personal' ||
+        input.profile === 'workbench-copilot' ||
+        input.profile === 'browser-work') &&
+      authId
+    ) {
       approvalController = new CapabilityApprovalController((approval) => {
         if (!approvalSlot) return;
         approvalSlot.state = {
@@ -2602,7 +2615,7 @@ export class BuiltinAgentSessionEngine {
         for (const wake of approvalSlot.waiters) wake();
       });
       const smartTieredApproval =
-        input.profile === 'personal' || input.profile === 'workbench-copilot';
+        input.profile === 'personal' || input.profile === 'workbench-copilot' || input.profile === 'browser-work';
       approveDynamicTool = (req) => {
         const enrichedReq = { ...req, authorizationId: authId, ...(cwd && !req.cwd ? { cwd } : {}) };
         const classification = approvalController!.classify(enrichedReq);
@@ -2757,6 +2770,75 @@ export class BuiltinAgentSessionEngine {
             addedDynamicToolNames.add(tool.name);
           }
         }
+        // Enable Home Personal Agent (`personal`) to run background web tasks & saved playbooks seamlessly via the built-in Errands browser.
+        const personalBrowserOptions = {
+          cwd,
+          dataPath: this.dataPath,
+          modelRuntime,
+          getConfig: this.getConfig,
+          fallbackModel: model,
+          fallbackProfileId: resolvedProfileId,
+          ...(input.browser_executor_model ? { explicitExecutorModelId: input.browser_executor_model } : {}),
+          ...(authId ? { authId } : {}),
+          sessionId: input.session_id,
+          invokeDynamicTool: this.invokeDynamicTool,
+          ...(personalDynamicBuildOptions.approve ? { approve: personalDynamicBuildOptions.approve } : {}),
+          onProgress: (ev: import('./browser-subagent.mts').BrowserSubagentProgressEvent) => {
+            if (!approvalSlot) return;
+            this.pushRunEvent(approvalSlot, 'browser_subagent.progress', ev);
+          },
+        };
+        if (!existingNames.has('browser_task')) {
+          customTools.push(this.browserSubagentPool.createCoordinatorTaskTool(personalBrowserOptions));
+          existingNames.add('browser_task');
+        }
+        for (const pbTool of this.browserSubagentPool.createPlaybookTools(personalBrowserOptions)) {
+          if (!existingNames.has(pbTool.name)) {
+            customTools.push(pbTool);
+            existingNames.add(pbTool.name);
+          }
+        }
+      }
+    } else if (input.profile === 'browser-work' && this.invokeDynamicTool) {
+      const browserWorkOptions = {
+        cwd,
+        dataPath: this.dataPath,
+        modelRuntime,
+        getConfig: this.getConfig,
+        fallbackModel: model,
+        fallbackProfileId: resolvedProfileId,
+        ...(input.browser_executor_model ? { explicitExecutorModelId: input.browser_executor_model } : {}),
+        ...(input.browser_tab_id ? { defaultTabId: input.browser_tab_id } : {}),
+        ...(authId ? { authId } : {}),
+        sessionId: input.session_id,
+        invokeDynamicTool: this.invokeDynamicTool,
+        ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+        onProgress: (ev: import('./browser-subagent.mts').BrowserSubagentProgressEvent) => {
+          if (!approvalSlot) return;
+          this.pushRunEvent(approvalSlot, 'browser_subagent.progress', ev);
+        },
+      };
+      customTools = [
+        this.browserSubagentPool.createCoordinatorTaskTool(browserWorkOptions),
+        ...this.browserSubagentPool.createPlaybookTools(browserWorkOptions),
+      ];
+      if (effectiveToolPolicy !== 'none') {
+        dynamicDescriptors = await this.listDynamicTools();
+        const dynamicTools = buildSeedAgentTools(
+          dynamicDescriptors,
+          effectiveToolPolicy,
+          this.invokeDynamicTool,
+          toolBuildOptions,
+        );
+        const existingNames = new Set(customTools.map((tool) => tool.name));
+        addedDynamicToolNames = new Set<string>();
+        for (const tool of dynamicTools) {
+          if (!existingNames.has(tool.name)) {
+            customTools.push(tool);
+            existingNames.add(tool.name);
+            addedDynamicToolNames.add(tool.name);
+          }
+        }
       }
     } else if (isInteractiveChatUpgrade && this.invokeDynamicTool) {
       dynamicDescriptors = await this.listDynamicTools();
@@ -2767,11 +2849,56 @@ export class BuiltinAgentSessionEngine {
       customTools = buildSeedAgentTools(dynamicDescriptors, effectiveToolPolicy, this.invokeDynamicTool, toolBuildOptions);
     }
 
+    const buildWorkbenchPlaybooksLoader = (targetAppId?: string | null) => {
+      if (!this.invokeWorkbench || !targetAppId) return undefined;
+      const invokeWb = this.invokeWorkbench;
+      return async (): Promise<import('./browser-subagent.mjs').WorkbenchBundledPlaybookFile[]> => {
+        try {
+          const inspectRes = (await invokeWb({
+            type: 'app.inspect',
+            appId: targetAppId,
+            files: [],
+            includeCatalog: false,
+            includeUiCatalog: false,
+          })) as { app?: { fileList?: string[] } | null };
+          const playbookPaths = (inspectRes?.app?.fileList ?? []).filter((rel) =>
+            /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i.test(rel),
+          );
+          if (playbookPaths.length === 0) return [];
+          const loaded = await Promise.all(
+            playbookPaths.slice(0, 20).map(async (rel) => {
+              try {
+                const fileRes = (await invokeWb({
+                  type: 'app.read_file',
+                  appId: targetAppId,
+                  path: rel,
+                  source: 'auto',
+                  maxLines: 600,
+                })) as { content?: string };
+                const yaml = typeof fileRes?.content === 'string' ? fileRes.content : '';
+                if (!yaml.trim()) return null;
+                const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
+                return { slug, path: rel, yaml };
+              } catch {
+                return null;
+              }
+            }),
+          );
+          return loaded.filter(
+            (item): item is import('./browser-subagent.mjs').WorkbenchBundledPlaybookFile => Boolean(item),
+          );
+        } catch {
+          return [];
+        }
+      };
+    };
+
     if (
       input.profile === 'workbench-build' &&
       effectiveToolPolicy !== 'none' &&
       this.invokeDynamicTool
     ) {
+      const targetAppId = extractWorkbenchAppId(record.context_id);
       const descriptors = await this.listDynamicTools();
       const dynamicTools = buildSeedAgentTools(
         filterWorkbenchDynamicTools(descriptors),
@@ -2789,11 +2916,32 @@ export class BuiltinAgentSessionEngine {
           existingNames.add(tool.name);
         }
       }
+      // Allow Workbench Builder to inspect & execute both personal and workbench-bundled (`playbooks/*.yaml`) playbooks
+      const loadWorkbenchPlaybooks = buildWorkbenchPlaybooksLoader(targetAppId);
+      for (const pbTool of this.browserSubagentPool.createPlaybookTools({
+        cwd,
+        dataPath: this.dataPath,
+        modelRuntime,
+        getConfig: this.getConfig,
+        fallbackModel: model,
+        fallbackProfileId: resolvedProfileId,
+        ...(authId ? { authId } : {}),
+        sessionId: input.session_id,
+        invokeDynamicTool: this.invokeDynamicTool,
+        ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+        ...(loadWorkbenchPlaybooks ? { loadWorkbenchPlaybooks } : {}),
+      })) {
+        if (!existingNames.has(pbTool.name)) {
+          customTools.push(pbTool);
+          existingNames.add(pbTool.name);
+        }
+      }
     } else if (
       input.profile === 'workbench-copilot' &&
       effectiveToolPolicy !== 'none' &&
       this.invokeDynamicTool
     ) {
+      const targetAppId = extractWorkbenchAppId(record.context_id);
       const rawDynamicDescriptors = await this.listDynamicTools();
       dynamicDescriptors = rawDynamicDescriptors.filter((item) => !isWorkbenchExcludedDynamicTool(item));
       const dynamicTools = buildSeedAgentTools(
@@ -2809,6 +2957,26 @@ export class BuiltinAgentSessionEngine {
           customTools.push(tool);
           existingNames.add(tool.name);
           addedDynamicToolNames.add(tool.name);
+        }
+      }
+      // Allow Workbench Business Copilot to run both workbench-bundled (`workbench:<slug>`) and @-referenced Errands YAML playbooks
+      const loadWorkbenchPlaybooks = buildWorkbenchPlaybooksLoader(targetAppId);
+      for (const pbTool of this.browserSubagentPool.createPlaybookTools({
+        cwd,
+        dataPath: this.dataPath,
+        modelRuntime,
+        getConfig: this.getConfig,
+        fallbackModel: model,
+        fallbackProfileId: resolvedProfileId,
+        ...(authId ? { authId } : {}),
+        sessionId: input.session_id,
+        invokeDynamicTool: this.invokeDynamicTool,
+        ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+        ...(loadWorkbenchPlaybooks ? { loadWorkbenchPlaybooks } : {}),
+      })) {
+        if (!existingNames.has(pbTool.name)) {
+          customTools.push(pbTool);
+          existingNames.add(pbTool.name);
         }
       }
     }
@@ -3129,6 +3297,9 @@ export class BuiltinAgentSessionEngine {
     session_control?: BuiltinAgentSessionControl;
     auth_id?: string;
     annotations?: unknown[];
+    browser_annotations?: BrowserElementAnnotation[];
+    browser_executor_model?: string;
+    browser_tab_id?: string;
     prompt_attachments?: unknown[];
     append_system_prompt?: string;
     organization_id?: string | null;
@@ -3221,6 +3392,9 @@ export class BuiltinAgentSessionEngine {
       session_control: sessionControlMode,
       auth_id: input.auth_id,
       annotations: validatedAnnotations,
+      ...(input.browser_annotations?.length ? { browser_annotations: input.browser_annotations } : {}),
+      ...(input.browser_executor_model ? { browser_executor_model: input.browser_executor_model } : {}),
+      ...(input.browser_tab_id ? { browser_tab_id: input.browser_tab_id } : {}),
       prompt_attachments: promptAttachments,
       append_system_prompt: input.append_system_prompt,
       cwd: input.cwd,
@@ -3263,6 +3437,7 @@ export class BuiltinAgentSessionEngine {
       rawUserText: input.text,
       attachmentNames,
       annotations: validatedAnnotations,
+      ...(input.browser_annotations?.length ? { browserAnnotations: input.browser_annotations } : {}),
       images: promptImages.length ? promptImages : undefined,
       thinkingLevel: input.thinking as ThinkingLevel | undefined,
       staticSystemPrompt: prepared.staticSystemPrompt,
@@ -3296,6 +3471,7 @@ export class BuiltinAgentSessionEngine {
       rawUserText?: string;
       attachmentNames?: string[];
       annotations?: PreviewAnnotation[];
+      browserAnnotations?: BrowserElementAnnotation[];
       images?: ImageContent[];
       thinkingLevel?: ThinkingLevel;
       staticSystemPrompt: string;
@@ -3385,6 +3561,7 @@ export class BuiltinAgentSessionEngine {
       rawUserText?: string;
       attachmentNames?: string[];
       annotations?: PreviewAnnotation[];
+      browserAnnotations?: BrowserElementAnnotation[];
       images?: ImageContent[];
       thinkingLevel?: ThinkingLevel;
       staticSystemPrompt: string;
@@ -3404,6 +3581,7 @@ export class BuiltinAgentSessionEngine {
     let titleExtension: ConversationTitleExtension | null = null;
     let nextPromptExtension: NextPromptExtension | null = null;
     let previewAnnotationExtension: PreviewAnnotationExtension | null = null;
+    let browserAnnotationExtension: BrowserAnnotationExtension | null = null;
     const nextPromptSessionKey = `${slot.state.owner_id}\0${slot.state.context_id}\0${slot.state.session_id}`;
     try {
       this.cancelPendingNextPrompt(slot.state.owner_id, slot.state.context_id, slot.state.session_id);
@@ -3473,6 +3651,8 @@ export class BuiltinAgentSessionEngine {
           : null;
       previewAnnotationExtension =
         params.annotations?.length && params.mode === 'prompt' ? new PreviewAnnotationExtension() : null;
+      browserAnnotationExtension =
+        params.browserAnnotations?.length && params.mode === 'prompt' ? new BrowserAnnotationExtension() : null;
       const resourceLoader = new DefaultResourceLoader({
         cwd: params.cwd,
         agentDir: join(this.dataPath, 'pi-agent'),
@@ -3487,6 +3667,7 @@ export class BuiltinAgentSessionEngine {
           ...(titleExtension ? [titleExtension.factory(params.modelRuntime)] : []),
           ...(nextPromptExtension ? [nextPromptExtension.factory(params.modelRuntime)] : []),
           ...(previewAnnotationExtension ? [previewAnnotationExtension.factory] : []),
+          ...(browserAnnotationExtension ? [browserAnnotationExtension.factory] : []),
           ...(slot.goalExtension ? [slot.goalExtension.factory] : []),
           ...(slot.memoryExtension ? [slot.memoryExtension.factory] : []),
           ...(slot.toolCreditReceipts ? [slot.toolCreditReceipts.factory] : []),
@@ -3520,6 +3701,7 @@ export class BuiltinAgentSessionEngine {
 
       await session.bindExtensions({});
       previewAnnotationExtension?.begin(params.annotations ?? []);
+      browserAnnotationExtension?.begin(params.browserAnnotations ?? []);
       titleExtension?.begin(
         slot.state.run_id,
         params.rawUserText ?? params.text,
@@ -4748,6 +4930,7 @@ export class BuiltinAgentSessionEngine {
       slot.approvalController?.cancel('Agent runtime stopping.');
       if (slot.state.status === 'running') slot.abortController.abort(new Error('Agent runtime stopping.'));
     }
+    this.browserSubagentPool.disposeAll();
     await this.persistQueue.catch(() => undefined);
   }
 }

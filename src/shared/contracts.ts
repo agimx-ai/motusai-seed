@@ -175,6 +175,7 @@ export type SeedAppNavigationTarget =
   | { destination: 'home'; signalId?: string }
   | { destination: 'meeting'; meetingId?: string }
   | { destination: 'workmate'; roomId?: string }
+  | { destination: 'browser-work'; tabId?: string }
   | { destination: 'experience-tips'; tipId: string }
   | { destination: 'shortcuts' }
   | { destination: 'activity' }
@@ -693,6 +694,8 @@ export type SeedEvent =
   | { type: 'experience.review.changed' }
   | { type: 'org.models.changed' }
   | { type: 'workmate.changed'; roomId?: string; receiptId?: string }
+  | { type: 'browser_work.changed'; state: import('./browser-work').BrowserWorkStateSnapshot }
+  | { type: 'browser_work.open_settings' }
   | { type: 'home.changed' }
   | { type: 'home.navigate'; target: SeedAppNavigationTarget }
   | {
@@ -1229,6 +1232,141 @@ export type SeedApi = {
     receipt: import('./workmate-contracts').WorkmateReceipt;
     message: import('./workmate-contracts').WorkmateMessage;
   }>;
+  browserWorkGetState(): Promise<import('./browser-work').BrowserWorkStateSnapshot>;
+  browserWorkSetHostVisibility(visible: boolean): Promise<void>;
+  browserWorkSyncPageBounds(bounds: import('./browser-work').BrowserOverlayBounds): Promise<void>;
+  browserWorkSyncComposerBounds(bounds: import('./browser-work').BrowserOverlayBounds, visible?: boolean): Promise<void>;
+  browserWorkSetModalOcclusion(occluded: boolean): Promise<void>;
+  browserWorkOpenPopover(
+    kind: import('./browser-work').BrowserPopoverKind,
+    anchorBounds?: import('./browser-work').BrowserOverlayBounds,
+  ): Promise<void>;
+  browserWorkClosePopover(): Promise<void>;
+  browserWorkOpenSettings(): Promise<void>;
+  browserWorkSetModalPanel(panel: import('./browser-work').BrowserWorkModalPanel): Promise<void>;
+  browserWorkTabCreate(url?: string, activate?: boolean): Promise<import('./browser-work').BrowserTabSnapshot>;
+  browserWorkTabSwitch(tabId: string): Promise<void>;
+  browserWorkTabClose(tabId: string): Promise<void>;
+  browserWorkNavigate(input: { tabId?: string; url: string }): Promise<void>;
+  browserWorkNavAction(action: 'back' | 'forward' | 'reload' | 'stop', tabId?: string): Promise<void>;
+  browserWorkSetZoom(action: 'in' | 'out' | 'reset', tabId?: string): Promise<number>;
+  browserWorkSetDevicePreset(preset: import('./browser-work').BrowserDevicePreset, tabId?: string): Promise<void>;
+  browserWorkFindInPage(query: string, forward?: boolean): Promise<void>;
+  browserWorkStopFindInPage(): Promise<void>;
+  browserWorkPrint(tabId?: string): Promise<void>;
+  browserWorkCaptureScreenshot(tabId?: string): Promise<{ dataUrl: string; savedPath?: string }>;
+  browserWorkSetComposerExpanded(expanded: boolean): Promise<void>;
+  browserWorkUpdateComposerOptions(
+    patch: import('./browser-work').BrowserComposerOptionsPatch,
+  ): Promise<void>;
+  browserWorkFocusOverlay(target: 'page' | 'composer' | 'popover'): Promise<void>;
+  browserWorkToggleAnnotationMode(active?: boolean): Promise<void>;
+  browserWorkRemoveAnnotation(annotationId: string): Promise<void>;
+  browserWorkUpdateAnnotationComment(annotationId: string, comment: string): Promise<void>;
+  browserWorkFocusAnnotation(annotationId: string | null): Promise<void>;
+  browserWorkClearAnnotations(): Promise<void>;
+  browserWorkResumeHandover(): Promise<void>;
+  browserWorkSetAgentPaused(paused: boolean): Promise<void>;
+  browserWorkRecordingStart(): Promise<import('./browser-work').BrowserRecordingState>;
+  browserWorkRecordingSetPaused(paused: boolean): Promise<import('./browser-work').BrowserRecordingState>;
+  browserWorkRecordingRemoveStep(stepId: string): Promise<import('./browser-work').BrowserRecordingState>;
+  browserWorkRecordingStop(): Promise<import('./browser-work').BrowserRecordingState>;
+  browserWorkRecordingCancel(): Promise<import('./browser-work').BrowserRecordingState>;
+  browserWorkPlaybooksList(): Promise<import('./browser-work').BrowserPlaybookSummary[]>;
+  browserWorkPlaybookGet(id: string): Promise<{
+    playbook: import('./browser-work').BrowserPlaybook;
+    yaml: string;
+    snapshots: Record<string, import('./browser-work').BrowserPlaybookStepSnapshot>;
+  } | null>;
+  browserWorkPlaybookSave(input: {
+    playbook?: import('./browser-work').BrowserPlaybook;
+    yaml?: string;
+    includeSnapshots?: boolean;
+  }): Promise<{ playbook: import('./browser-work').BrowserPlaybook; yaml: string }>;
+  browserWorkPlaybookClearSnapshots(id: string): Promise<boolean>;
+  browserWorkPlaybookDelete(id: string): Promise<boolean>;
+  browserWorkPlaybookRun(input: {
+    playbookId: string;
+    params?: Record<string, unknown>;
+    tabId?: string;
+  }): Promise<import('./browser-work').BrowserPlaybookRunResult>;
+  browserWorkPlaybookHealApply(
+    proposalId?: string,
+  ): Promise<{ playbook: import('./browser-work').BrowserPlaybook; yaml: string } | null>;
+  browserWorkPlaybookHealDismiss(): Promise<void>;
+  browserWorkListHistory(query?: string, limit?: number): Promise<import('./browser-work').BrowserHistoryEntry[]>;
+  browserWorkSuggest(query?: string, limit?: number): Promise<import('./browser-work').BrowserOmniboxSuggestion[]>;
+  browserWorkSyncOmnibox(input: {
+    open: boolean;
+    query?: string;
+    activeIndex?: number;
+    anchorBounds?: import('./browser-work').BrowserOverlayBounds;
+  }): Promise<import('./browser-work').BrowserOmniboxSuggestion[]>;
+  browserWorkClearData(options: import('./browser-work').BrowserClearDataOptions): Promise<void>;
+  browserWorkBookmarkAdd(input: { title: string; url: string; faviconUrl?: string; folder?: string }): Promise<import('./browser-work').BrowserBookmarkItem>;
+  browserWorkBookmarkRemove(id: string): Promise<void>;
+  browserWorkImportBookmarks(source: 'chrome' | 'edge'): Promise<import('./browser-work').BrowserBookmarkImportResult>;
+  browserWorkListCredentials(): Promise<import('./browser-work').BrowserCredentialSummary[]>;
+  browserWorkSaveCredential(input: {
+    id?: string;
+    url: string;
+    label?: string;
+    username: string;
+    password: string;
+  }): Promise<import('./browser-work').BrowserCredentialSummary>;
+  browserWorkDeleteCredential(id: string): Promise<void>;
+  browserWorkDecideSavePrompt(save: boolean): Promise<void>;
+  browserWorkImportPasswordsCsv(input: {
+    filePath: string;
+    deleteSourceAfterImport: boolean;
+  }): Promise<import('./browser-work').BrowserCsvImportResult>;
+  browserWorkAutofillManual(credentialId: string): Promise<{ ok: boolean }>;
+  browserWorkUpdateSettings(patch: Partial<import('./browser-work').BrowserSettingsState>): Promise<import('./browser-work').BrowserSettingsState>;
+  browserWorkPickCsvFile(): Promise<{ filePath: string | null }>;
+  browserWorkRevealDownload(id: string): Promise<void>;
+  browserWorkOpenExternal(url?: string): Promise<void>;
+  browserWorkAgentGetSession(sessionId?: string): Promise<{
+    session_id: string;
+    title: string;
+    messages: import('./agent-runtime').BuiltinAgentSessionMessage[];
+  } | null>;
+  browserWorkAgentRun(input: {
+    prompt: string;
+    sessionId?: string;
+    createNewSession?: boolean;
+    model?: string;
+    thinking?: string;
+    approvalMode?: import('./agent-runtime').BuiltinAgentApprovalMode;
+    attachments?: WorkbenchBuildAttachment[];
+    useAnnotations?: boolean;
+  }): Promise<{
+    run_id: string;
+    session_id: string;
+    status: import('./agent-runtime').BuiltinAgentRunState['status'];
+  }>;
+  browserWorkAgentPoll(input: {
+    runId: string;
+    after?: number;
+    waitMs?: number;
+  }): Promise<{
+    run: import('./agent-runtime').BuiltinAgentRunState;
+    events: import('./agent-runtime').BuiltinAgentRunEvent[];
+    next_cursor: number;
+  }>;
+  browserWorkAgentCancel(runId: string): Promise<import('./agent-runtime').BuiltinAgentRunState>;
+  browserWorkAgentResolveApproval(input: {
+    runId: string;
+    approvalId: string;
+    allowed: boolean;
+    allowForRun?: boolean;
+    feedback?: string;
+  }): Promise<unknown>;
+  browserWorkAgentAnswerQuestion(input: {
+    runId: string;
+    questionId: string;
+    answers: import('./agent-runtime').BuiltinAgentQuestionResponseItem[];
+    skipped?: boolean;
+  }): Promise<unknown>;
   subscribe(listener: (event: SeedEvent) => void): () => void;
 };
 
@@ -1451,6 +1589,72 @@ export const ipcChannels = {
   workmatePendingReceipts: 'seed:workmate:pending-receipts',
   workmateDecideReceipt: 'seed:workmate:decide-receipt',
   workmateRevokeReceipt: 'seed:workmate:revoke-receipt',
+  browserWorkGetState: 'seed:browser-work:get-state',
+  browserWorkSetHostVisibility: 'seed:browser-work:set-host-visibility',
+  browserWorkSyncPageBounds: 'seed:browser-work:sync-page-bounds',
+  browserWorkSyncComposerBounds: 'seed:browser-work:sync-composer-bounds',
+  browserWorkSetModalOcclusion: 'seed:browser-work:set-modal-occlusion',
+  browserWorkOpenPopover: 'seed:browser-work:open-popover',
+  browserWorkClosePopover: 'seed:browser-work:close-popover',
+  browserWorkOpenSettings: 'seed:browser-work:open-settings',
+  browserWorkSetModalPanel: 'seed:browser-work:set-modal-panel',
+  browserWorkTabCreate: 'seed:browser-work:tab-create',
+  browserWorkTabSwitch: 'seed:browser-work:tab-switch',
+  browserWorkTabClose: 'seed:browser-work:tab-close',
+  browserWorkNavigate: 'seed:browser-work:navigate',
+  browserWorkNavAction: 'seed:browser-work:nav-action',
+  browserWorkSetZoom: 'seed:browser-work:set-zoom',
+  browserWorkSetDevicePreset: 'seed:browser-work:set-device-preset',
+  browserWorkFindInPage: 'seed:browser-work:find-in-page',
+  browserWorkStopFindInPage: 'seed:browser-work:stop-find-in-page',
+  browserWorkPrint: 'seed:browser-work:print',
+  browserWorkCaptureScreenshot: 'seed:browser-work:capture-screenshot',
+  browserWorkSetComposerExpanded: 'seed:browser-work:set-composer-expanded',
+  browserWorkUpdateComposerOptions: 'seed:browser-work:update-composer-options',
+  browserWorkFocusOverlay: 'seed:browser-work:focus-overlay',
+  browserWorkToggleAnnotationMode: 'seed:browser-work:toggle-annotation-mode',
+  browserWorkRemoveAnnotation: 'seed:browser-work:remove-annotation',
+  browserWorkUpdateAnnotationComment: 'seed:browser-work:update-annotation-comment',
+  browserWorkFocusAnnotation: 'seed:browser-work:focus-annotation',
+  browserWorkClearAnnotations: 'seed:browser-work:clear-annotations',
+  browserWorkResumeHandover: 'seed:browser-work:resume-handover',
+  browserWorkSetAgentPaused: 'seed:browser-work:set-agent-paused',
+  browserWorkRecordingStart: 'seed:browser-work:recording-start',
+  browserWorkRecordingSetPaused: 'seed:browser-work:recording-set-paused',
+  browserWorkRecordingRemoveStep: 'seed:browser-work:recording-remove-step',
+  browserWorkRecordingStop: 'seed:browser-work:recording-stop',
+  browserWorkRecordingCancel: 'seed:browser-work:recording-cancel',
+  browserWorkPlaybooksList: 'seed:browser-work:playbooks-list',
+  browserWorkPlaybookGet: 'seed:browser-work:playbook-get',
+  browserWorkPlaybookSave: 'seed:browser-work:playbook-save',
+  browserWorkPlaybookClearSnapshots: 'seed:browser-work:playbook-clear-snapshots',
+  browserWorkPlaybookDelete: 'seed:browser-work:playbook-delete',
+  browserWorkPlaybookRun: 'seed:browser-work:playbook-run',
+  browserWorkPlaybookHealApply: 'seed:browser-work:playbook-heal-apply',
+  browserWorkPlaybookHealDismiss: 'seed:browser-work:playbook-heal-dismiss',
+  browserWorkListHistory: 'seed:browser-work:list-history',
+  browserWorkSuggest: 'seed:browser-work:suggest',
+  browserWorkSyncOmnibox: 'seed:browser-work:sync-omnibox',
+  browserWorkClearData: 'seed:browser-work:clear-data',
+  browserWorkBookmarkAdd: 'seed:browser-work:bookmark-add',
+  browserWorkBookmarkRemove: 'seed:browser-work:bookmark-remove',
+  browserWorkImportBookmarks: 'seed:browser-work:import-bookmarks',
+  browserWorkListCredentials: 'seed:browser-work:list-credentials',
+  browserWorkSaveCredential: 'seed:browser-work:save-credential',
+  browserWorkDeleteCredential: 'seed:browser-work:delete-credential',
+  browserWorkDecideSavePrompt: 'seed:browser-work:decide-save-prompt',
+  browserWorkImportPasswordsCsv: 'seed:browser-work:import-passwords-csv',
+  browserWorkAutofillManual: 'seed:browser-work:autofill-manual',
+  browserWorkUpdateSettings: 'seed:browser-work:update-settings',
+  browserWorkPickCsvFile: 'seed:browser-work:pick-csv-file',
+  browserWorkRevealDownload: 'seed:browser-work:reveal-download',
+  browserWorkOpenExternal: 'seed:browser-work:open-external',
+  browserWorkAgentGetSession: 'seed:browser-work:agent-get-session',
+  browserWorkAgentRun: 'seed:browser-work:agent-run',
+  browserWorkAgentPoll: 'seed:browser-work:agent-poll',
+  browserWorkAgentCancel: 'seed:browser-work:agent-cancel',
+  browserWorkAgentResolveApproval: 'seed:browser-work:agent-resolve-approval',
+  browserWorkAgentAnswerQuestion: 'seed:browser-work:agent-answer-question',
   windowEditAction: 'seed:window:edit-action',
   windowMinimize: 'seed:window:minimize',
   windowCopyText: 'seed:window:copy-text',
