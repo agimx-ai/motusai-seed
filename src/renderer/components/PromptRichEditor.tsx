@@ -59,11 +59,11 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 function createDatabaseSvgElement(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '11');
-  svg.setAttribute('height', '11');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
@@ -87,11 +87,11 @@ function createDatabaseSvgElement(): SVGSVGElement {
 function createWorkbenchSvgElement(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '11');
-  svg.setAttribute('height', '11');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
@@ -117,11 +117,11 @@ function createWorkbenchSvgElement(): SVGSVGElement {
 function createUserSvgElement(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '11');
-  svg.setAttribute('height', '11');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
@@ -141,11 +141,11 @@ function createUserSvgElement(): SVGSVGElement {
 function createResourceSvgElement(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '11');
-  svg.setAttribute('height', '11');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
@@ -284,21 +284,15 @@ function createInlineEntityExtension(
                     : createDatabaseSvgElement(),
             );
             badge.className =
-              kind === 'workbench'
-                ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#6366f1] text-white dark:bg-[#818cf8] dark:text-slate-950'
-                : kind === 'user'
-                  ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
-                  : kind === 'resource'
-                    ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#7c3aed] text-white dark:bg-[#a78bfa] dark:text-slate-950'
-                    : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white dark:bg-[#0a84ff] dark:text-white';
+              'relative -top-[1px] -ml-[1px] mr-0.5 inline-flex align-middle shrink-0 items-center select-none';
             dom.className =
               kind === 'workbench'
-                ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#4f46e5] select-none dark:text-[#818cf8]'
+                ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-[#4f46e5] select-none dark:text-[#818cf8]'
                 : kind === 'user'
-                  ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-emerald-700 select-none dark:text-emerald-400'
+                  ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-emerald-700 select-none dark:text-emerald-400'
                   : kind === 'resource'
-                    ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#6d28d9] select-none dark:text-[#c4b5fd]'
-                    : 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
+                    ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-[#6d28d9] select-none dark:text-[#c4b5fd]'
+                    : 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-[#007aff] select-none dark:text-[#0a84ff]';
           }
           dom.setAttribute('data-inline-entity', kind);
           dom.setAttribute('data-entity-id', id);
@@ -458,38 +452,28 @@ export function InlineDatasetBadge({
       title={title}
       className={
         onDarkSurface
-          ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-white'
+          ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-white'
           : isWorkbench
-            ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#4f46e5] dark:text-[#818cf8]'
+            ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-[#4f46e5] dark:text-[#818cf8]'
             : isUser
-              ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-emerald-700 dark:text-emerald-400'
+              ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-emerald-700 dark:text-emerald-400'
               : isResource
-                ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#6d28d9] dark:text-[#c4b5fd]'
-                : 'inline whitespace-normal break-words [overflow-wrap:anywhere] rounded-[5px] px-0.5 font-medium text-[#007aff] dark:text-[#0a84ff]'
+                ? 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-[#6d28d9] dark:text-[#c4b5fd]'
+                : 'inline whitespace-normal break-words [overflow-wrap:anywhere] font-medium text-[#007aff] dark:text-[#0a84ff]'
       }
     >
       <span
         aria-hidden="true"
-        className={
-          onDarkSurface
-            ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-white/22 text-white select-none'
-            : isWorkbench
-              ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#6366f1] text-white select-none dark:bg-[#818cf8] dark:text-slate-950'
-              : isUser
-                ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-emerald-600 text-white select-none dark:bg-emerald-500 dark:text-slate-950'
-                : isResource
-                  ? 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#7c3aed] text-white select-none dark:bg-[#a78bfa] dark:text-slate-950'
-                  : 'relative -top-[1px] mr-1 inline-grid size-[16px] align-middle shrink-0 place-items-center rounded-[4px] bg-[#007aff] text-white select-none dark:bg-[#0a84ff] dark:text-white'
-        }
+        className="relative -top-[1px] -ml-[1px] mr-0.5 inline-flex align-middle shrink-0 items-center select-none"
       >
         {isWorkbench ? (
-          <LayoutGrid size={11} strokeWidth={2.1} />
+          <LayoutGrid size={13} strokeWidth={2} />
         ) : isUser ? (
-          <User size={11} strokeWidth={2.1} />
+          <User size={13} strokeWidth={2} />
         ) : isResource ? (
-          <FileText size={11} strokeWidth={2.1} />
+          <FileText size={13} strokeWidth={2} />
         ) : (
-          <Database size={11} strokeWidth={2.1} />
+          <Database size={13} strokeWidth={2} />
         )}
       </span>
       <span>{label}</span>

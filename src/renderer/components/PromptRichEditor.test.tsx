@@ -172,7 +172,7 @@ describe('PromptRichEditor inline atomic entities', () => {
     expect(editorChip?.className).toContain('text-[#007aff]');
     expect(editorChip?.firstElementChild?.className).toContain('align-middle');
     expect(editorChip?.firstElementChild?.className).toContain('-top-[1px]');
-    expect(editorChip?.firstElementChild?.className).toContain('bg-[#007aff]');
+    expect(editorChip?.firstElementChild?.className).not.toContain('bg-');
 
     const bubbleChips = document.querySelectorAll('[data-inline-entity="dataset"]');
     const badgeChip = bubbleChips[bubbleChips.length - 1] as HTMLElement | undefined;
@@ -186,7 +186,7 @@ describe('PromptRichEditor inline atomic entities', () => {
     expect(badgeChip?.className).not.toContain('inline-flex');
     expect(badgeChip?.firstElementChild?.className).toContain('align-middle');
     expect(badgeChip?.firstElementChild?.className).toContain('-top-[1px]');
-    expect(badgeChip?.firstElementChild?.className).toContain('bg-[#007aff]');
+    expect(badgeChip?.firstElementChild?.className).not.toContain('bg-');
 
     // Pasting plain text containing dataset tokens (multi-line) parses into real atomic inline chips
     onChange.mockClear();
