@@ -111,17 +111,22 @@ describe('WorkbenchCapabilityApprovalCard', () => {
     expect(screen.getByText('manager@example.com、ops@example.com')).toBeTruthy();
     expect(screen.getByText('排产异常通知')).toBeTruthy();
     expect(screen.getByText(/1 号产线物料短缺/)).toBeTruthy();
-    expect(document.querySelector('img[src="data:image/png;base64,iVBORw0KGgo="]')).toBeTruthy();
+    // Clean header without decorative icon
+    expect(document.querySelector('[data-slot="workbench-capability-approval-card"] img')).toBeNull();
 
     // Technical internal IDs and JSON toggle must NEVER be shown
     expect(screen.queryByText(/account_id|acc_internal_123|prepared_id|prep_internal_456/)).toBeNull();
     expect(screen.queryByText(/技术参数/)).toBeNull();
-    // L2 external send must NOT show bulk "本轮都交给你" button
-    expect(screen.queryByRole('button', { name: '本轮都交给你' })).toBeNull();
-    expect(screen.getByRole('button', { name: '确认发送' })).toBeTruthy();
+    // L2 external send must NOT show split dropdown trigger or redundant "停止" button
+    expect(screen.queryByRole('button', { name: '更多执行选项' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '停止' })).toBeNull();
+    // Clean 3-button bar using global Button primitive
+    expect(screen.getByRole('button', { name: '取消' }).getAttribute('data-slot')).toBe('button');
+    expect(screen.getByRole('button', { name: '改一下' }).getAttribute('data-slot')).toBe('button');
+    expect(screen.getByRole('button', { name: '确认发送' }).getAttribute('data-slot')).toBe('button');
   });
 
-  it('shows allow-for-run and queue badge on repeatable L1 writes and extracts readable document preview', async () => {
+  it('tucks allow-for-run into confirm split menu on repeatable L1 writes and extracts readable document preview', async () => {
     const onRespond = vi.fn();
     await renderCard(repeatableWriteApproval, { onRespond });
 
@@ -132,20 +137,28 @@ describe('WorkbenchCapabilityApprovalCard', () => {
     expect(screen.getByText(/一、油墨供应商证照排查结论/)).toBeTruthy();
     expect(screen.queryByText(/root-hidden-1|batch_commands/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '本轮都交给你' }));
+    // Open split dropdown to trigger allow-for-run
+    fireEvent.click(screen.getByRole('button', { name: '更多执行选项' }));
+    const autoItem = await screen.findByRole('menuitem', { name: '本轮同类直接执行' });
+    fireEvent.click(autoItem);
     expect(onRespond).toHaveBeenCalledWith({ allowed: true, allowForRun: true });
   });
 
-  it('supports inline "改一下" revision feedback without blocking other actions', async () => {
+  it('swaps bottom bar in-place with global Input when clicking "改一下"', async () => {
     const onRespond = vi.fn();
     await renderCard(externalSendApproval, { onRespond });
 
     expect(screen.queryByLabelText('修改意见')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '改一下' }));
 
+    // Confirm action bar is swapped out (no stacked 7-button clutter)
+    expect(screen.queryByRole('button', { name: '确认发送' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
+
     const input = screen.getByLabelText('修改意见');
+    expect(input.getAttribute('data-slot')).toBe('input');
     fireEvent.change(input, { target: { value: '语气柔和一点，加上明早十点前回复' } });
-    fireEvent.click(screen.getByRole('button', { name: '发给小黑改' }));
+    fireEvent.click(screen.getByRole('button', { name: '发给小黑' }));
 
     expect(onRespond).toHaveBeenCalledWith({
       allowed: false,
@@ -165,7 +178,7 @@ describe('WorkbenchCapabilityApprovalCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认执行' }));
     expect(onRespond).toHaveBeenNthCalledWith(1, { allowed: true });
 
-    fireEvent.click(screen.getByRole('button', { name: '先等等' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(onRespond).toHaveBeenNthCalledWith(2, { allowed: false });
 
     fireEvent.keyDown(window, { key: 'Enter' });
@@ -179,7 +192,7 @@ describe('WorkbenchCapabilityApprovalCard', () => {
     const onRespond = vi.fn();
     await renderCard(externalSendApproval, { submitting: true, onRespond });
 
-    expect((screen.getByRole('button', { name: '先等等' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '取消' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '处理中…' }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.keyDown(window, { key: 'Enter' });
@@ -191,7 +204,7 @@ describe('WorkbenchCapabilityApprovalCard', () => {
     const onRespond = vi.fn();
     await renderCard(externalSendApproval, { onRespond });
 
-    const denyBtn = screen.getByRole('button', { name: '先等等' });
+    const denyBtn = screen.getByRole('button', { name: '取消' });
     denyBtn.focus();
     fireEvent.keyDown(denyBtn, { key: 'Enter' });
     expect(onRespond).not.toHaveBeenCalled();
@@ -224,5 +237,40 @@ describe('WorkbenchCapabilityApprovalCard', () => {
     fireEvent.click(expandBtn);
 
     expect(screen.getByRole('button', { name: '返回卡片' })).toBeTruthy();
+  });
+
+  it('displays email attachment filenames and Office batch_commands props.text cleanly without leaking IDs', async () => {
+    const { unmount } = await renderCard({
+      ...externalSendApproval,
+      arguments: {
+        prepared_id: 'prep-uuid-999',
+        account_id: 'acct-uuid-888',
+        to: ['77330942@qq.com'],
+        subject: '圣诞测试通知',
+        attachments: [{ name: '会议逾期简报.docx', size: 12000, sha256: 'deadbeef' }],
+        text: '第一段测试内容。\n\n第二段测试内容。',
+      },
+    });
+    expect(screen.getByText('会议逾期简报.docx')).toBeTruthy();
+    expect(screen.queryByText(/prep-uuid-999|acct-uuid-888|deadbeef/)).toBeNull();
+    unmount();
+
+    await renderCard({
+      ...externalSendApproval,
+      capability: 'office',
+      method: 'write_office_document',
+      risk_tier: 'write',
+      allow_for_run_eligible: true,
+      arguments: {
+        operation: 'batch',
+        document_path: '/tmp/已有报告.docx',
+        batch_commands: [
+          { command: 'add', parent: '/body', type: 'paragraph', props: { text: '一、风险复核结论' } },
+          { command: 'add', parent: '/body', type: 'table', props: { rows: 11, cols: 7 } },
+        ],
+      },
+    });
+    expect(screen.getByText(/一、风险复核结论/)).toBeTruthy();
+    expect(screen.getByText(/包含 11 行表格数据/)).toBeTruthy();
   });
 });

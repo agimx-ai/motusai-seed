@@ -594,6 +594,7 @@ export class SeedRuntime {
   );
   private lastAutoConsolidateAt = 0;
   private autoConsolidateTimer: ReturnType<typeof setTimeout> | null = null;
+  private cloudRelayReadinessTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly hydratedMemoryAttachmentIds = new Set<string>();
   private readonly pendingPersonalEpisodes = new Map<
     string,
@@ -1793,7 +1794,7 @@ export class SeedRuntime {
           this.meetingManager?.notifyExportersChanged();
           if (wasEnterpriseProvider) {
             this.enterpriseRelayStatusCache.clear();
-            void this.refreshCloudRelayPluginReadiness();
+            this.scheduleCloudRelayPluginReadinessRefresh();
           }
         } else {
           if (nextConnections.length > 0) {
@@ -2296,7 +2297,7 @@ export class SeedRuntime {
         }
         if (isEnterpriseProvider) {
           this.enterpriseRelayStatusCache.clear();
-          void this.refreshCloudRelayPluginReadiness();
+          this.scheduleCloudRelayPluginReadinessRefresh();
         }
         return;
       }
@@ -8351,7 +8352,7 @@ export class SeedRuntime {
       }
       return;
     }
-    if (!opts?.force && Date.now() - this.enterpriseBrandingFetchedAt < 15_000) {
+    if (!opts?.force && Date.now() - this.enterpriseBrandingFetchedAt < 300_000) {
       return;
     }
     if (this.enterpriseBrandingInFlight && !opts?.force) {
@@ -9658,10 +9659,13 @@ export class SeedRuntime {
       }
     }
     if (operation.type === 'sidebar.badges.sync') {
-      const expectedScope = this.activeWorkbenchScopeId() || 'default';
-      const incomingScope = typeof operation.scopeKey === 'string' && operation.scopeKey.trim()
-        ? operation.scopeKey.trim()
-        : 'default';
+      const normalizeScopeKey = (raw: unknown): string => {
+        const trimmed = typeof raw === 'string' ? raw.trim() : '';
+        if (!trimmed || trimmed === 'default') return 'default';
+        return trimmed.startsWith('org:') ? trimmed.slice(4).trim() || 'default' : trimmed;
+      };
+      const expectedScope = normalizeScopeKey(this.activeWorkbenchScopeId());
+      const incomingScope = normalizeScopeKey(operation.scopeKey);
       if (incomingScope !== expectedScope) {
         return { ok: false, stale: true } as T;
       }
@@ -9876,7 +9880,21 @@ export class SeedRuntime {
       this.workbenchTrayApps = [];
     }
     await this.workbenchRuntime?.setScope?.(nextScope);
-    void this.refreshCloudRelayPluginReadiness();
+    this.scheduleCloudRelayPluginReadinessRefresh();
+  }
+
+  private scheduleCloudRelayPluginReadinessRefresh(): void {
+    if (this.stopping) return;
+    if (this.cloudRelayReadinessTimer) {
+      clearTimeout(this.cloudRelayReadinessTimer);
+    }
+    this.cloudRelayReadinessTimer = setTimeout(() => {
+      this.cloudRelayReadinessTimer = null;
+      if (!this.stopping) {
+        void this.refreshCloudRelayPluginReadiness();
+      }
+    }, 250);
+    this.cloudRelayReadinessTimer.unref?.();
   }
 
   private pluginConnectionSignature(
@@ -13165,6 +13183,10 @@ export class SeedRuntime {
     if (this.autoConsolidateTimer) {
       clearTimeout(this.autoConsolidateTimer);
       this.autoConsolidateTimer = null;
+    }
+    if (this.cloudRelayReadinessTimer) {
+      clearTimeout(this.cloudRelayReadinessTimer);
+      this.cloudRelayReadinessTimer = null;
     }
     await this.meetingManager.destroy().catch(() => undefined);
     this.personalSpeech.dispose();

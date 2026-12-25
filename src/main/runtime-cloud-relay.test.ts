@@ -907,7 +907,7 @@ describe('Runtime Cloud relay', () => {
       lastWorkbenchBadgeSyncAt: Date.now(),
       activeWorkbenchConsults: 0,
       workbenchConsultWaiters: [],
-      activeWorkbenchScopeId: () => 'org:org-1',
+      activeWorkbenchScopeId: () => 'org-1',
       isEnterpriseCloudMode: () => false,
       workbenchCall: vi.fn(async (op: { type: string; scopeKey?: string; badges?: Record<string, unknown> }) => {
         if (op.type === 'sidebar.badges.sync') {
@@ -936,14 +936,25 @@ describe('Runtime Cloud relay', () => {
       },
     ]);
 
-    // Mirror local sidebar badge from renderer (e.g., set by micro-app via setBadge)
-    await SeedRuntime.prototype.workbenchCall.call(runtime, {
+    // Stale cross-org sync must be rejected cleanly
+    const staleRes = await SeedRuntime.prototype.workbenchCall.call(runtime, {
+      type: 'sidebar.badges.sync',
+      scopeKey: 'org:other-org',
+      badges: {
+        'app-3': { count: 9, dot: false, tone: 'danger', updatedAt: '2026-12-24T09:05:00Z' },
+      },
+    });
+    expect(staleRes).toEqual({ ok: false, stale: true });
+
+    // Mirror local sidebar badge from renderer (renderer sends `org:<uuid>` while activeWorkbenchScopeId returns bare `<uuid>`)
+    const syncRes = await SeedRuntime.prototype.workbenchCall.call(runtime, {
       type: 'sidebar.badges.sync',
       scopeKey: 'org:org-1',
       badges: {
         'app-2': { count: 3, dot: false, tone: 'danger', updatedAt: '2026-12-24T09:05:00Z' },
       },
     });
+    expect(syncRes).toEqual({ ok: true, count: 1 });
 
     const listed = (await Reflect.get(runtime, 'handlePersonalHostInvoke').call(runtime, 'workbench.list', {})) as {
       workbenches: Array<{ app_id: string; badge: { count: number; tone: string } | null }>;

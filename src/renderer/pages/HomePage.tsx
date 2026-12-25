@@ -637,6 +637,14 @@ export function HomePage({
       if (drawersOpen) return;
 
       if (event.key === 'Escape') {
+        // Yield to any open modal dialog, dropdown menu, or inline approval revision input
+        if (
+          document.querySelector(
+            '[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="workbench-capability-approval-card"] [data-slot="input"]',
+          )
+        ) {
+          return;
+        }
         // Two-stage Esc during finished voice playback:
         // 1st Esc mutes speech while keeping the reply card readable; 2nd Esc returns to Home.
         if (mode === 'reply' && !personal.running && speech.state !== 'idle') {

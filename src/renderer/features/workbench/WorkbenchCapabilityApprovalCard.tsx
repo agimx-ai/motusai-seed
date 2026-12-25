@@ -1,17 +1,21 @@
-import { Check, CircleStop, Loader2, Maximize2, Pencil, ShieldAlert, Sparkles, X } from 'lucide-react';
+import { Check, ChevronDown, Loader2, Maximize2, Pencil, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  Button,
   cn,
   DialogContent,
   DialogDescription,
   DialogRoot,
   DialogTitle,
-  Tooltip,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+  Input,
 } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentPendingCapabilityApproval } from '../../../shared/agent-runtime';
 import { resolveSeedLocalizedText } from '../../../shared/plugin-manifest';
-import { usePluginToolMeta } from './ai-elements/tool-presentation';
 
 export type CapabilityApprovalDecision = {
   allowed: boolean;
@@ -101,6 +105,7 @@ const META_KEY_LABELS_ZH: Record<string, string> = {
   bcc: '密送',
   subject: '主题',
   title: '标题',
+  attachments: '附件',
   document_path: '文件',
   output_path: '输出文件',
   destination_path: '目标位置',
@@ -131,6 +136,7 @@ const META_KEY_LABELS_EN: Record<string, string> = {
   bcc: 'Bcc',
   subject: 'Subject',
   title: 'Title',
+  attachments: 'Attachments',
   document_path: 'File',
   output_path: 'Output',
   destination_path: 'Destination',
@@ -237,12 +243,22 @@ function splitFriendlyPath(rawPath: string): { value: string; secondary?: string
 function formatScalarHumanValue(key: string, val: unknown, isZh: boolean): { value: string; secondary?: string } | null {
   if (val === null || val === undefined) return null;
   if (Array.isArray(val)) {
-    const scalars = val
-      .filter((item) => typeof item === 'string' || typeof item === 'number')
-      .map((item) => String(item).trim())
+    const items = val
+      .map((item) => {
+        if (typeof item === 'string' || typeof item === 'number') return String(item).trim();
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const rec = item as Record<string, unknown>;
+          const named =
+            (typeof rec.name === 'string' && rec.name.trim()) ||
+            (typeof rec.filename === 'string' && rec.filename.trim()) ||
+            (typeof rec.path === 'string' && splitFriendlyPath(rec.path).value);
+          return named || '';
+        }
+        return '';
+      })
       .filter(Boolean);
-    if (scalars.length === 0) return null;
-    return { value: scalars.join(isZh ? '、' : ', ') };
+    if (items.length === 0) return null;
+    return { value: items.join(isZh ? '、' : ', ') };
   }
   if (typeof val === 'string') {
     const trimmed = val.trim();
@@ -268,9 +284,12 @@ function extractReadableLinesFromStructuredCommands(items: unknown[], isZh: bool
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
     const props =
-      rec.properties && typeof rec.properties === 'object' && !Array.isArray(rec.properties)
+      (rec.props && typeof rec.props === 'object' && !Array.isArray(rec.props)
+        ? (rec.props as Record<string, unknown>)
+        : null) ??
+      (rec.properties && typeof rec.properties === 'object' && !Array.isArray(rec.properties)
         ? (rec.properties as Record<string, unknown>)
-        : null;
+        : null);
     const textCandidate =
       (typeof props?.text === 'string' && props.text.trim()) ||
       (typeof props?.title === 'string' && props.title.trim()) ||
@@ -284,8 +303,13 @@ function extractReadableLinesFromStructuredCommands(items: unknown[], isZh: bool
       lines.push(normalizeDisplayMultiline(textCandidate));
       continue;
     }
-    if (Array.isArray(rec.rows) && rec.rows.length > 0) {
-      lines.push(isZh ? `（包含 ${rec.rows.length} 行表格数据）` : `(${rec.rows.length} table rows)`);
+    const rowCount = Array.isArray(rec.rows)
+      ? rec.rows.length
+      : typeof props?.rows === 'number' && Number.isFinite(props.rows)
+        ? Math.floor(props.rows)
+        : 0;
+    if (rowCount > 0) {
+      lines.push(isZh ? `（包含 ${rowCount} 行表格数据）` : `(${rowCount} table rows)`);
     }
   }
   return lines.join('\n').trim();
@@ -367,6 +391,7 @@ function extractHumanApprovalPreview(
     'recipient',
     'subject',
     'title',
+    'attachments',
     'operation',
     'document_path',
     'output_path',
@@ -440,21 +465,11 @@ export function WorkbenchCapabilityApprovalCard({
   compact = false,
   embedded = false,
   submitting = false,
-  resolvedTheme,
   onRespond,
-  onStop,
 }: WorkbenchCapabilityApprovalCardProps) {
   const { t, i18n } = useTranslation();
-  const { pluginIconsById } = usePluginToolMeta();
   const locale = i18n.language || 'zh-CN';
   const isZh = !locale.toLowerCase().startsWith('en');
-  const effectiveTheme =
-    resolvedTheme ??
-    (typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light');
-
-  const pluginIcon = approval.provider_plugin_id ? pluginIconsById?.[approval.provider_plugin_id] : undefined;
-  const pluginIconSrc =
-    effectiveTheme === 'dark' ? (pluginIcon?.dark ?? pluginIcon?.light) : (pluginIcon?.light ?? pluginIcon?.dark);
 
   const localizedActionName = useMemo(() => {
     const fromLocalized = approval.display_name ? resolveSeedLocalizedText(approval.display_name, locale, '').trim() : '';
@@ -464,12 +479,14 @@ export function WorkbenchCapabilityApprovalCard({
   const [reviseOpen, setReviseOpen] = useState(false);
   const [reviseDraft, setReviseDraft] = useState('');
   const [fullPreviewOpen, setFullPreviewOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const reviseInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setReviseOpen(false);
     setReviseDraft('');
     setFullPreviewOpen(false);
+    setMoreMenuOpen(false);
   }, [approval.id]);
 
   useEffect(() => {
@@ -518,7 +535,7 @@ export function WorkbenchCapabilityApprovalCard({
   keyHandlerRef.current = (event: KeyboardEvent) => {
     if (submitting || event.defaultPrevented || event.isComposing) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (fullPreviewOpen || hasOpenModalDialog()) return;
+    if (fullPreviewOpen || moreMenuOpen || hasOpenModalDialog()) return;
     if (reviseOpen) return;
     if (isInteractiveOrEditableKeyboardTarget(event.target)) return;
 
@@ -559,43 +576,19 @@ export function WorkbenchCapabilityApprovalCard({
               ),
         )}
       >
-        {/* Header: Warm Human Title + Subtle Risk/Queue Pills */}
+        {/* Header: Clean Typography Title + Subtle Risk/Queue Pills */}
         <div className="mb-2.5 flex items-start justify-between gap-2.5">
-          <div className="flex min-w-0 items-start gap-2.5">
-            {pluginIconSrc ? (
-              <img
-                src={pluginIconSrc}
-                alt=""
-                aria-hidden="true"
-                className="mt-0.5 size-5 shrink-0 rounded-[5px] object-contain"
-              />
-            ) : (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'mt-0.5 grid size-5 shrink-0 place-items-center rounded-[6px]',
-                  isControl
-                    ? 'bg-red-500/12 text-red-600 dark:bg-red-500/18 dark:text-red-400'
-                    : isExternal
-                      ? 'bg-amber-500/14 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
-                      : 'bg-foreground/[0.07] text-foreground/80 dark:bg-white/[0.1]',
-                )}
-              >
-                {isHighRisk ? <ShieldAlert size={13} /> : <Sparkles size={12.5} />}
-              </span>
-            )}
-            <div className="min-w-0">
-              <div
-                className={cn(
-                  'truncate font-semibold leading-snug text-foreground',
-                  compact ? 'text-[13px]' : 'text-[14px]',
-                )}
-              >
-                {localizedActionName}
-              </div>
-              <div className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
-                {warmSubtitle}
-              </div>
+          <div className="min-w-0">
+            <div
+              className={cn(
+                'truncate font-semibold leading-snug text-foreground',
+                compact ? 'text-[13px]' : 'text-[14px]',
+              )}
+            >
+              {localizedActionName}
+            </div>
+            <div className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
+              {warmSubtitle}
             </div>
           </div>
 
@@ -630,13 +623,13 @@ export function WorkbenchCapabilityApprovalCard({
         {(preview.metaRows.length > 0 || preview.bodyText) && (
           <div
             data-slot="approval-human-preview"
-            className="mb-3 overflow-hidden rounded-xl border border-border/55 bg-muted/35 dark:border-white/[0.08] dark:bg-white/[0.035]"
+            className="mb-3 overflow-hidden rounded-lg border border-border bg-muted/40"
           >
             {preview.metaRows.length > 0 && (
               <dl
                 className={cn(
                   'space-y-1.5 px-3 py-2.5 text-[12px]',
-                  preview.bodyText && 'border-b border-border/50 dark:border-white/[0.07]',
+                  preview.bodyText && 'border-b border-border',
                 )}
               >
                 {preview.metaRows.map((row) => (
@@ -664,14 +657,16 @@ export function WorkbenchCapabilityApprovalCard({
                     {preview.bodyLabel}
                   </span>
                   {isLongBody && (
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={() => setFullPreviewOpen(true)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
                     >
                       <Maximize2 size={10.5} />
                       <span>{isZh ? '展开全文' : 'Full preview'}</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
                 <div
@@ -688,17 +683,18 @@ export function WorkbenchCapabilityApprovalCard({
           </div>
         )}
 
-        {/* Inline 1-Line Revision Input (Shown Only When User Clicks "改一下") */}
-        {reviseOpen && (
+        {/* Single-Row Global Action Bar: swaps in-place when revising (max 3 controls at any time) */}
+        {reviseOpen ? (
           <form
             onSubmit={(event) => {
               event.preventDefault();
               handleSubmitRevision();
             }}
-            className="mb-2.5 flex items-center gap-1.5 rounded-xl border border-foreground/20 bg-background/90 px-2.5 py-1.5 shadow-xs transition-colors focus-within:border-foreground/40 dark:bg-white/[0.04]"
+            className="flex items-center gap-2 pt-0.5"
           >
-            <input
+            <Input
               ref={reviseInputRef}
+              size="sm"
               type="text"
               disabled={submitting}
               value={reviseDraft}
@@ -713,104 +709,122 @@ export function WorkbenchCapabilityApprovalCard({
               }}
               placeholder={
                 isZh
-                  ? '告诉小黑想怎么改，比如：语气柔和点、补充截止日期…'
-                  : 'Tell me what to change before running…'
+                  ? '告诉小黑想怎么改，回车发送…'
+                  : 'Tell me what to change, then press Enter…'
               }
               aria-label={isZh ? '修改意见' : 'Revision note'}
-              className="h-7 min-w-0 flex-1 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-muted-foreground/75"
+              className="flex-1 border-transparent bg-muted/65 shadow-none focus-visible:border-transparent focus-visible:bg-muted dark:bg-muted/55 dark:focus-visible:bg-muted/80"
             />
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               disabled={submitting}
               onClick={() => {
                 setReviseOpen(false);
                 setReviseDraft('');
               }}
-              className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
-              aria-label={isZh ? '收起修改框' : 'Close revision input'}
             >
-              <X size={13} />
-            </button>
-            <button
+              {t('workbench.approval.backToConfirm', isZh ? '返回' : 'Back')}
+            </Button>
+            <Button
               type="submit"
+              variant="default"
+              size="sm"
               disabled={submitting || !reviseDraft.trim()}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-lg bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-35"
             >
-              {isZh ? '发给小黑改' : 'Revise'}
-            </button>
+              {t('workbench.approval.sendRevision', isZh ? '发给小黑' : 'Send')}
+            </Button>
           </form>
-        )}
-
-        {/* Sticky Minimalist Human Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div>
-            {onStop && (
-              <Tooltip content={t('workbench.approval.stopTooltip', isZh ? '停止本次任务' : 'Stop this run')} side="top">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={onStop}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-medium text-destructive/85 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-45"
-                >
-                  <CircleStop size={12} />
-                  {t('workbench.question.stop', isZh ? '停止' : 'Stop')}
-                </button>
-              </Tooltip>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <button
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               disabled={submitting}
               onClick={() => onRespond({ allowed: false })}
-              className="inline-flex h-[30px] cursor-pointer items-center rounded-full px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+              className="text-muted-foreground hover:text-foreground"
             >
-              {t('workbench.approval.cancelWait', isZh ? '先等等' : 'Not now')}
-            </button>
+              {t('workbench.approval.cancel', isZh ? '取消' : 'Cancel')}
+            </Button>
 
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => setReviseOpen((prev) => !prev)}
-              aria-expanded={reviseOpen}
-              className={cn(
-                'inline-flex h-[30px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
-                reviseOpen
-                  ? 'border-foreground/30 bg-muted/90 text-foreground'
-                  : 'border-border/80 bg-background/80 text-foreground/85 hover:bg-muted/70 hover:text-foreground',
-              )}
-            >
-              <Pencil size={11} />
-              <span>{t('workbench.approval.revise', isZh ? '改一下' : 'Revise')}</span>
-            </button>
-
-            {allowForRunEligible && (
-              <button
+            <div className="flex items-center gap-2">
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 disabled={submitting}
-                onClick={() => onRespond({ allowed: true, allowForRun: true })}
-                className="inline-flex h-[30px] cursor-pointer items-center rounded-full border border-border/80 bg-background/80 px-2.5 text-[12px] font-medium text-foreground/90 transition-colors hover:bg-muted/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                onClick={() => setReviseOpen(true)}
               >
-                {t('workbench.approval.allowForRun', isZh ? '本轮都交给你' : 'Trust for this task')}
-              </button>
-            )}
+                <Pencil size={12} />
+                <span>{t('workbench.approval.revise', isZh ? '改一下' : 'Revise')}</span>
+              </Button>
 
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => onRespond({ allowed: true })}
-              className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background shadow-xs transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-35"
-            >
-              {submitting ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-              <span>
-                {submitting
-                  ? t('workbench.approval.submitting', isZh ? '处理中…' : 'Working…')
-                  : primaryConfirmLabel}
-              </span>
-            </button>
+              {allowForRunEligible ? (
+                <div className="inline-flex items-center">
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => onRespond({ allowed: true })}
+                    className="rounded-r-none pr-2.5"
+                  >
+                    {submitting ? <Loader2 size={12.5} className="animate-spin" /> : <Check size={12.5} />}
+                    <span>
+                      {submitting
+                        ? t('workbench.approval.submitting', isZh ? '处理中…' : 'Working…')
+                        : primaryConfirmLabel}
+                    </span>
+                  </Button>
+                  <DropdownMenuRoot open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="icon-sm"
+                        disabled={submitting}
+                        aria-label={t(
+                          'workbench.approval.moreConfirmOptions',
+                          isZh ? '更多执行选项' : 'More confirmation options',
+                        )}
+                        className="w-7 rounded-l-none border-l border-primary-foreground/20 px-0"
+                      >
+                        <ChevronDown size={13} />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" side="top" sideOffset={6} className="min-w-[180px]">
+                      <DropdownMenuItem
+                        onSelect={() => onRespond({ allowed: true, allowForRun: true })}
+                      >
+                        {t(
+                          'workbench.approval.allowForRun',
+                          isZh ? '本轮同类直接执行' : 'Auto-approve similar this turn',
+                        )}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenuRoot>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={submitting}
+                  onClick={() => onRespond({ allowed: true })}
+                >
+                  {submitting ? <Loader2 size={12.5} className="animate-spin" /> : <Check size={12.5} />}
+                  <span>
+                    {submitting
+                      ? t('workbench.approval.submitting', isZh ? '处理中…' : 'Working…')
+                      : primaryConfirmLabel}
+                  </span>
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Full-Text Reading Modal for Long Emails / Documents */}
@@ -828,19 +842,21 @@ export function WorkbenchCapabilityApprovalCard({
                 {warmSubtitle}
               </DialogDescription>
             </div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               aria-label={isZh ? '关闭预览' : 'Close preview'}
               onClick={() => setFullPreviewOpen(false)}
-              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground"
             >
               <X size={15} />
-            </button>
+            </Button>
           </header>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             {preview.metaRows.length > 0 && (
-              <dl className="mb-3.5 space-y-1.5 rounded-xl bg-muted/40 px-3.5 py-2.5 text-[12.5px] dark:bg-white/[0.04]">
+              <dl className="mb-3.5 space-y-1.5 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-[12.5px]">
                 {preview.metaRows.map((row) => (
                   <div key={row.key} className="flex items-baseline gap-3">
                     <dt className="w-[56px] shrink-0 text-[12px] font-medium text-muted-foreground">
@@ -864,25 +880,27 @@ export function WorkbenchCapabilityApprovalCard({
           </div>
 
           <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border/65 px-5 py-3.5">
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setFullPreviewOpen(false)}
-              className="inline-flex h-8 cursor-pointer items-center rounded-full border border-border/80 px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-muted"
             >
               {isZh ? '返回卡片' : 'Close'}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="default"
+              size="sm"
               disabled={submitting}
               onClick={() => {
                 setFullPreviewOpen(false);
                 onRespond({ allowed: true });
               }}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-4 text-[12.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               <Check size={13} />
               <span>{primaryConfirmLabel}</span>
-            </button>
+            </Button>
           </footer>
         </DialogContent>
       </DialogRoot>

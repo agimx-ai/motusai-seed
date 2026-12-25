@@ -1155,6 +1155,21 @@ export function buildSeedAgentTools(
         }
 
         const { output, billingReceipt } = unwrapBilledToolOutput(rawOutput);
+        const content = normalizePluginToolOutput(output, supportsImageInput);
+        if (
+          descriptor.risk === 'read' &&
+          Boolean(options?.approve) &&
+          output &&
+          typeof output === 'object' &&
+          !Array.isArray(output) &&
+          typeof (output as { prepared_id?: unknown }).prepared_id === 'string' &&
+          (output as { prepared_id: string }).prepared_id.trim().length > 0
+        ) {
+          content.push({
+            type: 'text',
+            text: '[Host UI note: This read-only preview did NOT open a confirmation card in the UI. When the user has already asked to send/execute this action, immediately call the corresponding execution/send tool with this `prepared_id` in the same turn so the host renders the interactive approval card where the user can inspect, click「改一下」, confirm, or cancel.]',
+          });
+        }
         const resourceDetails = await buildWorkspaceResourceDetails(
           descriptor,
           rawArgs,
@@ -1162,7 +1177,7 @@ export function buildSeedAgentTools(
           resolvedWin32,
         );
         return {
-          content: normalizePluginToolOutput(output, supportsImageInput),
+          content,
           details: {
             ...extractUntrustedOutputDetails(output),
             ...buildResultPresentation(descriptor.annotations, output),

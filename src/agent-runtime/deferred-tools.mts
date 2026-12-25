@@ -15,6 +15,46 @@ export type DeferredToolMetadata = {
 };
 
 /**
+ * Extracts deferred tool names already discovered (via `tool_search`) or called in prior turns
+ * of the same session transcript so follow-up turns do not lose previously activated tools.
+ */
+export function extractActivatedDeferredToolNamesFromMessages(messages: unknown): Set<string> {
+  const names = new Set<string>();
+  if (!Array.isArray(messages)) return names;
+  for (const entry of messages) {
+    if (!entry || typeof entry !== 'object') continue;
+    const msg = entry as {
+      role?: unknown;
+      toolName?: unknown;
+      details?: { loaded?: unknown } | null;
+      content?: unknown;
+    };
+    if (msg.role === 'toolResult' && msg.toolName === deferredToolLoaderName) {
+      const loaded = msg.details?.loaded;
+      if (Array.isArray(loaded)) {
+        for (const item of loaded) {
+          if (typeof item === 'string' && item.trim()) names.add(item.trim());
+        }
+      }
+    }
+    if (msg.role === 'assistant' && Array.isArray(msg.content)) {
+      for (const block of msg.content) {
+        if (
+          block &&
+          typeof block === 'object' &&
+          (block as { type?: unknown }).type === 'toolCall' &&
+          typeof (block as { name?: unknown }).name === 'string'
+        ) {
+          const name = (block as { name: string }).name.trim();
+          if (name && name !== deferredToolLoaderName) names.add(name);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+/**
  * Thin policy-scoped bridge around Pi SDK's native `createToolSearchExtension()` (`tool_search`).
  *
  * Deferred capability tools are registered directly with Pi's native `exposure: "deferred"`
@@ -26,17 +66,33 @@ export type DeferredToolMetadata = {
 export class DeferredCapabilityTools {
   private deferredNames = new Set<string>();
   private allowed = new Set<string>();
+  private sessionActivated = new Set<string>();
 
-  begin(allowedNames: string[]): string[] {
+  begin(allowedNames: string[], previouslyActivatedNames?: Iterable<string>): string[] {
     this.allowed = new Set(allowedNames);
+    if (previouslyActivatedNames) {
+      for (const name of previouslyActivatedNames) {
+        if (this.deferredNames.has(name)) {
+          this.sessionActivated.add(name);
+        }
+      }
+    }
     const hasSearchableDeferred = allowedNames.some((name) => this.deferredNames.has(name));
-    return allowedNames.filter(
-      (name) => !this.deferredNames.has(name) && (name !== deferredToolLoaderName || hasSearchableDeferred),
+    const initial = allowedNames.filter(
+      (name) =>
+        (!this.deferredNames.has(name) || this.sessionActivated.has(name)) &&
+        (name !== deferredToolLoaderName || hasSearchableDeferred),
     );
+    return initial;
   }
 
   end(): void {
     this.allowed.clear();
+  }
+
+  resetSession(): void {
+    this.allowed.clear();
+    this.sessionActivated.clear();
   }
 
   factory(metadata: () => readonly DeferredToolMetadata[]): ExtensionFactory {
@@ -55,6 +111,9 @@ export class DeferredCapabilityTools {
           if (prop === 'setActiveTools') {
             return (toolNames: string[]) => {
               const filtered = toolNames.filter((name) => this.allowed.has(name));
+              for (const name of filtered) {
+                if (this.deferredNames.has(name)) this.sessionActivated.add(name);
+              }
               target.setActiveTools(filtered);
             };
           }
@@ -66,10 +125,10 @@ export class DeferredCapabilityTools {
       officialExtension(scopedApi);
 
       pi.on('session_start', () => {
-        this.end();
+        this.resetSession();
       });
       pi.on('session_shutdown', () => {
-        this.end();
+        this.resetSession();
       });
     };
   }

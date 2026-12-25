@@ -17,7 +17,7 @@ import {
   type FormEvent,
   type RefObject,
 } from 'react';
-import { MarkdownContent } from '@motus-ai/seed-sdk/react';
+import { Button, Input, MarkdownContent } from '@motus-ai/seed-sdk/react';
 import type {
   BuiltinAgentPendingCapabilityApproval,
   BuiltinAgentPendingQuestion,
@@ -541,6 +541,7 @@ export function HomeInlineReplyCard({
   const stickyRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const [hasOverflow, setHasOverflow] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
 
@@ -557,6 +558,7 @@ export function HomeInlineReplyCard({
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const isOverflowing = el.scrollHeight > el.clientHeight + 8;
+    setHasOverflow(isOverflowing);
     setShowScrollDown(isOverflowing && !stickyRef.current && distance > 28);
   }, []);
 
@@ -566,6 +568,7 @@ export function HomeInlineReplyCard({
     if (stickyRef.current) {
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
+      setHasOverflow(el.scrollHeight > el.clientHeight + 8);
       setShowScrollDown(false);
     } else {
       syncScrollIndicator();
@@ -577,6 +580,7 @@ export function HomeInlineReplyCard({
   useLayoutEffect(() => {
     stickyRef.current = false;
     lastScrollTopRef.current = 0;
+    setHasOverflow(false);
     setShowScrollDown(false);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
@@ -638,6 +642,7 @@ export function HomeInlineReplyCard({
       }
 
       lastScrollTopRef.current = el.scrollTop;
+      setHasOverflow(isOverflowing);
       setShowScrollDown(isOverflowing && !stickyRef.current && distance > 28);
     };
 
@@ -770,7 +775,10 @@ export function HomeInlineReplyCard({
             data-testid="home-reply-scroll"
             className="min-h-0 flex-1 overflow-y-auto"
           >
-            <div ref={contentRef} className="space-y-2.5 px-4 pt-3.5 pb-16">
+            <div
+              ref={contentRef}
+              className={`space-y-2.5 px-4 pt-3.5 ${hasOverflow ? 'pb-12' : 'pb-4'}`}
+            >
               {latest.reply || (awaitingUserAction && latest.liveNote) ? (
                 <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_table]:w-full [&_.seed-markdown_td]:align-top [&_.seed-markdown_td]:break-normal [&_.seed-markdown_td]:tabular-nums [&_.seed-markdown_td:not(:first-child)]:[word-break:keep-all] [&_.seed-markdown_th]:whitespace-nowrap [&_.seed-markdown_ul]:my-2">
                   <MarkdownContent streaming={running && !awaitingUserAction}>
@@ -866,9 +874,10 @@ export function HomeInlineReplyCard({
                         if (!customVal.trim()) return;
                         onAnswerQuestion(q.id, q.question, { otherText: customVal });
                       }}
-                      className="flex items-center gap-1.5 pt-0.5"
+                      className="flex items-center gap-2 pt-0.5"
                     >
-                      <input
+                      <Input
+                        size="sm"
                         type="text"
                         disabled={busyAction}
                         value={customVal}
@@ -876,15 +885,15 @@ export function HomeInlineReplyCard({
                           setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
                         }
                         placeholder="或直接输入你的决定，回车确认…"
-                        className="h-[30px] min-w-0 flex-1 rounded-lg border border-border/75 bg-background/90 px-2.5 text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-foreground/40 dark:bg-white/[0.04]"
+                        className="flex-1 border-transparent bg-muted/65 shadow-none focus-visible:border-transparent focus-visible:bg-muted dark:bg-muted/55 dark:focus-visible:bg-muted/80"
                       />
-                      <button
+                      <Button
                         type="submit"
+                        size="sm"
                         disabled={busyAction || !customVal.trim()}
-                        className="inline-flex h-[30px] shrink-0 items-center rounded-lg bg-foreground px-3 text-[11.5px] font-medium text-background transition-opacity hover:opacity-88 disabled:opacity-35"
                       >
                         确认
-                      </button>
+                      </Button>
                     </form>
                   )}
                 </div>

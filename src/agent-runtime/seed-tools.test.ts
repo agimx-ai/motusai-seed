@@ -1308,4 +1308,38 @@ describe('builtin agent dynamic seed tools', () => {
     });
     expect(adapted.required).toEqual(['docid', 'action']);
   });
+
+  it('appends a generic host UI note when a read-only preview tool returns prepared_id under interactive approvals', async () => {
+    const tools = buildSeedAgentTools(
+      [
+        {
+          provider_plugin_id: 'com.example.mail',
+          capability_id: 'mail',
+          method: 'prepare_message',
+          tool_name: 'mail_prepare_message',
+          description: 'Prepare message preview',
+          risk: 'read',
+          input_schema: { type: 'object', properties: { subject: { type: 'string' } } },
+        },
+      ],
+      'default',
+      async () => ({ prepared_id: 'prep-123', subject: '测试通知' }),
+      {
+        approve: async () => ({
+          id: 'appr-1',
+          authorization_id: 'auth-1',
+          capability: 'mail',
+          capability_version: 1,
+          method: 'send_message',
+          arguments_sha256: 'abc',
+          approved_at: new Date().toISOString(),
+        }),
+      },
+    );
+
+    const res = await tools[0]!.execute('call-1', { subject: '测试通知' }, undefined, undefined, undefined as never);
+    const texts = res.content.filter((item): item is { type: 'text'; text: string } => item.type === 'text').map((i) => i.text);
+    expect(texts.some((t) => t.includes('prep-123'))).toBe(true);
+    expect(texts.some((t) => t.includes('did NOT open a confirmation card') && t.includes('prepared_id'))).toBe(true);
+  });
 });

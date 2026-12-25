@@ -69,7 +69,12 @@ import {
 } from './conversation-title-extension.mjs';
 import { createCurrentTimeTool, currentTimePrompt } from './current-time.mjs';
 import { TurnCreditSettlement } from './credit-settlement.mjs';
-import { DeferredCapabilityTools, deferredToolLoaderName, type DeferredToolMetadata } from './deferred-tools.mjs';
+import {
+  DeferredCapabilityTools,
+  deferredToolLoaderName,
+  extractActivatedDeferredToolNamesFromMessages,
+  type DeferredToolMetadata,
+} from './deferred-tools.mjs';
 import { ToolCreditReceipts } from './tool-credit-receipts.mjs';
 import {
   extractLatestGoalState,
@@ -3732,7 +3737,8 @@ export class BuiltinAgentSessionEngine {
         const baseAllowed = params.initialActiveToolNames
           ? [...params.initialActiveToolNames, deferredToolLoaderName]
           : [...params.customTools.map((tool) => tool.name), deferredToolLoaderName];
-        session.setActiveToolsByName(slot.deferredTools.begin(baseAllowed));
+        const previouslyActivated = extractActivatedDeferredToolNamesFromMessages(session.messages);
+        session.setActiveToolsByName(slot.deferredTools.begin(baseAllowed, previouslyActivated));
       } else if (params.initialActiveToolNames) {
         session.setActiveToolsByName(params.initialActiveToolNames);
       }

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DeferredCapabilityTools, deferredToolLoaderName } from './deferred-tools.mjs';
+import {
+  DeferredCapabilityTools,
+  deferredToolLoaderName,
+  extractActivatedDeferredToolNamesFromMessages,
+} from './deferred-tools.mjs';
 
 describe('DeferredCapabilityTools (native Pi SDK tool_search + exposure="deferred")', () => {
   it('registers Pi native tool_search, discovers deferred tools via BM25, and enforces policy allowed bounds', async () => {
@@ -90,5 +94,45 @@ describe('DeferredCapabilityTools (native Pi SDK tool_search + exposure="deferre
     const blocked = await registeredTool!.execute('call-2', { query: '发送邮件 send email', limit: 5 });
     expect(blocked.details?.loaded).toEqual([]);
     expect(activeTools).toEqual(['read_file', deferredToolLoaderName, 'mail__search']);
+  });
+
+  it('preserves deferred tools already discovered or called in prior turns of the same session', () => {
+    const controller = new DeferredCapabilityTools();
+    const extension = controller.factory(() => [
+      { name: 'write_office_document', risk: 'write', deferLoading: true },
+      { name: 'mail__send', risk: 'write', deferLoading: true },
+    ]);
+    extension({
+      registerTool() {},
+      on() {},
+      getAllTools: () => [],
+      getActiveTools: () => [],
+      setActiveTools() {},
+    } as never);
+
+    const priorMessages = [
+      {
+        role: 'toolResult',
+        toolName: deferredToolLoaderName,
+        details: { loaded: ['write_office_document'] },
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'toolCall', name: 'write_office_document', arguments: {} }],
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'toolCall', name: 'mail__send', arguments: {} }],
+      },
+    ];
+    const prior = extractActivatedDeferredToolNamesFromMessages(priorMessages);
+    expect([...prior].sort()).toEqual(['mail__send', 'write_office_document']);
+
+    // Follow-up turn retains write_office_document when allowed, while still blocking policy-disallowed mail__send
+    const nextActive = controller.begin(
+      ['read_file', 'write_office_document', deferredToolLoaderName],
+      prior,
+    );
+    expect(nextActive).toEqual(['read_file', 'write_office_document', deferredToolLoaderName]);
   });
 });

@@ -374,12 +374,21 @@ function syncSidebarBadgesToHost(
   if (signature === lastSyncedBadgesSignature) return;
   lastSyncedBadgesSignature = signature;
   void window.motusSeed
-    .workbenchCall({
+    .workbenchCall<{ ok?: boolean; stale?: boolean }>({
       type: 'sidebar.badges.sync',
       scopeKey,
       badges: payload,
     })
-    .catch(() => undefined);
+    .then((res) => {
+      if (res && res.ok === false && lastSyncedBadgesSignature === signature) {
+        lastSyncedBadgesSignature = '';
+      }
+    })
+    .catch(() => {
+      if (lastSyncedBadgesSignature === signature) {
+        lastSyncedBadgesSignature = '';
+      }
+    });
 }
 const runningProfileKeys = new Set<string>();
 let runningPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -1195,6 +1204,7 @@ export const workbenchSidebar = {
   resetForTest(next?: Partial<WorkbenchSidebarState>, options?: { keepPersisted?: boolean }): void {
     const prevScopeKey = currentScopeKey;
     currentScopeKey = 'default';
+    lastSyncedBadgesSignature = '';
     scopeGeneration += 1;
     refreshPromise = null;
     runningProfileKeys.clear();

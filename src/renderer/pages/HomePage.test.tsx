@@ -1122,7 +1122,17 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
 
       expect(screen.getByTestId('home-stage-inner').className).toContain('max-w-[820px]');
       const scrollHost = screen.getByTestId('home-reply-scroll');
-      expect(scrollHost.firstElementChild?.className).toContain('pb-16');
+      // Short / non-overflowing replies stay compact (pb-4) instead of leaving dead bottom whitespace
+      expect(scrollHost.firstElementChild?.className).toContain('pb-4');
+      expect(scrollHost.firstElementChild?.className).not.toContain('pb-12');
+
+      // When the reply actually overflows the card height, reserve pb-12 clearance for the floating scroll-down button
+      Object.defineProperty(scrollHost, 'scrollHeight', { configurable: true, value: 640 });
+      Object.defineProperty(scrollHost, 'clientHeight', { configurable: true, value: 320 });
+      fireEvent.scroll(scrollHost);
+      await waitFor(() => {
+        expect(scrollHost.firstElementChild?.className).toContain('pb-12');
+      });
     } finally {
       actionsHost.remove();
     }
