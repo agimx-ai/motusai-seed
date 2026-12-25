@@ -474,7 +474,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
             )}
             {panel === 'import-passwords' && (
               <>
-                <Upload size={16} /> 导入书签与浏览器密码 CSV
+                <Upload size={16} /> 导入书签和密码
               </>
             )}
             {panel === 'passwords' && (

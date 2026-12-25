@@ -625,12 +625,12 @@ describe('BrowserPopoverOverlay composer-options', () => {
       });
     });
 
-    await screen.findByRole('dialog', { name: '密码与书签' });
+    await screen.findByRole('dialog', { name: '密码自动填充' });
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '代劳剧本' })).toBeNull();
     });
     expect(closePopoverMock).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: '密码与书签' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: '密码自动填充' })).toBeTruthy();
 
     // 2. Main-driven popoverClosing (e.g. clicking the header trigger again or clicking outside on top bar)
     act(() => {
@@ -647,7 +647,7 @@ describe('BrowserPopoverOverlay composer-options', () => {
     });
 
     await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: '密码与书签' })).toBeNull();
+      expect(screen.queryByRole('dialog', { name: '密码自动填充' })).toBeNull();
       expect(closePopoverMock).toHaveBeenCalledTimes(1);
     });
   });

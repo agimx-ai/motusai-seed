@@ -1225,9 +1225,9 @@ export function BrowserPopoverOverlay() {
         closeOnResize={false}
         onClose={() => requestAnimatedClose('vault')}
         onExitComplete={() => handleGlassExitComplete('vault')}
-        ariaLabel="密码与书签"
+        ariaLabel="密码自动填充"
         headerLeft={
-          <span className="text-[13px] font-semibold text-foreground">密码与书签</span>
+          <span className="text-[13px] font-semibold text-foreground">密码自动填充</span>
         }
         bodyClassName="p-0"
       >
@@ -1258,11 +1258,11 @@ export function BrowserPopoverOverlay() {
             </LiquidGlassSection>
           ) : (
             <div className="px-1 py-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
-              当前网站暂无已保存密码，登录后自动询问记住或通过下方导入。
+              当前网站暂无已保存密码。
             </div>
           )}
 
-          <LiquidGlassSection divided padded={false} className="overflow-hidden">
+          <LiquidGlassSection padded={false} className="overflow-hidden">
             <button
               type="button"
               onClick={() => openModal('passwords')}
@@ -1273,22 +1273,6 @@ export function BrowserPopoverOverlay() {
               <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                 {state?.credentialsCount ?? 0}
               </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openModal('import-passwords')}
-              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-            >
-              <Upload size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="truncate">导入浏览器密码 CSV...</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openModal('import-bookmarks')}
-              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-            >
-              <Download size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="truncate">导入 Chrome / Edge 书签...</span>
             </button>
           </LiquidGlassSection>
         </div>
@@ -1465,7 +1449,7 @@ export function BrowserPopoverOverlay() {
                 icon={<Upload size={14} strokeWidth={1.8} />}
                 onSelect={() => openModal('import-passwords')}
               >
-                导入书签和密码 CSV...
+                导入书签和密码
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<KeyRound size={14} strokeWidth={1.8} />}

@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
-  Bookmark,
   Globe,
   KeyRound,
   MoreHorizontal,
@@ -484,38 +483,34 @@ export function BrowserTopBar({
           aria-hidden="true"
           className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.12]"
         />
-        <Tooltip
-          content={state.popover === 'vault' && !state.popoverClosing ? '' : '密码、书签与凭据自动填充'}
-          side="bottom"
-        >
-          <HeaderActionButton
-            ref={vaultBtnRef}
-            compact
-            aria-label="密码与自动填充"
-            aria-haspopup="dialog"
-            aria-expanded={state.popover === 'vault' && !state.popoverClosing}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              openAnchoredPopover('vault', vaultBtnRef.current);
-            }}
-            className={`relative ${
-              state.popover === 'vault' && !state.popoverClosing
-                ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
-                : ''
-            }`}
+        {state.activeOriginCredentials.length > 0 && (
+          <Tooltip
+            content={state.popover === 'vault' && !state.popoverClosing ? '' : '密码自动填充'}
+            side="bottom"
           >
-            {state.activeOriginCredentials.length > 0 ? (
+            <HeaderActionButton
+              ref={vaultBtnRef}
+              compact
+              aria-label="密码自动填充"
+              aria-haspopup="dialog"
+              aria-expanded={state.popover === 'vault' && !state.popoverClosing}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                openAnchoredPopover('vault', vaultBtnRef.current);
+              }}
+              className={`relative ${
+                state.popover === 'vault' && !state.popoverClosing
+                  ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
+                  : ''
+              }`}
+            >
               <KeyRound size={14.5} strokeWidth={1.8} aria-hidden="true" />
-            ) : (
-              <Bookmark size={14.5} strokeWidth={1.8} aria-hidden="true" />
-            )}
-            {state.activeOriginCredentials.length > 0 && (
               <span className="absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-foreground px-1 text-[9.5px] font-semibold text-background">
                 {state.activeOriginCredentials.length}
               </span>
-            )}
-          </HeaderActionButton>
-        </Tooltip>
+            </HeaderActionButton>
+          </Tooltip>
+        )}
         <Tooltip
           content={state.popover === 'more-menu' && !state.popoverClosing ? '' : '更多浏览器选项'}
           side="bottom"
