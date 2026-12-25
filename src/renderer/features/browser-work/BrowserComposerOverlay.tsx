@@ -3,7 +3,6 @@ import type { DynamicToolUIPart } from 'ai';
 import {
   ArrowUp,
   Check,
-  FileText,
   Loader2,
   Mic,
   Paperclip,
@@ -51,6 +50,7 @@ import {
   formatVoiceDuration,
   useWorkbenchVoice,
 } from '../workbench/use-workbench-voice';
+import { WorkbenchAttachmentTray } from '../workbench/WorkbenchAttachmentTray';
 import { WorkbenchVoiceBeam } from '../workbench/WorkbenchVoiceBeam';
 import {
   attachmentsToFileUIParts,
@@ -118,6 +118,7 @@ function BrowserComposerOverlayInner({
   const [submittingAction, setSubmittingAction] = useState(false);
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState('');
+  const [attachmentPreviewOpen, setAttachmentPreviewOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [applyingHeal, setApplyingHeal] = useState(false);
@@ -126,6 +127,8 @@ function BrowserComposerOverlayInner({
   sessionIdRef.current = sessionId;
   const inputTextRef = useRef(inputText);
   inputTextRef.current = inputText;
+  const attachmentPreviewOpenRef = useRef(attachmentPreviewOpen);
+  attachmentPreviewOpenRef.current = attachmentPreviewOpen;
   const cardRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -280,7 +283,13 @@ function BrowserComposerOverlayInner({
     !showHandoverCapsule &&
     !awaitingUserAction;
   const isExpandedCard = showReplyCard;
-  const isCardSurface = isExpandedCard || showHealBanner;
+  const hasVisibleAttachments =
+    attachments.length > 0 &&
+    !isRecordingActive &&
+    !showRunningCapsule &&
+    !showHandoverCapsule &&
+    !awaitingUserAction;
+  const isCardSurface = isExpandedCard || showHealBanner || hasVisibleAttachments;
   const beamRadius = isCardSurface ? '18px' : '23px';
   const optionsPopoverOpen = state?.popover === 'composer-options';
   const isFullAccess = state?.composer.approvalMode === 'full_access';
@@ -300,15 +309,31 @@ function BrowserComposerOverlayInner({
     [dragOver, isCardSurface, resolvedTheme],
   );
 
-  const syncBoundsToMain = useCallback(() => {
+  const syncBoundsToMain = useCallback((fullscreenOverride?: boolean) => {
     const el = cardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     // Reserve 36px top headroom for SDK <Tooltip side="top"> + 16px bottom shadow clearance.
     const height = Math.max(98, Math.ceil(rect.height) + 52);
     const width = Math.max(360, Math.ceil(rect.width) + 48);
-    void window.motusSeed.browserWorkSyncComposerBounds({ x: 0, y: 0, width, height });
+    const fullscreen = fullscreenOverride ?? attachmentPreviewOpenRef.current;
+    void window.motusSeed.browserWorkSyncComposerBounds({
+      x: 0,
+      y: 0,
+      width,
+      height,
+      ...(fullscreen ? { fullscreen: true } : {}),
+    });
   }, []);
+
+  const handleAttachmentPreviewOpenChange = useCallback(
+    (open: boolean) => {
+      attachmentPreviewOpenRef.current = open;
+      setAttachmentPreviewOpen(open);
+      syncBoundsToMain(open);
+    },
+    [syncBoundsToMain],
+  );
 
   const loadSessionDetail = useCallback(
     async (targetSessionId: string) => {
@@ -387,7 +412,6 @@ function BrowserComposerOverlayInner({
     pendingApproval,
     pendingQuestion,
     chatError,
-    state?.recording?.steps.length,
     showHealBanner,
     healProposal?.id,
   ]);
@@ -653,10 +677,10 @@ function BrowserComposerOverlayInner({
       className={`home-slot-panel-enter relative flex w-full flex-col text-foreground ${
         isExpandedCard
           ? 'max-w-[656px] rounded-[18px]'
-          : showHealBanner
+          : isCardSurface
             ? 'max-w-[596px] rounded-[18px]'
             : 'max-w-[596px] rounded-[23px]'
-      }`}
+      } ${attachmentPreviewOpen ? 'invisible pointer-events-none' : ''}`}
     >
       {/* Subtle GPU-interpolated focus veil (avoids instant snapping of CSS linear-gradient/shadow counts) */}
       <div
@@ -834,44 +858,39 @@ function BrowserComposerOverlayInner({
           </div>
         )}
 
-        {/* Attached Annotation & Local File Pills Strip */}
+        {/* Attached Annotation & Local File Tray (reuses canonical WorkbenchAttachmentTray) */}
         {!isRecordingActive &&
           !showRunningCapsule &&
           !showHandoverCapsule &&
           !awaitingUserAction &&
           (annotations.length > 0 || attachments.length > 0 || attachmentNotice) && (
-            <div className="relative z-[2] flex flex-wrap items-center gap-1.5 border-t border-black/[0.06] px-3 pt-2.5 pb-1 dark:border-white/[0.08]">
-              {annotations.length > 0 && (
-                <CanvasAnnotationsSummaryPill
-                  ref={annotationsPillRef}
-                  count={annotations.length}
-                  onClick={handleToggleAnnotationsPreview}
-                  onClearAll={() => void window.motusSeed.browserWorkClearAnnotations()}
+            <div
+              className={`relative z-[2] flex flex-col gap-2 px-3 pb-1 ${
+                attachments.length > 0 ? 'pt-3' : 'pt-2.5'
+              } ${showReplyCard || showHealBanner ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
+            >
+              {attachments.length > 0 && (
+                <WorkbenchAttachmentTray
+                  attachments={attachments}
+                  onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+                  onPreviewOpenChange={handleAttachmentPreviewOpenChange}
+                  size="sm"
                 />
               )}
-              {attachments.map((item) => (
-                <span
-                  key={item.id}
-                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full bg-black/[0.05] px-2.5 py-1 text-[12px] text-foreground dark:bg-white/[0.09]"
-                >
-                  {item.previewUrl ? (
-                    <img src={item.previewUrl} alt="" className="h-4 w-4 shrink-0 rounded object-cover" />
-                  ) : (
-                    <FileText size={12} className="shrink-0 text-muted-foreground" />
+              {(annotations.length > 0 || attachmentNotice) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {annotations.length > 0 && (
+                    <CanvasAnnotationsSummaryPill
+                      ref={annotationsPillRef}
+                      count={annotations.length}
+                      onClick={handleToggleAnnotationsPreview}
+                      onClearAll={() => void window.motusSeed.browserWorkClearAnnotations()}
+                    />
                   )}
-                  <span className="truncate">{item.attachment.name}</span>
-                  <button
-                    type="button"
-                    aria-label="移除附件"
-                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                    className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-black/[0.08] dark:hover:bg-white/[0.14]"
-                  >
-                    <X size={10.5} />
-                  </button>
-                </span>
-              ))}
-              {attachmentNotice && (
-                <span className="text-[11.5px] text-amber-600 dark:text-amber-400">{attachmentNotice}</span>
+                  {attachmentNotice && (
+                    <span className="text-[11.5px] text-amber-600 dark:text-amber-400">{attachmentNotice}</span>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1117,7 +1136,7 @@ function BrowserComposerOverlayInner({
           theme={resolvedTheme}
           reducedMotion={reducedMotion}
           type="pill"
-          roundedClassName={isExpandedCard || showHealBanner ? 'rounded-[18px]' : 'rounded-[23px]'}
+          roundedClassName={isCardSurface ? 'rounded-[18px]' : 'rounded-[23px]'}
           className={isExpandedCard ? 'w-full max-w-[656px]' : 'w-full max-w-[596px]'}
         >
           {cardSurface}

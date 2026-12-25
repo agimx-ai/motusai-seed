@@ -19,6 +19,7 @@ import {
   BrowserBookmarkImportResult,
   BrowserBookmarkItem,
   BrowserClearDataOptions,
+  BrowserComposerBoundsSyncInput,
   BrowserComposerOptionsPatch,
   BrowserComposerUiState,
   BrowserCredentialSummary,
@@ -248,6 +249,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     thinkingLevel: '',
     approvalMode: '',
   };
+  private composerFullscreen = false;
   private popover: BrowserPopoverKind = null;
   private popoverClosing = false;
   private popoverCloseTimer: NodeJS.Timeout | null = null;
@@ -644,8 +646,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
 
     // Ensure strict Z-order: pageView (bottom) -> composerView (middle) -> popoverView (top).
+    // When the composer opens a full-window attachment lightbox preview, elevate composerView on top.
     if (this.composerView) {
-      if (attachedNewPage) {
+      if (attachedNewPage || this.composerFullscreen) {
         this.bringChildToFront(win, this.composerView);
       }
       const showComposer =
@@ -659,15 +662,19 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.pageBounds.width > 200 &&
         this.pageBounds.height > 120;
       if (showComposer) {
-        this.applyViewBounds(this.composerView, this.computeClampedComposerBounds());
+        this.applyViewBounds(
+          this.composerView,
+          this.composerFullscreen ? this.getFullContentBounds(win) : this.computeClampedComposerBounds(),
+        );
         this.applyViewVisible(this.composerView, true);
       } else {
+        this.composerFullscreen = false;
         this.applyViewVisible(this.composerView, false);
       }
     }
 
     if (this.popoverView) {
-      if (attachedNewPage || this.popover !== null) {
+      if (!this.composerFullscreen && (attachedNewPage || this.popover !== null)) {
         this.bringChildToFront(win, this.popoverView);
       }
       const showPopover = this.hostVisible && !this.modalOccluded && !this.modalPanel && this.popover !== null;
@@ -1456,10 +1463,28 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
   }
 
-  syncComposerBounds(bounds: BrowserOverlayBounds, visible?: boolean): void {
-    this.composerBounds = bounds;
+  syncComposerBounds(bounds: BrowserComposerBoundsSyncInput, visible?: boolean): void {
+    const nextFullscreen = Boolean(bounds.fullscreen);
+    const enteredFullscreen = nextFullscreen && !this.composerFullscreen;
+    this.composerBounds = {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    };
+    this.composerFullscreen = nextFullscreen;
     if (typeof visible === 'boolean') this.composer.visible = visible;
+    if (nextFullscreen && this.popover !== null) {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+      this.activeAnnotationId = null;
+      this.emitState();
+    }
     this.syncZOrderAndVisibility();
+    if (enteredFullscreen && this.composerView && !this.composerView.webContents.isDestroyed()) {
+      this.composerView.webContents.focus();
+    }
   }
 
   async setModalOcclusion(occluded: boolean): Promise<void> {

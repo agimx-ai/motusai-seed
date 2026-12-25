@@ -1123,6 +1123,9 @@ export function registerIpc(runtime: SeedRuntime) {
     viewportWidth: z.number().finite().positive().optional(),
     viewportHeight: z.number().finite().positive().optional(),
   });
+  const browserComposerBoundsSyncSchema = browserOverlayBoundsSchema.extend({
+    fullscreen: z.boolean().optional(),
+  });
   handle(ipcChannels.browserWorkGetState, () => runtime.browserWorkGetState());
   handle(ipcChannels.browserWorkSetHostVisibility, (_event, visible) =>
     runtime.browserWorkSetHostVisibility(z.boolean().parse(visible)),
@@ -1137,7 +1140,7 @@ export function registerIpc(runtime: SeedRuntime) {
   });
   handle(ipcChannels.browserWorkSyncComposerBounds, (_event, bounds, visible) =>
     runtime.browserWorkSyncComposerBounds(
-      browserOverlayBoundsSchema.parse(bounds),
+      browserComposerBoundsSyncSchema.parse(bounds),
       z.boolean().optional().parse(visible),
     ),
   );

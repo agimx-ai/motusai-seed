@@ -221,4 +221,54 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
     fireEvent.click(screen.getByRole('button', { name: '更新剧本' }));
     expect(healApplyMock).toHaveBeenCalledWith('pb_heal_1');
   });
+
+  it('reuses WorkbenchAttachmentTray for uploaded files and toggles fullscreen composer bounds on preview', async () => {
+    const syncBoundsMock = window.motusSeed.browserWorkSyncComposerBounds as ReturnType<typeof vi.fn>;
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      makeState({ mode: 'idle' }),
+    );
+
+    const { container } = render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserComposerOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    await screen.findByPlaceholderText('告诉小黑要做什么');
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).not.toBeNull();
+    const noteFile = new File(['hello browser attachment'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [noteFile] } });
+
+    const previewBtn = await screen.findByRole('button', { name: /预览 notes\.txt/ });
+    expect(container.querySelector('[data-slot="workbench-attachment-strip"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="workbench-attachment-card"]')).not.toBeNull();
+
+    // Opening attachment preview expands composerView to fullscreen so PreviewDialog/ImagePreview is unclipped
+    syncBoundsMock.mockClear();
+    fireEvent.click(previewBtn);
+    await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(syncBoundsMock).toHaveBeenCalledWith(expect.objectContaining({ fullscreen: true }));
+    });
+
+    // Closing preview restores normal compact composer bounds
+    syncBoundsMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /关闭预览/ }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(syncBoundsMock).toHaveBeenCalledWith(
+      expect.not.objectContaining({ fullscreen: true }),
+    );
+
+    // Removing the attachment removes the canonical card cleanly
+    fireEvent.click(screen.getByRole('button', { name: /移除 notes\.txt/ }));
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="workbench-attachment-card"]')).toBeNull();
+    });
+  });
 });

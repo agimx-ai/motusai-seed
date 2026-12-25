@@ -1236,7 +1236,10 @@ export type SeedApi = {
   browserWorkGetState(): Promise<import('./browser-work').BrowserWorkStateSnapshot>;
   browserWorkSetHostVisibility(visible: boolean): Promise<void>;
   browserWorkSyncPageBounds(bounds: import('./browser-work').BrowserPageBoundsSyncInput): void;
-  browserWorkSyncComposerBounds(bounds: import('./browser-work').BrowserOverlayBounds, visible?: boolean): Promise<void>;
+  browserWorkSyncComposerBounds(
+    bounds: import('./browser-work').BrowserComposerBoundsSyncInput,
+    visible?: boolean,
+  ): Promise<void>;
   browserWorkSetModalOcclusion(occluded: boolean): Promise<void>;
   browserWorkOpenPopover(
     kind: import('./browser-work').BrowserPopoverKind,

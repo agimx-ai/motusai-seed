@@ -91,6 +91,10 @@ export type BrowserPageBoundsSyncInput = BrowserOverlayBounds & {
   viewportHeight?: number;
 };
 
+export type BrowserComposerBoundsSyncInput = BrowserOverlayBounds & {
+  fullscreen?: boolean;
+};
+
 export type BrowserTabSnapshot = {
   id: string;
   title: string;

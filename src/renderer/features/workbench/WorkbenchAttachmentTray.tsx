@@ -12,13 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { cn, ImagePreview, PreviewDialog } from '@motus-ai/seed-sdk/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorkbenchAttachmentDraft } from './workbench-attachments';
 
 export type WorkbenchAttachmentTrayProps = {
   attachments: WorkbenchAttachmentDraft[];
   onRemoveAttachment: (id: string) => void;
+  onPreviewOpenChange?: (open: boolean) => void;
   imageBlockedWarning?: {
     message: string;
     actionLabel: string;
@@ -367,13 +368,17 @@ function renderFooterIcon(category: CardCategory) {
 export function WorkbenchAttachmentTray({
   attachments,
   onRemoveAttachment,
+  onPreviewOpenChange,
   imageBlockedWarning,
   size = 'md',
   className,
 }: WorkbenchAttachmentTrayProps) {
   const { t } = useTranslation();
   const [previewItem, setPreviewItem] = useState<WorkbenchAttachmentDraft | null>(null);
+  const onPreviewOpenChangeRef = useRef(onPreviewOpenChange);
+  onPreviewOpenChangeRef.current = onPreviewOpenChange;
   const hasAttachments = attachments.length > 0;
+  const isPreviewOpen = Boolean(previewItem);
 
   useEffect(() => {
     if (!previewItem) return;
@@ -381,6 +386,14 @@ export function WorkbenchAttachmentTray({
       setPreviewItem(null);
     }
   }, [attachments, previewItem]);
+
+  useEffect(() => {
+    if (!isPreviewOpen) return;
+    onPreviewOpenChangeRef.current?.(true);
+    return () => {
+      onPreviewOpenChangeRef.current?.(false);
+    };
+  }, [isPreviewOpen]);
 
   const previewableImages = useMemo(
     () =>

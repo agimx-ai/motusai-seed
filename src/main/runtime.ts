@@ -13298,7 +13298,10 @@ export class SeedRuntime {
     this.browserWorkspace.syncPageBounds(bounds);
   }
 
-  browserWorkSyncComposerBounds(bounds: import('../shared/browser-work').BrowserOverlayBounds, visible?: boolean) {
+  browserWorkSyncComposerBounds(
+    bounds: import('../shared/browser-work').BrowserComposerBoundsSyncInput,
+    visible?: boolean,
+  ) {
     this.browserWorkspace.syncComposerBounds(bounds, visible);
   }
 
