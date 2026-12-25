@@ -294,7 +294,7 @@
     "home": "Hey",
     "workmate": "Workmate",
     "meeting": "Meetings",
-    "browserWork": "Errands",
+    "browserWork": "Delegate",
     "browser": "Browser",
     "agent": "Agent",
     "externalAgents": "Integrations",
@@ -1917,6 +1917,9 @@
       "computed": "Computed",
       "estimated": "Estimated"
     }
+  },
+  "browserWork": {
+    "welcomeSubtitle": "Show it once. Leave the repeats to Xiaohei."
   },
   "browserSettings": {
     "browsingSection": "Browsing & Privacy",

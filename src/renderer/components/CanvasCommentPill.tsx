@@ -28,7 +28,7 @@ export type CanvasCommentPillProps = {
 
 /**
  * Shared frosted-glass voice-enabled comment pill reused by both
- * Workbench (`WorkbenchCanvasCommentOverlay`) and Errands ("跑腿", `BrowserPopoverOverlay`).
+ * Workbench (`WorkbenchCanvasCommentOverlay`) and Delegate ("代劳", `BrowserPopoverOverlay`).
  */
 export function CanvasCommentPill({
   selectionId,

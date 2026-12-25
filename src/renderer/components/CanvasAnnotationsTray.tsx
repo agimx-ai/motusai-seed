@@ -15,7 +15,7 @@ export type CanvasAnnotationTrayItem = {
 
 /**
  * Unified "N 条注释" summary pill reused above both Workbench's assistant composer
- * and Errands ("跑腿")'s floating composer.
+ * and Delegate ("代劳")'s floating composer.
  */
 export const CanvasAnnotationsSummaryPill = forwardRef<
   HTMLDivElement,
@@ -73,7 +73,7 @@ export const CanvasAnnotationsSummaryPill = forwardRef<
 
 /**
  * Unified annotation list preview card reused by both Workbench's inline overlay slot
- * and Errands ("跑腿")'s top-most `BrowserPopoverOverlay`.
+ * and Delegate ("代劳")'s top-most `BrowserPopoverOverlay`.
  */
 export function CanvasAnnotationsPreviewCard({
   items,

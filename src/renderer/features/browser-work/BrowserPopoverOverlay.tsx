@@ -709,12 +709,12 @@ export function BrowserPopoverOverlay() {
         width={376}
         closeOnResize={false}
         onClose={close}
-        ariaLabel="跑腿剧本"
+        ariaLabel="代劳剧本"
         headerLeft={
           <>
             <SquareMousePointer size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-              跑腿剧本
+              代劳剧本
             </span>
             <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
               {state?.playbooks.length ?? 0}
@@ -1042,12 +1042,12 @@ export function BrowserPopoverOverlay() {
             })
           ) : (
             <div className="px-3 py-4 text-center text-[12px] leading-relaxed text-muted-foreground">
-              还没有保存的跑腿剧本。打开任意网页后点击右上角「带我做一遍」即可录制。
+              还没有保存的代劳剧本。打开任意网页后点击右上角「带我做一遍」即可录制。
             </div>
           )}
         </LiquidGlassSection>
         <div className="px-1 text-[11px] leading-relaxed text-muted-foreground">
-          保存后的剧本可在跑腿首页一键运行，也可在任意工作台输入框敲 <code className="rounded bg-black/[0.06] px-1 dark:bg-white/[0.1]">@</code> 直接引用。
+          保存后的剧本可在代劳首页一键运行，也可在任意工作台输入框敲 <code className="rounded bg-black/[0.06] px-1 dark:bg-white/[0.1]">@</code> 直接引用。
         </div>
       </LiquidGlassPopover>
 

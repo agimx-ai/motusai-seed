@@ -153,7 +153,7 @@ export async function runBrowserPlaybook(
     driver.onProgress?.({
       stepIndex: i + 1,
       totalSteps: playbook.steps.length,
-      stepLabel: `跑腿剧本 (${i + 1}/${playbook.steps.length}) · ${stepLabel}`,
+      stepLabel: `代劳剧本 (${i + 1}/${playbook.steps.length}) · ${stepLabel}`,
     });
 
     const stepStartMs = Date.now();

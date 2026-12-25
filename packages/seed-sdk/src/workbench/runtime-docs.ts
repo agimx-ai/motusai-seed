@@ -30,7 +30,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
   - 前端源码：\`meta.json\`、\`App.tsx\`、\`i18n.ts\`、\`locales/*.json\`、模块化子组件 \`components/*.tsx\`。其中 \`meta.json\` 的可选 \`theme\` 字段保存工作台主题插件引用（\`{ kind: 'plugin', pluginId, themeId }\`），由宿主在创建/切换主题时自动同步并随 \`.seedapp\`、云端发布/分享与 Fork 流转（不打包主题文件，未安装对应主题插件时自动回退跟随客户端默认主题）；编辑 \`meta.json\` 时不要手动删除或篡改 \`theme\` 字段（宿主写入暂存区时也会自动保留）。
   - 服务端云函数（按需存在）：\`functions/<slug>/\`（\`function.json\`、\`index.ts\` 及子模块），不参与浏览器前端打包，由 \`workbench_verify\` 统一做 TypeScript 类型检查，并随应用 Git 提交、\`.seedapp\` 与 Fork 同步流转。
   - 私有业务表结构（按需随 \`.seedapp\` 导出/导入，不含业务数据）：\`collections/<slug>.json\`，导入时自动在目标工作台建表或非破坏性增量同步。
-  - 随包跑腿自动化剧本（按需存在，不含任何用户密码或 Cookie）：\`playbooks/<slug>.yaml\`，不参与前端打包，随应用 Git 提交、\`.seedapp\` 导出/导入、云端分享与 Fork 自动流转；业务助手与构建助手可通过 \`browser_run_playbook({ playbook_id: "workbench:<slug>", params })\` 直接驱动宿主内置「跑腿」浏览器后台抓取或同步外部网页数据。
+  - 随包代劳自动化剧本（按需存在，不含任何用户密码或 Cookie）：\`playbooks/<slug>.yaml\`，不参与前端打包，随应用 Git 提交、\`.seedapp\` 导出/导入、云端分享与 Fork 自动流转；业务助手与构建助手可通过 \`browser_run_playbook({ playbook_id: "workbench:<slug>", params })\` 直接驱动宿主内置「代劳」浏览器后台抓取或同步外部网页数据。
   - 独立版本库：\`apps/<appId>/.git\`、\`.gitignore\`。
 - \`.staging/<appId>/\`：预览暂存区，写入即触发实时 HMR 渲染，不污染应用 Git 历史。
 
@@ -201,7 +201,7 @@ export default defineEdgeExtension({
   - **优先传 Edge \`userIds\`（免手填企微/钉钉 ID）**：服务端会自动把 Edge 员工 ID 解析为对应的企微/钉钉账号。用户说「发给我 / 每月定时发给我」时，直接在云函数里传 \`userIds: [ctx.user.id]\`（定时任务 \`schedules\` 会自动以工作台创建人身份运行，\`ctx.user.id\` 即“我”）；需要发给指定同事或多人时，前端使用 \`<MemberPicker multiple />\`（可默认预填 \`useCurrentUser().user?.id\`）保存 Edge 员工 ID 数组并传给 \`userIds\`，**无需让员工手工查找企微英文 userid**。
   - **企微直接发导出文件（Excel / CSV / PDF）**：\`ctx.notify.wecom\` 原生支持 \`file: { filename, data_base64, mime_type }\` 或 \`file: { fileId }\`（上限 20 MB），可配合 \`ctx.excel.build(...)\` 一步生成并直发给 \`userIds: [ctx.user.id]\`，无需搭建企微群机器人 Webhook 或申请出网白名单。
 - **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
-- **随包跑腿自动化剧本（\`playbooks/<slug>.yaml\`）**：当微应用需要从无 API 外部网页后台采集或同步数据时，可将脱敏后的标准 YAML 剧本写入源码目录 \`playbooks/<slug>.yaml\`（**严禁**前端 TSX 直接 \`import\` 该目录，也严禁写入任何账号密码或 Cookie；遇登录步骤必须写 \`action: handover_login\` 或 \`on_login_required: handover\`）。\`workbench_verify\` 会自动校验 YAML 安全边界，且该文件会随 Git 提交、\`.seedapp\` 导出导入、云端分享与 Fork 自动流转。搭配 \`useWorkbenchCopilot\` 引导业务助手一键运行 \`workbench:<slug>\` 的标准写法：
+- **随包代劳自动化剧本（\`playbooks/<slug>.yaml\`）**：当微应用需要从无 API 外部网页后台采集或同步数据时，可将脱敏后的标准 YAML 剧本写入源码目录 \`playbooks/<slug>.yaml\`（**严禁**前端 TSX 直接 \`import\` 该目录，也严禁写入任何账号密码或 Cookie；遇登录步骤必须写 \`action: handover_login\` 或 \`on_login_required: handover\`）。\`workbench_verify\` 会自动校验 YAML 安全边界，且该文件会随 Git 提交、\`.seedapp\` 导出导入、云端分享与 Fork 自动流转。搭配 \`useWorkbenchCopilot\` 引导业务助手一键运行 \`workbench:<slug>\` 的标准写法：
 
 \`\`\`yaml
 # playbooks/sync-erp-orders.yaml
@@ -246,7 +246,7 @@ steps:
 \`\`\`tsx
 useWorkbenchCopilot({
   name: '订单同步助理',
-  instructions: '当用户要求拉取最新 ERP 订单时，直接调用本工作台随包跑腿剧本 workbench:sync-erp-orders 获取实时表格，并写入订单业务表。',
+  instructions: '当用户要求拉取最新 ERP 订单时，直接调用本工作台随包代劳剧本 workbench:sync-erp-orders 获取实时表格，并写入订单业务表。',
   starterPrompts: [
     { label: '同步本月 ERP 订单', prompt: '帮我抓取本月最新的 ERP 待发货订单并更新到看板。' },
   ],

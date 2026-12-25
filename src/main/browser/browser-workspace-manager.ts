@@ -148,7 +148,7 @@ function normalizeNavigableUrl(raw: string): string {
 }
 
 /**
- * Manages the multi-layer Electron 44 WebContentsView browser workspace for Errands:
+ * Manages the multi-layer Electron 44 WebContentsView browser workspace for Delegate:
  * - Bottom layer: active tab guest WebContentsView (isolated persistent partition, zero preload)
  * - Middle layer: transparent composerOverlayView (Codex-style floating capsule & expanded chat card)
  * - Top layer: transparent popoverOverlayView (custom ··· menu, vault, device, find-in-page popovers)
@@ -521,16 +521,23 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   private computeClampedComposerBounds(): BrowserOverlayBounds {
     const padX = 8;
+    // Leave an unobstructed 16px strip along the bottom edge of the guest WebContentsView
+    // so native horizontal scrollbars remain directly clickable and draggable.
+    const bottomClearance = 16;
     const isCardExpanded = this.composer.expanded || Boolean(this.recording.draftPlaybook);
     const maxWidth = Math.max(320, this.pageBounds.width - padX * 2);
     const desiredWidth = Math.min(isCardExpanded ? 704 : 644, maxWidth);
-    const maxHeight = Math.max(96, Math.round(this.pageBounds.height * (isCardExpanded ? 0.78 : 0.42)));
+    const availableHeight = Math.max(82, this.pageBounds.height - bottomClearance);
+    const maxHeight = Math.max(82, Math.round(availableHeight * (isCardExpanded ? 0.78 : 0.42)));
     const desiredHeight = Math.min(
-      Math.max(96, this.composerBounds.height || (isCardExpanded ? 420 : 96)),
+      Math.max(82, this.composerBounds.height || (isCardExpanded ? 420 : 82)),
       maxHeight,
     );
     const x = this.pageBounds.x + Math.round((this.pageBounds.width - desiredWidth) / 2);
-    const y = Math.max(this.pageBounds.y + 8, this.pageBounds.y + this.pageBounds.height - desiredHeight);
+    const y = Math.max(
+      this.pageBounds.y + 8,
+      this.pageBounds.y + this.pageBounds.height - bottomClearance - desiredHeight,
+    );
     return this.roundBounds({ x, y, width: desiredWidth, height: desiredHeight });
   }
 
@@ -2110,7 +2117,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     } else if (typeof input.playbookId === 'string' && input.playbookId.trim()) {
       const loaded = this.playbookStore.get(input.playbookId.trim());
       if (!loaded) {
-        throw new Error(`找不到 ID 为「${input.playbookId}」的跑腿剧本。`);
+        throw new Error(`找不到 ID 为「${input.playbookId}」的代劳剧本。`);
       }
       playbook = loaded.playbook;
       isPersistedLocal = true;
@@ -2130,7 +2137,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       runId,
       stepCount: 0,
       stepLabel: isExternalPluginCaller
-        ? `插件驱动跑腿剧本「${playbook.name}」`
+        ? `插件驱动代劳剧本「${playbook.name}」`
         : `准备运行剧本「${playbook.name}」`,
       paused: false,
       status: 'running',
@@ -2347,7 +2354,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   /**
    * Ensures a tab has a valid non-zero logical viewport and is attached to the host window
    * even when running invisibly in the background (e.g. triggered from Home or Workbench
-   * before the user has ever opened the Errands page).
+   * before the user has ever opened the Delegate page).
    */
   private ensureTabReadyForAutomation(tab: ManagedTab): void {
     if (tab.view.webContents.isDestroyed()) return;

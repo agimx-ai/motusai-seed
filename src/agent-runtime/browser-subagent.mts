@@ -29,7 +29,7 @@ import type { SeedLocalClientCapabilityApproval } from '@motus-ai/seed-sdk';
 const FAST_MODEL_PATTERN = /(?:^|[-_./\s])(flash|mini|haiku|fast|lite|turbo|small|nano)(?:$|[-_./\s\d])/i;
 
 const BROWSER_SUBAGENT_SYSTEM_PROMPT = [
-  'You are the dedicated fast Browser Execution Subagent inside MotusAI Seed ("跑腿").',
+  'You are the dedicated fast Browser Execution Subagent inside MotusAI Seed ("代劳").',
   'Your ONLY job is to complete the delegated web browsing / form-filling / extraction task in the embedded Chromium browser quickly, accurately, and safely, then return a concise structured report to the coordinator.',
   '',
   'SECURITY & TRUST RULES:',
@@ -388,7 +388,7 @@ function buildAtomicBrowserTools(
         providerPluginId: BUILTIN_BROWSER_PLUGIN_ID,
         capability: 'browser',
         capabilityVersion: 1,
-        capabilityLabel: '跑腿浏览器',
+        capabilityLabel: '代劳浏览器',
         method,
         methodLabel,
         risk,
@@ -889,7 +889,7 @@ export class BrowserSubagentPool {
   /**
    * Builds high-level Playbook tools (`browser_list_playbooks` and `browser_run_playbook`)
    * shared across `browser-work`, `personal`, `workbench-copilot`, and `workbench-build`.
-   * Supports both personal Errands playbooks and workbench-bundled `playbooks/<slug>.yaml`
+   * Supports both personal Delegate playbooks and workbench-bundled `playbooks/<slug>.yaml`
    * (addressed as `workbench:<slug>`), plus inline validated YAML execution.
    * Executes deterministically first (0 LLM tokens), and falls back seamlessly to the fast
    * Browser Subagent for semantic self-healing when a page redesign breaks a step.
@@ -963,9 +963,9 @@ export class BrowserSubagentPool {
 
     const listPlaybooksTool = defineTool({
       name: 'browser_list_playbooks',
-      label: '列出可用跑腿剧本',
+      label: '列出可用代劳剧本',
       description:
-        '列出所有可用的自动化网页 YAML 剧本：包括当前工作台源码随包携带的 `playbooks/<slug>.yaml`（ID 为 `workbench:<slug>`）以及用户本机「带我做一遍」录制的个人跑腿剧本。',
+        '列出所有可用的自动化网页 YAML 剧本：包括当前工作台源码随包携带的 `playbooks/<slug>.yaml`（ID 为 `workbench:<slug>`）以及用户本机「带我做一遍」录制的个人代劳剧本。',
       parameters: Type.Object({}),
       execute: async () => {
         const [personalRes, bundled] = await Promise.all([
@@ -996,19 +996,19 @@ export class BrowserSubagentPool {
 
     const runPlaybookTool = defineTool({
       name: 'browser_run_playbook',
-      label: '运行跑腿 YAML 剧本',
+      label: '运行代劳 YAML 剧本',
       description:
         '按确定性快车道高速回放自动化网页 YAML 剧本（0 Token、原生复用本机登录态），返回采集的结构化表格、下载文件或执行回执；支持本机剧本 ID、工作台随包剧本（`workbench:<slug>`）或直接传入 `yaml` 内容；如某步因网页改版失败，可自动触发语义自愈补完。',
       parameters: Type.Object({
         playbook_id: Type.Optional(
           Type.String({
             description:
-              '要运行的跑腿剧本 ID（本机剧本 ID 或工作台随包剧本 `workbench:<slug>`，来自 @跑腿剧本 或 browser_list_playbooks）。传入 inline yaml 时可省略。',
+              '要运行的代劳剧本 ID（本机剧本 ID 或工作台随包剧本 `workbench:<slug>`，来自 @代劳剧本 或 browser_list_playbooks）。传入 inline yaml 时可省略。',
           }),
         ),
         yaml: Type.Optional(
           Type.String({
-            description: '可选：直接传入经过验证的标准跑腿剧本 YAML 字符串执行（不依赖本机剧本库）。',
+            description: '可选：直接传入经过验证的标准代劳剧本 YAML 字符串执行（不依赖本机剧本库）。',
           }),
         ),
         params: Type.Optional(
@@ -1080,7 +1080,7 @@ export class BrowserSubagentPool {
             capabilityVersion: 1,
             capabilityLabel: '内置浏览器',
             method: 'run_playbook',
-            methodLabel: `运行跑腿剧本「${meta.name}」`,
+            methodLabel: `运行代劳剧本「${meta.name}」`,
             risk: meta.risk_level === 'external_impact' ? 'control' : 'write',
             arguments: {
               ...(requestedId ? { playbook_id: requestedId } : {}),
@@ -1157,7 +1157,7 @@ export class BrowserSubagentPool {
           };
           const healTool = this.createCoordinatorTaskTool(healOptions);
           const healGoal = [
-            `正在执行跑腿剧本「${meta?.name || requestedId || '自动化流程'}」，确定性回放中途遇到异常：${runResult?.error || '页面元素变动'}。`,
+            `正在执行代劳剧本「${meta?.name || requestedId || '自动化流程'}」，确定性回放中途遇到异常：${runResult?.error || '页面元素变动'}。`,
             runResult?.final_url ? `当前停留在页面：${runResult.final_url}。` : '',
             params.params ? `本次运行参数：${JSON.stringify(params.params)}。` : '',
             `请检查当前页面状态（关闭意外弹窗或按语义定位改版后的按钮），接力完成该剧本目标「${meta?.description || meta?.name || requestedId}」，并清晰返回结果数据。`,

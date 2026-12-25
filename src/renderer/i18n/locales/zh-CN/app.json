@@ -294,7 +294,7 @@
     "home": "小黑",
     "workmate": "搭子",
     "meeting": "面聊",
-    "browserWork": "跑腿",
+    "browserWork": "代劳",
     "browser": "浏览器",
     "agent": "智能体",
     "externalAgents": "集成",
@@ -1076,8 +1076,8 @@
       "testFunction": "试运行云函数",
       "listFunctionRuns": "查看云函数运行记录",
       "browserTask": "操作网页",
-      "browserListPlaybooks": "查看跑腿剧本",
-      "browserRunPlaybook": "运行跑腿剧本",
+      "browserListPlaybooks": "查看代劳剧本",
+      "browserRunPlaybook": "运行代劳剧本",
       "summary": {
         "issuesToFix": "{{count}} 个待修复",
         "verifyFailed": "未通过",
@@ -1917,6 +1917,9 @@
       "computed": "系统推算",
       "estimated": "估算"
     }
+  },
+  "browserWork": {
+    "welcomeSubtitle": "你教一遍，重复操作交给小黑。"
   },
   "browserSettings": {
     "browsingSection": "浏览与隐私",

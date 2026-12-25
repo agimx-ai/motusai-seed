@@ -890,7 +890,7 @@ describe('WorkbenchMentionPopover', () => {
     expect(screen.getAllByRole('option')[0]?.textContent).toContain('工作资料');
   });
 
-  it('renders built-in Errands Playbooks mention tab with dedicated icon and selection callback', async () => {
+  it('renders built-in Delegate Playbooks mention tab with dedicated icon and selection callback', async () => {
     const i18n = await createTestI18n();
     const sourceKey = 'builtin.browser/browser/playbooks';
     const onSelectResource = vi.fn();
@@ -899,11 +899,11 @@ describe('WorkbenchMentionPopover', () => {
         source: {
           sourceKey,
           providerPluginId: 'builtin.browser',
-          providerName: '跑腿浏览器',
+          providerName: '代劳浏览器',
           capability: 'browser',
           listMethod: 'list_playbooks',
           resolveMethod: 'get_playbook',
-          tabLabel: '跑腿剧本',
+          tabLabel: '代劳剧本',
           supportsSearch: true,
         },
         status: 'ready',
@@ -911,8 +911,8 @@ describe('WorkbenchMentionPopover', () => {
           {
             sourceKey,
             providerPluginId: 'builtin.browser',
-            providerName: '跑腿浏览器',
-            tabLabel: '跑腿剧本',
+            providerName: '代劳浏览器',
+            tabLabel: '代劳剧本',
             itemId: 'pb-erp-orders',
             label: '抓取每日待发货订单',
             subtitle: 'erp.company.com',
@@ -947,7 +947,7 @@ describe('WorkbenchMentionPopover', () => {
       </I18nextProvider>,
     );
 
-    expect(screen.getByRole('button', { name: /跑腿剧本/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /代劳剧本/ })).toBeTruthy();
     expect(container.querySelector('[data-slot="mention-item-icon-playbook"]')).not.toBeNull();
     fireEvent.click(screen.getByRole('option', { name: /抓取每日待发货订单/ }));
     expect(onSelectResource).toHaveBeenCalledWith(

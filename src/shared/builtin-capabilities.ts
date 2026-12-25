@@ -25,7 +25,7 @@ export const BUILTIN_CAPABILITY_NAMES: Record<string, SeedLocalizedText> = {
   [BUILTIN_RECORDING_PLUGIN_ID]: { en_US: 'Meeting & Recording', zh_Hans: '面聊录音' },
   [LEGACY_RECORDING_PLUGIN_ID]: { en_US: 'Meeting & Recording', zh_Hans: '面聊录音' },
   [BUILTIN_HOME_PLUGIN_ID]: { en_US: 'Today Home', zh_Hans: '今日首页' },
-  [BUILTIN_BROWSER_PLUGIN_ID]: { en_US: 'Errands Browser', zh_Hans: '跑腿浏览器' },
+  [BUILTIN_BROWSER_PLUGIN_ID]: { en_US: 'Delegate Browser', zh_Hans: '代劳浏览器' },
 };
 
 export function isBuiltinCapabilityPlugin(pluginId: string): boolean {

@@ -245,7 +245,7 @@ export function WorkbenchImportDialog({
                   <div className="font-medium text-foreground">
                     {t('workbench.importModal.bundledPlaybooksTitle', {
                       count: inspection.bundledPlaybooks.length,
-                      defaultValue: `随包包含 ${inspection.bundledPlaybooks.length} 个跑腿自动化剧本（仅操作步骤，不含账号密码）`,
+                      defaultValue: `随包包含 ${inspection.bundledPlaybooks.length} 个代劳自动化剧本（仅操作步骤，不含账号密码）`,
                     })}
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1.5">

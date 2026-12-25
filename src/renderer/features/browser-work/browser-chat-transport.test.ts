@@ -52,7 +52,7 @@ describe('ElectronBrowserChatTransport', () => {
                 id: 'appr_1',
                 capability: 'browser',
                 capability_version: 1,
-                capability_label: '跑腿浏览器',
+                capability_label: '代劳浏览器',
                 method: 'act',
                 method_label: '点击「确认提交」',
                 risk: 'write' as const,

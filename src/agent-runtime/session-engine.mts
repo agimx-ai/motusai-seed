@@ -2775,7 +2775,7 @@ export class BuiltinAgentSessionEngine {
             addedDynamicToolNames.add(tool.name);
           }
         }
-        // Enable Home Personal Agent (`personal`) to run background web tasks & saved playbooks seamlessly via the built-in Errands browser.
+        // Enable Home Personal Agent (`personal`) to run background web tasks & saved playbooks seamlessly via the built-in Delegate browser.
         const personalBrowserOptions = {
           cwd,
           dataPath: this.dataPath,
@@ -2964,7 +2964,7 @@ export class BuiltinAgentSessionEngine {
           addedDynamicToolNames.add(tool.name);
         }
       }
-      // Allow Workbench Business Copilot to run both workbench-bundled (`workbench:<slug>`) and @-referenced Errands YAML playbooks
+      // Allow Workbench Business Copilot to run both workbench-bundled (`workbench:<slug>`) and @-referenced Delegate YAML playbooks
       const loadWorkbenchPlaybooks = buildWorkbenchPlaybooksLoader(targetAppId);
       for (const pbTool of this.browserSubagentPool.createPlaybookTools({
         cwd,

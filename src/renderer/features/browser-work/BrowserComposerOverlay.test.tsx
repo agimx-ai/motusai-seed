@@ -239,7 +239,7 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
       });
     }
 
-    await screen.findByText('带我做一遍 · 确认保存跑腿剧本');
+    await screen.findByText('带我做一遍 · 确认保存代劳剧本');
     expect(screen.getByText('密码已脱敏隔离，回放时由你安全登录')).toBeTruthy();
     expect(screen.getByText('密码步骤已隐藏画面')).toBeTruthy();
     expect(screen.getByText(/随剧本保存步骤快照图/)).toBeTruthy();

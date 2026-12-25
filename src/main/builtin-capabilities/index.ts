@@ -209,10 +209,10 @@ export class BuiltinCapabilityRegistry {
       resources: [],
       sdk_manifest: {
         id: BUILTIN_BROWSER_PLUGIN_ID,
-        name: 'Errands Browser',
+        name: 'Delegate Browser',
         version: options.appVersion,
         minAppVersion: '0.0.0',
-        description: 'Built-in embedded browser capability exclusively for the Errands workspace.',
+        description: 'Built-in embedded browser capability exclusively for the Delegate workspace.',
         author: 'MotusAI',
         translations: {
           defaultLocale: 'en-US',

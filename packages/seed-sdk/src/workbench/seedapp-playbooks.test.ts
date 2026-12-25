@@ -9,7 +9,7 @@ const VALID_META = JSON.stringify(
   {
     id: 'erp-sync-board',
     name: 'ERP 订单同步台',
-    description: '带随包跑腿剧本的测试工作台',
+    description: '带随包代劳剧本的测试工作台',
     icon: 'layout-grid',
     template: 'blank',
     workbenchApiVersion: 1,

@@ -1857,7 +1857,7 @@ function formatWorkbenchLiveTurnBody(inspection: WorkbenchLiveInspectionInput): 
       const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
       return `- \`workbench:${slug}\` (${rel}) — invoke via \`browser_run_playbook({ playbook_id: "workbench:${slug}", params })\``;
     });
-    parts.push(`### Bundled Errands Playbooks (travels with .seedapp & cloud share)\n${lines.join('\n')}`);
+    parts.push(`### Bundled Delegate Playbooks (travels with .seedapp & cloud share)\n${lines.join('\n')}`);
   }
   if (inspection.app.ddl.length) {
     parts.push(`### Current Table Schema\n\`\`\`sql\n${inspection.app.ddl.join('\n')}\n\`\`\``);
@@ -2613,7 +2613,7 @@ function formatWorkbenchCopilotTurnBody(input: WorkbenchCopilotInspectionInput):
   const bundledPlaybooksSection =
     bundledPlaybookFiles.length > 0
       ? [
-          '### Bundled Errands Playbooks',
+          '### Bundled Delegate Playbooks',
           ...bundledPlaybookFiles.map((rel) => {
             const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
             return `- \`workbench:${slug}\` (${rel}) — run directly with \`browser_run_playbook({ playbook_id: "workbench:${slug}", params })\` (call \`browser_list_playbooks\` to inspect inputs/outputs).`;

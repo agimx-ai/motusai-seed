@@ -100,7 +100,7 @@ function toSummary(record: StoredCredentialRecord): BrowserCredentialSummary {
 }
 
 /**
- * Local encrypted credential vault & browser metadata store for Errands.
+ * Local encrypted credential vault & browser metadata store for Delegate.
  * Passwords are encrypted via Electron safeStorage (Keychain / DPAPI) and never exposed
  * to renderer summaries or LLM contexts.
  */

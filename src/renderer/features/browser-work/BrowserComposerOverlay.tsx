@@ -322,7 +322,7 @@ function BrowserComposerOverlayInner({
     const el = cardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const height = Math.max(96, Math.ceil(rect.height) + 48);
+    const height = Math.max(82, Math.ceil(rect.height) + 36);
     const width = Math.max(360, Math.ceil(rect.width) + 48);
     void window.motusSeed.browserWorkSyncComposerBounds({ x: 0, y: 0, width, height });
   }, []);
@@ -677,7 +677,7 @@ function BrowserComposerOverlayInner({
       });
   };
 
-  // Route http(s) links clicked inside rendered Markdown straight into a new 「跑腿」 tab.
+  // Route http(s) links clicked inside rendered Markdown straight into a new 「代劳」 tab.
   const handleMarkdownLinkClick = (event: MouseEvent<HTMLDivElement>) => {
     const el = event.target instanceof HTMLElement ? event.target : null;
     if (!el) return;
@@ -725,10 +725,10 @@ function BrowserComposerOverlayInner({
               : 'border-black/[0.1] focus-within:border-black/[0.2] dark:border-white/[0.12] dark:focus-within:border-white/[0.24]'
       } ${
         isExpandedCard
-          ? 'max-w-[656px] rounded-[18px] shadow-[0_12px_32px_rgba(0,0,0,0.14),0_2px_6px_rgba(0,0,0,0.06)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.55)]'
+          ? 'max-w-[656px] rounded-[18px] shadow-[0_6px_16px_rgba(0,0,0,0.13),0_2px_6px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_18px_rgba(0,0,0,0.52)]'
           : showHealBanner
-            ? 'max-w-[596px] rounded-[18px] shadow-[0_8px_26px_rgba(0,0,0,0.11),0_1px_4px_rgba(0,0,0,0.05)] dark:shadow-[0_12px_30px_rgba(0,0,0,0.55)]'
-            : 'max-w-[596px] rounded-[24px] shadow-[0_6px_22px_rgba(0,0,0,0.09),0_1px_4px_rgba(0,0,0,0.05)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)]'
+            ? 'max-w-[596px] rounded-[18px] shadow-[0_5px_15px_rgba(0,0,0,0.10),0_1px_4px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_18px_rgba(0,0,0,0.52)]'
+            : 'max-w-[596px] rounded-[24px] shadow-[0_4px_14px_rgba(0,0,0,0.09),0_1px_4px_rgba(0,0,0,0.05)] dark:shadow-[0_6px_16px_rgba(0,0,0,0.52)]'
       }`}
     >
       <div data-beam-bloom="" aria-hidden="true" />
@@ -753,7 +753,7 @@ function BrowserComposerOverlayInner({
               <div className="flex min-w-0 items-center gap-2">
                 <span className="inline-flex size-2 shrink-0 rounded-full bg-emerald-500" />
                 <span className="truncate text-[13px] font-semibold text-foreground">
-                  带我做一遍 · 确认保存跑腿剧本
+                  带我做一遍 · 确认保存代劳剧本
                 </span>
                 <span
                   className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
@@ -969,7 +969,7 @@ function BrowserComposerOverlayInner({
 
             <div className="relative z-[2] flex items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
               <span className="truncate text-[11.5px] text-muted-foreground">
-                保存后可在跑腿首页一键运行，或在工作台通过 @ 引用
+                保存后可在代劳首页一键运行，或在工作台通过 @ 引用
               </span>
               <div className="flex shrink-0 items-center gap-2">
                 <button
@@ -1001,7 +1001,7 @@ function BrowserComposerOverlayInner({
             <div className="relative z-[2] flex shrink-0 items-start justify-between gap-3 border-b border-border/65 bg-muted/30 px-4 py-2.5 dark:bg-white/[0.025]">
               <div className="min-w-0 flex-1">
                 <p className="m-0 line-clamp-2 text-[12.5px] leading-relaxed text-muted-foreground">
-                  {latestPrompt.text ? `「${latestPrompt.text}」` : '小黑跑腿'}
+                  {latestPrompt.text ? `「${latestPrompt.text}」` : '小黑代劳'}
                 </p>
                 {latestPrompt.attachedFileNames.length > 0 && (
                   <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -1405,7 +1405,7 @@ function BrowserComposerOverlayInner({
   }
 
   return (
-    <div className="flex h-screen w-screen items-end justify-center bg-transparent px-6 pt-6 pb-6">
+    <div className="flex h-screen w-screen items-end justify-center bg-transparent px-6 pt-5 pb-4">
       {isVoiceMode ? (
         <WorkbenchVoiceBeam
           active={isVoiceListening}

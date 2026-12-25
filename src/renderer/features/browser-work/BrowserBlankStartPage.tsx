@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Globe, Play, Search, SquareMousePointer } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
 import { Input } from '@motus-ai/seed-sdk/react';
@@ -25,6 +26,7 @@ export function BrowserBlankStartPage({
 }: {
   playbooks?: BrowserPlaybookSummary[];
 }) {
+  const { t } = useTranslation();
   const glassAppearance = useResolvedGlassAppearance();
   const floatingGlassPanelStyle = useMemo(
     () => getLiquidGlassFloatingStyle(glassAppearance, 'panel'),
@@ -149,7 +151,12 @@ export function BrowserBlankStartPage({
           <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-border/70 bg-muted/60 text-foreground shadow-sm">
             <SquareMousePointer size={20} strokeWidth={1.8} />
           </div>
-          <h1 className="text-[20px] font-semibold tracking-tight">跑腿 · 内置工作浏览器</h1>
+          <h1 className="text-[20px] font-semibold tracking-tight">
+            {t('nav.browserWork', '代劳')}
+          </h1>
+          <p className="mt-1.5 text-[13.5px] text-muted-foreground">
+            {t('browserWork.welcomeSubtitle', '你教一遍，重复操作交给小黑。')}
+          </p>
         </div>
 
         <div ref={anchorRef} className="relative">
@@ -224,7 +231,7 @@ export function BrowserBlankStartPage({
         {/* Clean Saved Playbooks Quick Launch Strip — shown only after the user has recorded at least one playbook */}
         {playbooks.length > 0 && (
           <div className="mt-5 flex flex-col items-center gap-2">
-            <span className="text-[11.5px] text-muted-foreground/80">一键运行已录制的跑腿剧本</span>
+            <span className="text-[11.5px] text-muted-foreground/80">一键运行已录制的代劳剧本</span>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {playbooks.slice(0, 6).map((pb) => {
                 const host = (() => {
@@ -258,13 +265,13 @@ export function BrowserBlankStartPage({
                         .browserWorkPlaybookRun({ playbookId: pb.id })
                         .then((res) => {
                           if (res.ok) {
-                            toast.success(`跑腿剧本「${pb.name}」执行完成`);
+                            toast.success(`代劳剧本「${pb.name}」执行完成`);
                           } else {
-                            toast.error(res.error || `跑腿剧本「${pb.name}」执行未完成`);
+                            toast.error(res.error || `代劳剧本「${pb.name}」执行未完成`);
                           }
                         })
                         .catch((err) => {
-                          toast.error(err instanceof Error ? err.message : '运行跑腿剧本失败');
+                          toast.error(err instanceof Error ? err.message : '运行代劳剧本失败');
                         })
                         .finally(() => setRunningPlaybookId(null));
                     }}

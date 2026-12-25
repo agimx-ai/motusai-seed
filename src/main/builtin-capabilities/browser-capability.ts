@@ -286,12 +286,12 @@ export const builtinBrowserCapability: CapabilityDefinition = {
         properties: {
           playbook_id: {
             type: 'string',
-            description: 'Saved local Errands playbook ID (from list_playbooks). Omit when passing inline yaml.',
+            description: 'Saved local Delegate playbook ID (from list_playbooks). Omit when passing inline yaml.',
           },
           yaml: {
             type: 'string',
             description:
-              'Inline validated Errands Playbook YAML (for plugins or bundled workbench playbooks to drive background web collection safely without bundling Chromium/Playwright).',
+              'Inline validated Delegate Playbook YAML (for plugins or bundled workbench playbooks to drive background web collection safely without bundling Chromium/Playwright).',
           },
           params: { type: 'object', additionalProperties: true },
           tab_id: { type: 'string' },
@@ -348,11 +348,11 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
   'en-US': {
     capabilities: {
       browser: {
-        description: 'Inspect and operate the built-in Errands browser via in-process CDP.',
+        description: 'Inspect and operate the built-in Delegate browser via in-process CDP.',
         methods: {
           tabs: {
             display_name: 'Manage browser tabs',
-            description: 'List, open, switch, or close tabs in the built-in Errands browser.',
+            description: 'List, open, switch, or close tabs in the built-in Delegate browser.',
           },
           navigate: {
             display_name: 'Navigate browser page',
@@ -402,7 +402,7 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
   'zh-CN': {
     capabilities: {
       browser: {
-        description: '通过进程内 CDP 查看并操作「跑腿」内置浏览器。',
+        description: '通过进程内 CDP 查看并操作「代劳」内置浏览器。',
         methods: {
           tabs: {
             display_name: '管理浏览器标签页',
@@ -437,17 +437,17 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
             description: '遇到登录、扫码、验证码或支付时暂停并提示用户在内嵌网页中完成，完成后自动续跑。',
           },
           list_playbooks: {
-            display_name: '列出跑腿剧本',
+            display_name: '列出代劳剧本',
             description: '列出已保存的「带我做一遍」YAML 自动化剧本及其入参和产出物定义。',
           },
           run_playbook: {
-            display_name: '运行跑腿剧本',
+            display_name: '运行代劳剧本',
             description:
-              '按确定性快车道高速回放已保存的 YAML 跑腿剧本（playbook_id），或直接执行插件/工作台自带的标准 YAML 剧本（yaml），并返回采集的表格、文件或执行结果。',
+              '按确定性快车道高速回放已保存的 YAML 代劳剧本（playbook_id），或直接执行插件/工作台自带的标准 YAML 剧本（yaml），并返回采集的表格、文件或执行结果。',
           },
           propose_playbook_heal: {
             display_name: '建议更新剧本定位',
-            description: '当 AI 语义自愈找到改版后的新元素定位时，向用户轻提示是否一键写回原跑腿剧本。',
+            description: '当 AI 语义自愈找到改版后的新元素定位时，向用户轻提示是否一键写回原代劳剧本。',
           },
         },
       },
@@ -464,7 +464,7 @@ export class BuiltinBrowserService {
 
   async invoke(method: string, invocation: SeedInvocation): Promise<unknown> {
     if (!this.bridge) {
-      throw Object.assign(new Error('内置浏览器尚未就绪，请先打开「跑腿」页面。'), {
+      throw Object.assign(new Error('内置浏览器尚未就绪，请先打开「代劳」页面。'), {
         code: 'browser_unavailable',
       });
     }

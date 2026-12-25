@@ -1195,7 +1195,7 @@ export function HomePage({
                   onClick={() => onOpenBrowserWork(browserHandover.tabId)}
                   className="shrink-0 cursor-pointer rounded-full bg-amber-500 px-3 py-1 text-[11.5px] font-medium text-zinc-950 transition-colors hover:bg-amber-400"
                 >
-                  前往跑腿处理
+                  前往代劳处理
                 </button>
               </div>
             )}

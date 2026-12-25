@@ -2,7 +2,7 @@
  * Shared in-page canvas element & marquee-region selection CSS and JS engine.
  * Used identically by:
  * - Workbench sandbox iframe (`workbench-sandbox-document.ts` + `workbench-sandbox-host.ts`, via `postMessage`)
- * - Errands ("跑腿") built-in browser (`annotation-overlay.ts` Closed Shadow DOM, via CDP `Runtime.addBinding`)
+ * - Delegate ("代劳") built-in browser (`annotation-overlay.ts` Closed Shadow DOM, via CDP `Runtime.addBinding`)
  */
 
 export const CANVAS_SELECTION_CSS = `
@@ -114,7 +114,7 @@ export const CANVAS_SELECTION_CSS = `
 `;
 
 /**
- * Pure browser JS factory string shared verbatim by Workbench sandbox and Errands overlay.
+ * Pure browser JS factory string shared verbatim by Workbench sandbox and Delegate overlay.
  * Defines `createCanvasSelectionEngine(opts)` in the enclosing IIFE/module scope.
  */
 export const CANVAS_SELECTION_ENGINE_JS = `

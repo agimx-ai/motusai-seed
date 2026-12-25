@@ -243,7 +243,7 @@ function forbidFunctionImportsInFrontendPlugin(sourceDir: string): esbuild.Plugi
           return {
             errors: [
               {
-                text: `Frontend modules cannot import Errands Playbook YAML files directly ("${args.path}"). Execute them via the workbench Business Copilot (browser_run_playbook).`,
+                text: `Frontend modules cannot import Delegate Playbook YAML files directly ("${args.path}"). Execute them via the workbench Business Copilot (browser_run_playbook).`,
               },
             ],
           };

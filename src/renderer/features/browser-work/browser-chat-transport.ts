@@ -105,7 +105,7 @@ export function browserSessionMessagesToUIMessages(
 }
 
 /**
- * Vercel AI SDK ChatTransport bridging `useChat` inside the「跑腿」composer overlay
+ * Vercel AI SDK ChatTransport bridging `useChat` inside the「代劳」composer overlay
  * to Electron Main's `browserWorkAgentRun` / `browserWorkAgentPoll` / `browserWorkAgentCancel`.
  */
 export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMessage> {

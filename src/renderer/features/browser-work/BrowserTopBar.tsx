@@ -439,11 +439,11 @@ export function BrowserTopBar({
           </>
         )}
         {state.playbooks.length > 0 && (
-          <Tooltip content={state.popover === 'playbooks' ? '' : `跑腿剧本（${state.playbooks.length}）`} side="bottom">
+          <Tooltip content={state.popover === 'playbooks' ? '' : `代劳剧本（${state.playbooks.length}）`} side="bottom">
             <HeaderActionButton
               ref={playbooksBtnRef}
               compact
-              aria-label="跑腿剧本"
+              aria-label="代劳剧本"
               aria-haspopup="dialog"
               aria-expanded={state.popover === 'playbooks'}
               onClick={(e) => {

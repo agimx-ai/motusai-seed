@@ -412,7 +412,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
           {panel === 'clear-data' && (
             <div className="space-y-3">
               <p className="text-[12.5px] text-muted-foreground">
-                仅清理「跑腿」内置浏览器的独立分区数据，不会影响系统 Chrome/Edge 或 Seed 账号登录态。
+                仅清理「代劳」内置浏览器的独立分区数据，不会影响系统 Chrome/Edge 或 Seed 账号登录态。
               </p>
               <div className="space-y-2.5 rounded-xl border border-border/70 p-3">
                 {[

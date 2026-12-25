@@ -8123,8 +8123,8 @@ export class SeedRuntime {
     }
     const locale = resolveSeedLocale(this.store.languagePreference());
     const isEn = locale === 'en-US';
-    const tabLabel = isEn ? 'Errands Playbooks' : '跑腿剧本';
-    const providerName = isEn ? 'Errands Browser' : '跑腿浏览器';
+    const tabLabel = isEn ? 'Delegate Playbooks' : '代劳剧本';
+    const providerName = isEn ? 'Delegate Browser' : '代劳浏览器';
     const sourceKey = 'builtin.browser/browser/playbooks';
     const q = query.trim().toLowerCase();
     const matched = q
@@ -8182,8 +8182,8 @@ export class SeedRuntime {
         resolveMethod: 'get_playbook',
         tabLabel,
         description: isEn
-          ? 'Reusable YAML web automation playbooks recorded in Errands'
-          : '在「跑腿」中通过「带我做一遍」录制的网页自动化剧本',
+          ? 'Reusable YAML web automation playbooks recorded in Delegate'
+          : '在「代劳」中通过「带我做一遍」录制的网页自动化剧本',
         supportsSearch: true,
       },
       status: 'ready',
@@ -10192,7 +10192,7 @@ export class SeedRuntime {
                     .join('\n')
                 : '  (page state / downloads if triggered)';
             const content = [
-              `[Errands Browser Automation Playbook]`,
+              `[Delegate Browser Automation Playbook]`,
               `playbook_id: ${playbook.id}`,
               `name: ${playbook.name}`,
               `site_origin: ${playbook.site_origin}`,
@@ -10206,8 +10206,8 @@ export class SeedRuntime {
             ].join('\n');
             return {
               ...item,
-              providerName: item.providerName || '跑腿浏览器',
-              tabLabel: item.tabLabel || '跑腿剧本',
+              providerName: item.providerName || '代劳浏览器',
+              tabLabel: item.tabLabel || '代劳剧本',
               label: playbook.name,
               subtitle: playbook.site_origin,
               uri: playbook.start_url,
@@ -13251,7 +13251,7 @@ export class SeedRuntime {
     await this.store.close();
   }
 
-  // ---- Built-in Errands Browser & Agent APIs ----
+  // ---- Built-in Delegate Browser & Agent APIs ----
 
   private syncBrowserWorkScope(): void {
     const user = this.store.cloudSession()?.user;
@@ -13596,7 +13596,7 @@ export class SeedRuntime {
     if (!detail?.session_id) return null;
     return {
       session_id: detail.session_id,
-      title: detail.title?.trim() || '跑腿',
+      title: detail.title?.trim() || '代劳',
       messages: Array.isArray(detail.messages) ? detail.messages : [],
     };
   }

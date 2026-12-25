@@ -475,7 +475,7 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('YAML 剧本格式无效，请检查语法。');
   }
-  const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : '未命名跑腿剧本';
+  const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : '未命名代劳剧本';
   const startUrl = typeof parsed.start_url === 'string' ? parsed.start_url.trim() : '';
   if (startUrl) {
     assertSafePlaybookUrlTemplate(startUrl, 'start_url');
