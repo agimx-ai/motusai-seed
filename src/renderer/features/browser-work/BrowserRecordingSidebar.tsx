@@ -1,10 +1,18 @@
+import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef } from 'react';
-import { Expand, Pause, Play, Square, Trash2 } from 'lucide-react';
+import { CircleStop, Expand, Pause, Play, Trash2 } from 'lucide-react';
+import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
 import type {
   BrowserPlaybookStep,
   BrowserPlaybookStepSnapshot,
   BrowserRecordingState,
 } from '../../../shared/browser-work';
+import {
+  DEFAULT_POPOVER_RADIUS,
+  getLiquidGlassFloatingStyle,
+  LiquidGlassSection,
+  useResolvedGlassAppearance,
+} from '../../components/LiquidGlass';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { getStepActionLabel, PlaybookStepThumbnail } from './PlaybookStepThumbnail';
 
@@ -62,14 +70,20 @@ export function buildRecordingStoryboardSlides(
   return slides;
 }
 
-export function BrowserRecordingSidebar({
+export function BrowserRecordingPopoverBody({
   recording,
   pageTitle,
+  previewSlideIndex = null,
   onPreviewSlide,
+  onActionClose,
+  filmstripClassName,
 }: {
   recording: BrowserRecordingState;
   pageTitle?: string;
-  onPreviewSlide?: (slideIndex: number) => void;
+  previewSlideIndex?: number | null;
+  onPreviewSlide?: (slideIndex: number | null) => void;
+  onActionClose?: () => void;
+  filmstripClassName?: string;
 }) {
   const reducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -80,8 +94,14 @@ export function BrowserRecordingSidebar({
     [recording, pageTitle],
   );
 
+  const previewSlide = previewSlideIndex !== null ? (slides[previewSlideIndex] ?? null) : null;
+
   // Smoothly auto-scroll filmstrip to the latest captured slide whenever a new step arrives.
   useEffect(() => {
+    if (previewSlide) {
+      prevStepCountRef.current = recording.steps.length;
+      return;
+    }
     if (recording.steps.length > prevStepCountRef.current) {
       const el = scrollRef.current;
       if (el) {
@@ -98,128 +118,124 @@ export function BrowserRecordingSidebar({
       }
     }
     prevStepCountRef.current = recording.steps.length;
-  }, [recording.steps.length, reducedMotion]);
+  }, [recording.steps.length, reducedMotion, previewSlide]);
+
+  if (previewSlide) {
+    return (
+      <div className="space-y-2.5 p-3">
+        <div className="text-[12.5px] font-medium text-foreground">{previewSlide.step.intent}</div>
+        <PlaybookStepThumbnail
+          step={previewSlide.step}
+          snapshot={previewSlide.snapshot}
+          size="lg"
+        />
+        {(previewSlide.step.action === 'fill' || previewSlide.step.action === 'select') &&
+          previewSlide.step.value && (
+            <LiquidGlassSection padded={false} className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
+              内容：<span className="text-foreground/90">{previewSlide.step.value}</span>
+            </LiquidGlassSection>
+          )}
+      </div>
+    );
+  }
 
   return (
-    <aside
-      data-slot="browser-recording-sidebar"
-      aria-label="带我做一遍步骤分镜"
-      className="flex h-full w-[252px] shrink-0 flex-col border-l border-border/70 bg-muted/20 text-foreground select-none dark:bg-[#111318]"
-    >
-      {/* Panel Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/65 bg-background/80 px-3 py-2.5 dark:bg-[#14171d]">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={`size-2 shrink-0 rounded-full ${
-              recording.paused
-                ? 'bg-amber-500'
-                : reducedMotion
-                  ? 'bg-red-500'
-                  : 'animate-pulse bg-red-500'
-            }`}
-          />
-          <span className="truncate text-[12.5px] font-semibold tracking-tight text-foreground">
-            {recording.paused ? '录制已暂停' : '正在录制步骤'}
-          </span>
-        </div>
-        <span className="shrink-0 rounded-full bg-black/[0.055] px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.09]">
-          共 {slides.length} 步
-        </span>
-      </div>
-
-      {/* PPT-Style Numbered Visual Storyboard Filmstrip */}
+    <div className="flex min-h-0 flex-1 flex-col">
       <div
         ref={scrollRef}
-        className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-2.5 py-2.5"
+        className={
+          filmstripClassName ??
+          'max-h-[min(420px,calc(100vh-196px))] space-y-2 overflow-y-auto overscroll-contain p-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+        }
       >
         {slides.map((slide, idx) => {
           const isLatest = idx === slides.length - 1;
           return (
-            <div
-              key={slide.id}
-              data-slot="recording-slide-card"
-              className={`group rounded-xl border bg-card p-1.5 transition-all dark:bg-[#171a21] ${
-                isLatest && recording.steps.length > 0
-                  ? 'border-foreground/25 shadow-[0_2px_10px_rgba(0,0,0,0.06)] dark:border-white/20'
-                  : 'border-border/70 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-foreground/20'
-              }`}
-            >
-              {/* Slide Title Row */}
-              <div className="mb-1.5 flex items-center gap-1.5 px-0.5">
-                <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-muted-foreground">
-                  {slide.indexLabel}
-                </span>
-                <span
-                  className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-foreground/90"
-                  title={slide.step.intent}
-                >
-                  {slide.step.intent}
-                </span>
-                {slide.removable ? (
-                  <div className="relative flex shrink-0 items-center justify-end">
-                    <span className="rounded bg-muted px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground transition-opacity group-hover:opacity-0">
+            <div key={slide.id} data-slot="recording-slide-card">
+              <LiquidGlassSection
+                padded={false}
+                className={`group p-1.5 transition-all ${
+                  isLatest && recording.steps.length > 0
+                    ? 'ring-1 ring-black/[0.12] dark:ring-white/[0.18]'
+                    : 'hover:bg-black/[0.045] dark:hover:bg-white/[0.08]'
+                }`}
+              >
+                {/* Slide Title Row */}
+                <div className="mb-1.5 flex items-center gap-1.5 px-0.5">
+                  <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-muted-foreground">
+                    {slide.indexLabel}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-foreground/90">
+                    {slide.step.intent}
+                  </span>
+                  {slide.removable ? (
+                    <div className="relative flex shrink-0 items-center justify-end">
+                      <span className="rounded bg-black/[0.05] px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground transition-opacity group-hover:opacity-0 dark:bg-white/[0.08]">
+                        {getStepActionLabel(slide.step.action)}
+                      </span>
+                      <Tooltip content="移除此步骤" side="left">
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`移除步骤 ${slide.indexLabel}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void window.motusSeed.browserWorkRecordingRemoveStep(slide.step.id);
+                          }}
+                          className="absolute right-0 size-5 rounded-md text-muted-foreground/75 opacity-0 transition-all group-hover:opacity-100 hover:bg-destructive/12 hover:text-destructive focus:opacity-100"
+                        >
+                          <Trash2 size={11.5} />
+                        </Button>
+                      </Tooltip>
+                    </div>
+                  ) : (
+                    <span className="shrink-0 rounded bg-black/[0.05] px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground dark:bg-white/[0.08]">
                       {getStepActionLabel(slide.step.action)}
                     </span>
-                    <button
-                      type="button"
-                      title="移除此步骤"
-                      aria-label={`移除步骤 ${slide.indexLabel}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void window.motusSeed.browserWorkRecordingRemoveStep(slide.step.id);
-                      }}
-                      className="absolute right-0 inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground/75 opacity-0 transition-all group-hover:opacity-100 hover:bg-destructive/12 hover:text-destructive focus:opacity-100"
-                    >
-                      <Trash2 size={11.5} />
-                    </button>
-                  </div>
-                ) : (
-                  <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground">
-                    {getStepActionLabel(slide.step.action)}
-                  </span>
-                )}
-              </div>
-
-              {/* Slide 16:10 Snapshot Frame (Click to Zoom) */}
-              <button
-                type="button"
-                aria-label={`放大预览步骤 ${slide.indexLabel}：${slide.step.intent}`}
-                onClick={() => onPreviewSlide?.(idx)}
-                className="group/thumb relative block w-full cursor-pointer rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <PlaybookStepThumbnail step={slide.step} snapshot={slide.snapshot} size="md" />
-                {slide.snapshot?.data_url && (
-                  <span className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex size-5 items-center justify-center rounded-md bg-black/55 text-white opacity-0 backdrop-blur-xs transition-opacity group-hover/thumb:opacity-100">
-                    <Expand size={10.5} />
-                  </span>
-                )}
-              </button>
-
-              {/* Parameter preview pill for typed inputs */}
-              {(slide.step.action === 'fill' || slide.step.action === 'select') && slide.step.value && (
-                <div className="mt-1.5 truncate rounded-md bg-muted/60 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                  内容：<span className="text-foreground/85">{slide.step.value}</span>
+                  )}
                 </div>
-              )}
+
+                {/* Slide 16:10 Snapshot Frame (Click to Zoom) */}
+                <button
+                  type="button"
+                  aria-label={`放大预览步骤 ${slide.indexLabel}：${slide.step.intent}`}
+                  onClick={() => onPreviewSlide?.(idx)}
+                  className="group/thumb relative block w-full cursor-pointer rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <PlaybookStepThumbnail step={slide.step} snapshot={slide.snapshot} size="md" />
+                  {slide.snapshot?.data_url && (
+                    <span className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex size-5 items-center justify-center rounded-md bg-black/55 text-white opacity-0 backdrop-blur-xs transition-opacity group-hover/thumb:opacity-100">
+                      <Expand size={10.5} />
+                    </span>
+                  )}
+                </button>
+
+                {/* Parameter preview pill for typed inputs */}
+                {(slide.step.action === 'fill' || slide.step.action === 'select') && slide.step.value && (
+                  <div className="mt-1.5 truncate rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10.5px] text-muted-foreground dark:bg-white/[0.08]">
+                    内容：<span className="text-foreground/85">{slide.step.value}</span>
+                  </div>
+                )}
+              </LiquidGlassSection>
             </div>
           );
         })}
 
         {recording.steps.length === 0 && (
-          <div className="rounded-xl border border-dashed border-border/75 bg-background/55 px-3 py-3 text-center text-[11.5px] leading-relaxed text-muted-foreground">
+          <LiquidGlassSection className="text-center text-[11.5px] leading-relaxed text-muted-foreground">
             像平时一样操作左侧网页，每点击或输入一步都会自动新增一张分镜快照。
-          </div>
+          </LiquidGlassSection>
         )}
       </div>
 
-      {/* Unified Minimal Footer Controls */}
-      <div className="shrink-0 space-y-2 border-t border-border/65 bg-background/95 p-2.5 dark:bg-[#14171d]">
+      {/* Unified Liquid Glass Footer Controls */}
+      <div className="shrink-0 space-y-2 border-t border-black/[0.06] p-2.5 dark:border-white/[0.08]">
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => void window.motusSeed.browserWorkRecordingSetPaused(!recording.paused)}
-            className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/45 px-2 text-[12px] font-medium text-foreground/85 transition-colors hover:bg-muted hover:text-foreground"
+            className="h-8 rounded-full border-black/[0.09] bg-black/[0.03] px-2 text-[12px] text-foreground/85 shadow-none hover:bg-black/[0.06] hover:text-foreground dark:border-white/[0.12] dark:bg-white/[0.06] dark:hover:bg-white/[0.10]"
           >
             {recording.paused ? (
               <>
@@ -232,25 +248,103 @@ export function BrowserRecordingSidebar({
                 <span>暂停记录</span>
               </>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void window.motusSeed.browserWorkRecordingCancel()}
-            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              onActionClose?.();
+              void window.motusSeed.browserWorkRecordingCancel();
+            }}
+            className="h-8 rounded-full px-2 text-[12px] text-muted-foreground hover:bg-black/[0.055] hover:text-foreground dark:hover:bg-white/[0.10]"
           >
             取消
-          </button>
+          </Button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void window.motusSeed.browserWorkRecordingStop()}
-          className="inline-flex h-8.5 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-3 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
+        <Button
+          variant="default"
+          size="sm"
+          onClick={() => {
+            onActionClose?.();
+            void window.motusSeed.browserWorkRecordingStop();
+          }}
+          className="h-8.5 w-full rounded-full px-3 text-[12px] shadow-none"
         >
-          <Square size={9.5} className="fill-current" />
+          <CircleStop size={13.5} strokeWidth={1.9} aria-hidden="true" />
           <span>结束并生成剧本</span>
-        </button>
+        </Button>
       </div>
-    </aside>
+    </div>
+  );
+}
+
+export function BrowserRecordingSidebar({
+  recording,
+  pageTitle,
+  onPreviewSlide,
+}: {
+  recording: BrowserRecordingState;
+  pageTitle?: string;
+  onPreviewSlide?: (slideIndex: number) => void;
+}) {
+  const reducedMotion = useReducedMotion();
+  const glassAppearance = useResolvedGlassAppearance();
+  const floatingGlassPanelStyle = useMemo(
+    () => getLiquidGlassFloatingStyle(glassAppearance, 'panel'),
+    [glassAppearance],
+  );
+
+  const slideCount = useMemo(
+    () => buildRecordingStoryboardSlides(recording, pageTitle).length,
+    [recording, pageTitle],
+  );
+
+  return (
+    <div className="flex h-full w-[268px] shrink-0 p-2.5 pl-1.5 select-none">
+      <motion.aside
+        data-slot="browser-recording-sidebar"
+        aria-label="带我做一遍步骤分镜"
+        initial={reducedMotion ? false : { opacity: 0, x: 18, scale: 0.98 }}
+        animate={{ opacity: 1, x: 0, scale: 1 }}
+        transition={
+          reducedMotion
+            ? { duration: 0 }
+            : { type: 'spring', stiffness: 420, damping: 34, mass: 0.85 }
+        }
+        style={{ ...floatingGlassPanelStyle, borderRadius: DEFAULT_POPOVER_RADIUS }}
+        className="flex h-full min-h-0 w-full flex-col overflow-hidden text-foreground"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] px-3.5 py-2.5 dark:border-white/[0.08]">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={`size-2 shrink-0 rounded-full ${
+                recording.paused
+                  ? 'bg-amber-500'
+                  : reducedMotion
+                    ? 'bg-red-500'
+                    : 'animate-pulse bg-red-500'
+              }`}
+            />
+            <span className="truncate text-[12.5px] font-semibold tracking-tight text-foreground">
+              {recording.paused ? '录制已暂停' : '正在录制步骤'}
+            </span>
+          </div>
+          <span className="shrink-0 rounded-full bg-black/[0.055] px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.09]">
+            共 {slideCount} 步
+          </span>
+        </div>
+
+        <BrowserRecordingPopoverBody
+          recording={recording}
+          pageTitle={pageTitle}
+          onPreviewSlide={(idx) => {
+            if (idx !== null) onPreviewSlide?.(idx);
+          }}
+          filmstripClassName="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        />
+      </motion.aside>
+    </div>
   );
 }

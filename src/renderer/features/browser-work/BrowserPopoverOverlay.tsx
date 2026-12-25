@@ -77,6 +77,10 @@ import type {
 } from '../../../shared/browser-work';
 import { resolveActiveAgentModel } from '../workbench/workbench-attachments';
 import { PlaybookStepThumbnail } from './PlaybookStepThumbnail';
+import {
+  BrowserRecordingPopoverBody,
+  buildRecordingStoryboardSlides,
+} from './BrowserRecordingSidebar';
 
 const COMPOSER_APPROVAL_OPTIONS: Array<{
   value: BuiltinAgentApprovalMode;
@@ -182,6 +186,7 @@ export function BrowserPopoverOverlay() {
   const [paramRunPlaybookId, setParamRunPlaybookId] = useState<string | null>(null);
   const [paramDrafts, setParamDrafts] = useState<Record<string, string>>({});
   const [confirmDeletePlaybookId, setConfirmDeletePlaybookId] = useState<string | null>(null);
+  const [recordingPreviewIndex, setRecordingPreviewIndex] = useState<number | null>(null);
   const optionsCardRef = useRef<HTMLDivElement>(null);
   const omniboxListRef = useRef<HTMLDivElement>(null);
   const annotationVoiceActiveRef = useRef(false);
@@ -198,6 +203,7 @@ export function BrowserPopoverOverlay() {
     setLightboxPreview(null);
     setParamRunPlaybookId(null);
     setConfirmDeletePlaybookId(null);
+    setRecordingPreviewIndex(null);
     void window.motusSeed.browserWorkClosePopover();
   }, []);
 
@@ -469,6 +475,12 @@ export function BrowserPopoverOverlay() {
   };
 
   useEffect(() => {
+    if (state?.popover !== 'recording' && recordingPreviewIndex !== null) {
+      setRecordingPreviewIndex(null);
+    }
+  }, [state?.popover, recordingPreviewIndex]);
+
+  useEffect(() => {
     if (state?.popover !== 'omnibox') return;
     const idx = state.omnibox?.activeIndex ?? -1;
     if (idx < 0) return;
@@ -595,8 +607,101 @@ export function BrowserPopoverOverlay() {
     );
   }
 
+  const recordingSlides = useMemo(
+    () =>
+      state?.recording?.active
+        ? buildRecordingStoryboardSlides(state.recording, activeTab?.title)
+        : [],
+    [state?.recording, activeTab?.title],
+  );
+  const recordingPreviewSlide =
+    recordingPreviewIndex !== null ? (recordingSlides[recordingPreviewIndex] ?? null) : null;
+
   return (
     <>
+      <LiquidGlassPopover
+        open={state?.popover === 'recording' && Boolean(state?.recording?.active) && Boolean(liquidAnchor)}
+        anchor={liquidAnchor}
+        align="right"
+        width={recordingPreviewSlide ? 520 : 340}
+        closeOnResize={false}
+        onClose={close}
+        ariaLabel="录制步骤"
+        headerLeft={
+          recordingPreviewSlide ? (
+            <button
+              type="button"
+              onClick={() => setRecordingPreviewIndex(null)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <ChevronLeft size={15} />
+              <span className="tabular-nums">
+                步骤 {recordingPreviewSlide.indexLabel} / {String(recordingSlides.length).padStart(2, '0')}
+              </span>
+            </button>
+          ) : (
+            <>
+              <span
+                aria-hidden="true"
+                className={`size-2 shrink-0 rounded-full ${
+                  state?.recording?.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
+                }`}
+              />
+              <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
+                {state?.recording?.paused ? '录制已暂停' : '正在录制步骤'}
+              </span>
+            </>
+          )
+        }
+        headerRight={
+          recordingPreviewSlide && recordingPreviewIndex !== null ? (
+            <div className="flex items-center gap-0.5">
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={recordingPreviewIndex <= 0}
+                aria-label="上一步"
+                onClick={() =>
+                  setRecordingPreviewIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev))
+                }
+                className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <ChevronLeft size={14} />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={recordingPreviewIndex >= recordingSlides.length - 1}
+                aria-label="下一步"
+                onClick={() =>
+                  setRecordingPreviewIndex((prev) =>
+                    prev !== null && prev < recordingSlides.length - 1 ? prev + 1 : prev,
+                  )
+                }
+                className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+              >
+                <ChevronRight size={14} />
+              </Button>
+            </div>
+          ) : (
+            <span className="shrink-0 rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.10]">
+              共 {recordingSlides.length} 步
+            </span>
+          )
+        }
+        bodyClassName="p-0"
+      >
+        {state?.recording && (
+          <BrowserRecordingPopoverBody
+            recording={state.recording}
+            pageTitle={activeTab?.title}
+            previewSlideIndex={recordingPreviewIndex}
+            onPreviewSlide={setRecordingPreviewIndex}
+            onActionClose={close}
+          />
+        )}
+      </LiquidGlassPopover>
+
       <LiquidGlassPopover
         open={state?.popover === 'playbooks' && Boolean(liquidAnchor)}
         anchor={liquidAnchor}

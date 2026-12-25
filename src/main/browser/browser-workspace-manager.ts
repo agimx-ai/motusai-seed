@@ -267,6 +267,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.pendingSaveSecret = null;
     this.handover = null;
     this.pendingPlaybookHealUpdate = null;
+    if (this.popover === 'recording') {
+      this.popover = null;
+      this.popoverAnchor = null;
+    }
     this.resetRecordingState();
     this.emitState();
   }
@@ -1857,6 +1861,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       draftYaml,
     };
     // Expand composer so user immediately sees the Playbook Review & Save Card with visual storyboard
+    if (this.popover === 'recording') {
+      this.popover = null;
+      this.popoverAnchor = null;
+    }
     this.composer.visible = true;
     this.composer.expanded = true;
     this.syncZOrderAndVisibility();
@@ -1873,6 +1881,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   cancelRecording(): BrowserRecordingState {
     if (this.mode === 'recording') {
       this.mode = 'idle';
+    }
+    if (this.popover === 'recording') {
+      this.popover = null;
+      this.popoverAnchor = null;
     }
     this.resetRecordingState();
     this.composer.expanded = false;
@@ -1916,6 +1928,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
               throw new Error('缺少要保存的剧本内容。');
             })();
     if (this.recording.draftPlaybook) {
+      if (this.popover === 'recording') {
+        this.popover = null;
+        this.popoverAnchor = null;
+      }
       this.resetRecordingState();
       this.composer.expanded = false;
     }

@@ -1146,6 +1146,7 @@ export function registerIpc(runtime: SeedRuntime) {
           'composer-options',
           'omnibox',
           'playbooks',
+          'recording',
           'annotation-comment',
           'annotations-preview',
         ])

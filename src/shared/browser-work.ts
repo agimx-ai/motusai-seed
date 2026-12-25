@@ -46,6 +46,7 @@ export type BrowserPopoverKind =
   | 'composer-options'
   | 'omnibox'
   | 'playbooks'
+  | 'recording'
   | 'annotation-comment'
   | 'annotations-preview'
   | null;

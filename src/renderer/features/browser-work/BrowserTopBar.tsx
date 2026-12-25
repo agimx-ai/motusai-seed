@@ -4,7 +4,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
-  Circle,
+  CircleDot,
+  CircleStop,
   ExternalLink,
   Globe,
   KeyRound,
@@ -13,13 +14,13 @@ import {
   Plus,
   RotateCw,
   ScanSearch,
-  Square,
   Star,
   X,
 } from 'lucide-react';
 import { Button, Input, Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
 import { HeaderActionButton } from '../../components/HeaderActionButton';
+import { buildRecordingStoryboardSlides } from './BrowserRecordingSidebar';
 
 function TabFavicon({ url, host, isBlank }: { url?: string; host: string; isBlank: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -79,6 +80,7 @@ export function BrowserTopBar({
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const vaultBtnRef = useRef<HTMLButtonElement>(null);
   const playbooksBtnRef = useRef<HTMLButtonElement>(null);
+  const recordingStepsBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!urlFocused) {
@@ -148,7 +150,14 @@ export function BrowserTopBar({
     activeTab && !activeTab.isBlank && state.bookmarks.some((b) => b.url === activeTab.url),
   );
 
-  const openAnchoredPopover = (kind: 'more-menu' | 'vault' | 'playbooks', btn: HTMLButtonElement | null) => {
+  const recordingStepCount = state.recording?.active
+    ? buildRecordingStoryboardSlides(state.recording, activeTab?.title).length
+    : 0;
+
+  const openAnchoredPopover = (
+    kind: 'more-menu' | 'vault' | 'playbooks' | 'recording',
+    btn: HTMLButtonElement | null,
+  ) => {
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
     void window.motusSeed.browserWorkOpenPopover(kind, {
@@ -366,6 +375,83 @@ export function BrowserTopBar({
       <div className="min-w-[16px] flex-1" />
 
       <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
+        {!isBlankTab && (
+          <>
+            {state.mode === 'recording' ? (
+              <div className="flex shrink-0 items-center gap-1">
+                <Tooltip
+                  content={state.popover === 'recording' ? '' : '查看已录制的步骤分镜与控制'}
+                  side="bottom"
+                >
+                  <Button
+                    ref={recordingStepsBtnRef}
+                    variant="ghost"
+                    size="xs"
+                    aria-label={`录制步骤，共 ${recordingStepCount} 步`}
+                    aria-haspopup="dialog"
+                    aria-expanded={state.popover === 'recording'}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      openAnchoredPopover('recording', recordingStepsBtnRef.current);
+                    }}
+                    className={`h-7 gap-1.5 rounded-full px-2.5 text-xs ${
+                      state.popover === 'recording'
+                        ? 'bg-black/[0.06] text-foreground dark:bg-white/[0.12]'
+                        : 'text-foreground/85 hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        state.recording.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
+                      }`}
+                    />
+                    <span>录制步骤</span>
+                    <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
+                      {recordingStepCount}
+                    </span>
+                  </Button>
+                </Tooltip>
+                <Tooltip content="结束录制并生成可复用 YAML 自动化剧本" side="bottom">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void window.motusSeed.browserWorkRecordingStop()}
+                    className="h-7 gap-1.5 rounded-full border-red-500/40 bg-red-500/10 px-2.5 text-xs font-medium text-red-600 shadow-none hover:bg-red-500/15 hover:text-red-700 dark:border-red-400/35 dark:bg-red-500/15 dark:text-red-400 dark:hover:bg-red-500/20"
+                  >
+                    <CircleStop size={14} strokeWidth={1.85} aria-hidden="true" />
+                    <span>结束录制</span>
+                  </Button>
+                </Tooltip>
+              </div>
+            ) : (
+              <Tooltip
+                content="带我做一遍：记录你的每一步操作，固化为可在跑腿首页和工作台复用的自动化剧本"
+                side="bottom"
+              >
+                <span className="inline-flex shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={
+                      !activeTab ||
+                      activeTab.isBlank ||
+                      state.mode === 'agent_driving' ||
+                      state.mode === 'waiting_user' ||
+                      state.mode === 'annotating'
+                    }
+                    onClick={() => void window.motusSeed.browserWorkRecordingStart()}
+                    className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+                  >
+                    <CircleDot size={14} strokeWidth={1.85} aria-hidden="true" />
+                    <span>开始录制</span>
+                  </Button>
+                </span>
+              </Tooltip>
+            )}
+            <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border/80" />
+          </>
+        )}
         {state.playbooks.length > 0 && (
           <Tooltip content={state.popover === 'playbooks' ? '' : `跑腿剧本（${state.playbooks.length}）`} side="bottom">
             <HeaderActionButton
@@ -595,49 +681,6 @@ export function BrowserTopBar({
                 </Tooltip>
               )}
             </form>
-
-            {/* Teach-by-Demonstration ("带我做一遍") Playbook Recorder Entry */}
-            <Tooltip
-              content={
-                state.mode === 'recording'
-                  ? '结束录制并生成可复用 YAML 自动化剧本'
-                  : '带我做一遍：记录你的每一步操作，固化为可在跑腿首页和工作台复用的自动化剧本'
-              }
-              side="top"
-            >
-              <span className="inline-flex shrink-0">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={
-                    !activeTab ||
-                    activeTab.isBlank ||
-                    state.mode === 'agent_driving' ||
-                    state.mode === 'waiting_user' ||
-                    state.mode === 'annotating'
-                  }
-                  onClick={() => {
-                    if (state.mode === 'recording') {
-                      void window.motusSeed.browserWorkRecordingStop();
-                    } else {
-                      void window.motusSeed.browserWorkRecordingStart();
-                    }
-                  }}
-                  className={`rounded-full shadow-none ${compactBar ? 'w-8 px-0' : 'px-3'} ${
-                    state.mode === 'recording'
-                      ? 'border-red-500/45 bg-red-500/10 text-red-600 hover:bg-red-500/15 hover:text-red-700 dark:border-red-400/40 dark:bg-red-500/15 dark:text-red-400 dark:hover:bg-red-500/20'
-                      : 'border-input/80 text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {state.mode === 'recording' ? (
-                    <Square size={10.5} strokeWidth={2.2} className="fill-current" />
-                  ) : (
-                    <Circle size={10.5} strokeWidth={2.2} className="fill-red-500 text-red-500" />
-                  )}
-                  {!compactBar && <span>{state.mode === 'recording' ? '结束录制' : '带我做一遍'}</span>}
-                </Button>
-              </span>
-            </Tooltip>
           </div>
             </div>
           )}
