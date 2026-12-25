@@ -505,6 +505,7 @@ export type SeedSnapshot = {
   };
   user?: TerminalUserProfile;
   plugins: SeedInstalledPlugin[];
+  connections?: import('@motus-ai/seed-sdk').SeedConnectionSnapshot[];
   agentToolDisplayNames?: Record<string, SeedLocalizedText>;
   agentToolMeta?: Record<string, SeedAgentToolMeta>;
   installedPluginsStatus: 'loading' | 'ready' | 'error';

@@ -60,6 +60,7 @@ type PluginSourceFilter = 'all' | 'public' | `organization:${string}`;
 type PluginsPageProps = {
   appName: string;
   plugins: SeedInstalledPlugin[];
+  connections?: import('@motus-ai/seed-sdk').SeedConnectionSnapshot[];
   catalogPlugins: SeedCatalogPlugin[];
   catalogLabels?: string[];
   catalogOrganizations?: Array<NonNullable<SeedCatalogPlugin['organization']>>;
@@ -102,6 +103,7 @@ type PluginsPageProps = {
 export function PluginsPage({
   appName,
   plugins,
+  connections,
   catalogPlugins,
   catalogLabels,
   catalogOrganizations,
@@ -630,10 +632,16 @@ export function PluginsPage({
                   const name = resolveSeedLocalizedText(plugin.name, locale);
                   const orgSuffix =
                     plugin.visibility === 'organization' && plugin.organization ? ` · ${plugin.organization.name}` : '';
-                  const label =
+                  const failedConnection = connections?.find(
+                    (conn) => conn.plugin_id === plugin.id && conn.state === 'failed',
+                  );
+                  const baseLabel =
                     plugin.source === 'development'
                       ? `${name}${orgSuffix} (${t('plugins.localDevelopment')})`
                       : `${name}${orgSuffix}`;
+                  const label = failedConnection
+                    ? `${baseLabel} · ${failedConnection.error || t('plugins.needsConfig', '需管理员配置')}`
+                    : baseLabel;
                   return (
                     <Tooltip content={label} key={plugin.id}>
                       <button
@@ -643,6 +651,13 @@ export function PluginsPage({
                       >
                         <PluginMark plugin={plugin} />
                         <PluginDevMark plugin={plugin} overlay />
+                        {failedConnection && (
+                          <span
+                            data-slot="plugin-needs-config-dot"
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-amber-500 ring-2 ring-background"
+                          />
+                        )}
                       </button>
                     </Tooltip>
                   );

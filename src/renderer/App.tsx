@@ -1060,6 +1060,7 @@ export default function App() {
               <PluginsPage
                 appName={snapshot.appName}
                 plugins={plugins}
+                connections={snapshot.connections}
                 catalogPlugins={catalogPlugins}
                 catalogLabels={snapshot.catalogPlugins.flatMap((plugin) => plugin.labels)}
                 catalogOrganizations={snapshot.catalogPlugins.flatMap((plugin) =>

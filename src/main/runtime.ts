@@ -538,6 +538,14 @@ export class SeedRuntime {
     }
   >();
   private lastWorkbenchBadgeSyncAt = 0;
+  private readonly enterpriseRelayStatusCache = new Map<
+    string,
+    { available: boolean; reason?: string; message?: string; checkedAt: number }
+  >();
+  private readonly pluginRuntimeConnections = new Map<
+    string,
+    import('@motus-ai/seed-sdk').SeedConnectionSnapshot[]
+  >();
   private cachedLaunchAtLogin: { value: boolean; checkedAt: number } | null = null;
   private activeWorkbenchConsults = 0;
   private readonly workbenchConsultWaiters: Array<() => void> = [];
@@ -673,6 +681,11 @@ export class SeedRuntime {
       'seed.cloud.models',
       async (argumentsValue) =>
         await this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.cloud.models', argumentsValue),
+    ],
+    [
+      'seed.cloud.status',
+      async (argumentsValue) =>
+        await this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.cloud.status', argumentsValue),
     ],
     ['seed.cloud.resources', async (argumentsValue) =>
       this.invokePluginBroker(String(argumentsValue.package_id || ''), 'seed.cloud.resources', argumentsValue)],
@@ -1717,11 +1730,32 @@ export class SeedRuntime {
       (packageId, service, args, assertActive, trace) =>
         this.invokePluginBroker(packageId, service, args, assertActive, trace),
       (packageId, snapshot) => {
+        const previousConnections = this.pluginRuntimeConnections.get(packageId) ?? [];
+        const previousRuntime = this.runtimePlugins.find((plugin) => plugin.package_id === packageId);
+        const wasEnterpriseProvider =
+          Boolean(previousRuntime) &&
+          this.pluginCapabilityCatalog
+            .capabilities(previousRuntime!)
+            .some((cap) => cap.id === 'workbench_cloud');
+        const nextConnections = snapshot?.connections ?? [];
+        const connectionsChanged =
+          this.pluginConnectionSignature(previousConnections) !==
+          this.pluginConnectionSignature(nextConnections);
         if (!snapshot) {
+          this.pluginRuntimeConnections.delete(packageId);
           void this.releasePluginWork(packageId, true).catch(() => undefined);
           this.pluginCapabilityCatalog.remove(packageId);
           this.meetingManager?.notifyExportersChanged();
+          if (wasEnterpriseProvider) {
+            this.enterpriseRelayStatusCache.clear();
+            void this.refreshCloudRelayPluginReadiness();
+          }
         } else {
+          if (nextConnections.length > 0) {
+            this.pluginRuntimeConnections.set(packageId, nextConnections);
+          } else {
+            this.pluginRuntimeConnections.delete(packageId);
+          }
           const activePlugin = this.runtimePlugins.find((plugin) => plugin.package_id === packageId);
           if (activePlugin && activePlugin.source !== 'development') {
             this.pluginSnapshotCache?.set(
@@ -1733,6 +1767,9 @@ export class SeedRuntime {
               snapshot,
             );
           }
+        }
+        if (connectionsChanged) {
+          void this.publishSnapshot();
         }
         this.connector.send({ type: 'native.runtime.updated', packageId, snapshot });
         if (snapshot)
@@ -2191,8 +2228,13 @@ export class SeedRuntime {
         await this.publishDevelopmentStatus();
       }
       if (event.type === 'plugin.runtime.ready') {
-        const providesBranding =
+        const isEnterpriseProvider =
           typeof this.findEnterpriseConnectorPlugins === 'function' &&
+          this.findEnterpriseConnectorPlugins('workbench_cloud').some(
+            (plugin) => plugin.package_id === event.packageId,
+          );
+        const providesBranding =
+          isEnterpriseProvider &&
           this.findEnterpriseConnectorPlugins('workbench_cloud').some(
             (plugin) =>
               plugin.package_id === event.packageId &&
@@ -2203,6 +2245,10 @@ export class SeedRuntime {
           );
         if (providesBranding) {
           void this.refreshEnterpriseBranding({ force: this.enterpriseBrandingFetchedAt === 0 });
+        }
+        if (isEnterpriseProvider) {
+          this.enterpriseRelayStatusCache.clear();
+          void this.refreshCloudRelayPluginReadiness();
         }
         return;
       }
@@ -2377,6 +2423,7 @@ export class SeedRuntime {
           const runtime = this.runtimePlugins.find((candidate) => candidate.package_id === plugin.id);
           return runtime ? { ...plugin, capabilities: this.pluginCapabilityCatalog.capabilities(runtime) } : plugin;
         }),
+      connections: this.collectPluginConnections(),
       agentToolDisplayNames: this.collectAgentToolDisplayNames(),
       agentToolMeta: this.collectAgentToolMeta(),
       installedPluginsStatus: this.installedPluginsStatus,
@@ -5842,6 +5889,7 @@ export class SeedRuntime {
       service === 'seed.cloud.relay' ||
       service === 'seed.cloud.control' ||
       service === 'seed.cloud.models' ||
+      service === 'seed.cloud.status' ||
       ['seed.cloud.relay.stream.start', 'seed.cloud.relay.stream.next', 'seed.cloud.relay.stream.close'].includes(
         service,
       )
@@ -5869,6 +5917,7 @@ export class SeedRuntime {
         .object({
           capability_id: z.string().regex(/^[a-z][a-z0-9._-]*$/),
           method: z.string().regex(/^[a-z][a-z0-9._-]*$/),
+          ...(service === 'seed.cloud.status' ? { refresh: z.boolean().optional() } : {}),
           ...(service === 'seed.cloud.control' ? { payload: z.record(z.string(), z.unknown()) } : {}),
           ...(service === 'seed.cloud.relay' || service === 'seed.cloud.relay.stream.start'
             ? {
@@ -5890,17 +5939,28 @@ export class SeedRuntime {
       ) {
         throw Object.assign(new Error('云转发能力未在插件中声明。'), { code: 'broker_permission_denied' });
       }
+      const billingProduct =
+        typeof declared.annotations?.['billing.product'] === 'string'
+          ? declared.annotations['billing.product']
+          : '';
+      if (service === 'seed.cloud.status') {
+        return await this.checkCloudRelayStatus(
+          billingProduct,
+          (input as { refresh?: boolean }).refresh === true,
+        );
+      }
       if (this.isEnterpriseCloudMode()) {
-        const billingProduct = declared.annotations?.['billing.product'];
         if (service === 'seed.cloud.relay' && billingProduct === 'web.search') {
-          return await this.invokeEnterpriseCloudMethod(
+          return await this.invokeEnterpriseWebRelay(
+            'web.search',
             'ai_web_search',
             { payload: (input as { payload: Record<string, unknown> }).payload },
             '组织 Edge 尚未配置联网搜索服务，请联系组织管理员在 Edge 后台配置。',
           );
         }
         if (service === 'seed.cloud.relay' && billingProduct === 'web.read') {
-          return await this.invokeEnterpriseCloudMethod(
+          return await this.invokeEnterpriseWebRelay(
+            'web.read',
             'ai_web_read',
             { payload: (input as { payload: Record<string, unknown> }).payload },
             '组织 Edge 尚未配置网页读取服务，请联系组织管理员在 Edge 后台配置。',
@@ -7063,6 +7123,147 @@ export class SeedRuntime {
     } catch {
       return false;
     }
+  }
+
+  private async invokeEnterpriseWebRelay(
+    billingProduct: 'web.search' | 'web.read',
+    method: 'ai_web_search' | 'ai_web_read',
+    args: Record<string, unknown>,
+    missingMessage: string,
+  ): Promise<unknown> {
+    const cacheKey = `${this.activeWorkbenchScopeId() || 'default'}:${billingProduct}`;
+    try {
+      const result = await this.invokeEnterpriseCloudMethod(method, args, missingMessage);
+      this.enterpriseRelayStatusCache?.set(cacheKey, { available: true, checkedAt: Date.now() });
+      return result;
+    } catch (error) {
+      const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : '';
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        code === 'edge_web_search_not_configured' ||
+        code === 'enterprise_capability_unavailable' ||
+        message.includes('尚未配置联网搜索') ||
+        message.includes('尚未配置网页读取')
+      ) {
+        this.enterpriseRelayStatusCache?.set(cacheKey, {
+          available: false,
+          reason: 'edge_not_configured',
+          message: message || missingMessage,
+          checkedAt: Date.now(),
+        });
+      }
+      throw error;
+    }
+  }
+
+  private async checkCloudRelayStatus(
+    billingProduct: string,
+    refresh = false,
+  ): Promise<{
+    mode: 'personal_cloud' | 'enterprise_edge';
+    available: boolean;
+    reason?: string;
+    message?: string;
+  }> {
+    if (!this.isEnterpriseCloudMode()) {
+      return { mode: 'personal_cloud', available: true };
+    }
+    const enterpriseMethod =
+      billingProduct === 'web.search'
+        ? 'ai_web_search'
+        : billingProduct === 'web.read'
+          ? 'ai_web_read'
+          : null;
+    if (!enterpriseMethod) {
+      return {
+        mode: 'enterprise_edge',
+        available: false,
+        reason: 'enterprise_cloud_credits_disabled',
+        message: '当前处于企业 Edge 模式，不使用云端个人积分。',
+      };
+    }
+    const missingMessage =
+      billingProduct === 'web.read'
+        ? '组织 Edge 尚未配置网页读取服务，请联系组织管理员在 Edge 后台配置。'
+        : '组织 Edge 尚未配置联网搜索服务，请联系组织管理员在 Edge 后台配置。';
+    const provider = this.findEnterpriseConnectorPlugins('workbench_cloud').find((plugin) =>
+      this.pluginCapabilityCatalog
+        ?.capabilities(plugin)
+        .find((item) => item.id === 'workbench_cloud')
+        ?.methods.some((candidate) => candidate.name === enterpriseMethod),
+    );
+    if (!provider) {
+      return {
+        mode: 'enterprise_edge',
+        available: false,
+        reason: 'edge_not_configured',
+        message: missingMessage,
+      };
+    }
+
+    const cacheKey = `${this.activeWorkbenchScopeId() || 'default'}:${billingProduct}`;
+    const cached = this.enterpriseRelayStatusCache?.get(cacheKey);
+    if (!refresh && cached && Date.now() - cached.checkedAt < 30_000) {
+      return {
+        mode: 'enterprise_edge',
+        available: cached.available,
+        ...(cached.reason ? { reason: cached.reason } : {}),
+        ...(cached.message ? { message: cached.message } : {}),
+      };
+    }
+
+    const hasStatusProbe = this.pluginCapabilityCatalog
+      ?.capabilities(provider)
+      .find((item) => item.id === 'workbench_cloud')
+      ?.methods.some((candidate) => candidate.name === 'get_ai_capabilities_status');
+    if (hasStatusProbe && this.connector) {
+      try {
+        const status = (await this.connector.invokePluginCapability(
+          'builtin.workbench',
+          {
+            provider_plugin_id: provider.package_id,
+            capability: 'workbench_cloud',
+            method: 'get_ai_capabilities_status',
+            arguments: {},
+            request_id: randomUUID(),
+          },
+          ['builtin.workbench'],
+        )) as {
+          web_search?: { enabled?: boolean; configured?: boolean };
+          web_read?: { enabled?: boolean; configured?: boolean };
+        } | null;
+        if (status && typeof status === 'object') {
+          const entry = billingProduct === 'web.read' ? status.web_read : status.web_search;
+          if (entry && typeof entry.enabled === 'boolean') {
+            const available = entry.enabled === true && entry.configured !== false;
+            const entryState = {
+              available,
+              ...(available ? {} : { reason: 'edge_not_configured', message: missingMessage }),
+              checkedAt: Date.now(),
+            };
+            this.enterpriseRelayStatusCache?.set(cacheKey, entryState);
+            return {
+              mode: 'enterprise_edge',
+              available: entryState.available,
+              ...(entryState.reason ? { reason: entryState.reason } : {}),
+              ...(entryState.message ? { message: entryState.message } : {}),
+            };
+          }
+        }
+      } catch {
+        // Older Edge servers without /api/v1/ai/capabilities/status gracefully fall back below
+      }
+    }
+
+    if (cached) {
+      return {
+        mode: 'enterprise_edge',
+        available: cached.available,
+        ...(cached.reason ? { reason: cached.reason } : {}),
+        ...(cached.message ? { message: cached.message } : {}),
+      };
+    }
+    return { mode: 'enterprise_edge', available: true };
   }
 
   private async invokeEnterpriseCloudMethod(
@@ -9531,10 +9732,52 @@ export class SeedRuntime {
     this.workbenchAppNames?.clear?.();
     this.workbenchSidebarBadgesByAppId?.clear?.();
     this.lastWorkbenchBadgeSyncAt = 0;
+    this.enterpriseRelayStatusCache?.clear?.();
     if (Array.isArray(this.workbenchTrayApps)) {
       this.workbenchTrayApps = [];
     }
     await this.workbenchRuntime?.setScope?.(nextScope);
+    void this.refreshCloudRelayPluginReadiness();
+  }
+
+  private pluginConnectionSignature(
+    connections: ReadonlyArray<import('@motus-ai/seed-sdk').SeedConnectionSnapshot>,
+  ): string {
+    return connections
+      .map((conn) => `${conn.plugin_id}\0${conn.id}\0${conn.state}\0${conn.error ?? ''}`)
+      .sort()
+      .join('\n');
+  }
+
+  private collectPluginConnections(): import('@motus-ai/seed-sdk').SeedConnectionSnapshot[] {
+    if (!this.pluginRuntimeConnections) return [];
+    const results: import('@motus-ai/seed-sdk').SeedConnectionSnapshot[] = [];
+    for (const [packageId, list] of this.pluginRuntimeConnections.entries()) {
+      if (!this.pluginIsAuthorized(packageId)) continue;
+      for (const item of list) results.push(item);
+    }
+    return results;
+  }
+
+  private async refreshCloudRelayPluginReadiness(): Promise<void> {
+    if (!this.nativeHost || !Array.isArray(this.runtimePlugins)) return;
+    const targets = this.runtimePlugins.filter(
+      (plugin) =>
+        plugin.runtime_kind === 'native-host' &&
+        plugin.has_service &&
+        plugin.permissions.includes('cloud.relay') &&
+        this.pluginIsAuthorized(plugin.package_id),
+    );
+    if (targets.length === 0) return;
+    await Promise.allSettled(
+      targets.map((plugin) =>
+        this.nativeHost.call(
+          plugin.package_id,
+          { type: 'service-call', method: 'status', arguments: { refresh: true } },
+          randomUUID(),
+        ),
+      ),
+    );
   }
 
   private workbenchAssistantContextId(
@@ -10948,6 +11191,16 @@ export class SeedRuntime {
       if (toolNames.length > 0) tags.push(`工具: ${toolNames.join(', ')}`);
       if (hasSignals) tags.push('首页信号源');
       if (hasPush) tags.push('可外发推送');
+      const failedConnection = this.pluginRuntimeConnections
+        ?.get(plugin.package_id)
+        ?.find((conn) => conn.state === 'failed');
+      if (failedConnection) {
+        tags.push(
+          failedConnection.error
+            ? `当前暂不可用：${failedConnection.error}`
+            : '当前暂不可用（需完成配置）',
+        );
+      }
       if (tags.length > 0) {
         items.push(`- ${name}（${tags.join(' · ')}）`);
       }

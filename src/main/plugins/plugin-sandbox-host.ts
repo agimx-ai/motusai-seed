@@ -74,6 +74,7 @@ export function requiredPermissions(service: string, argumentsValue: Record<stri
     service === 'seed.cloud.relay' ||
     service === 'seed.cloud.control' ||
     service === 'seed.cloud.models' ||
+    service === 'seed.cloud.status' ||
     ['seed.cloud.relay.stream.start', 'seed.cloud.relay.stream.next', 'seed.cloud.relay.stream.close'].includes(service)
   )
     return ['cloud.relay'];

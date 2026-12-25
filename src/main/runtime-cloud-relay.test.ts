@@ -970,4 +970,105 @@ describe('Runtime Cloud relay', () => {
     expect(results).toEqual([0, 1, 2, 3, 4, 5]);
     expect(peak).toBe(4);
   });
+
+  it('reports accurate seed.cloud.status for personal cloud vs unconfigured/configured organization Edge web search', async () => {
+    const makeRuntimePlugin = (packageId: string, permissions: string[]) => ({
+      package_id: packageId,
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions,
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: `/${packageId}`,
+      entry_path: `/${packageId}/main.js`,
+      sdk_manifest: {
+        id: packageId,
+        name: packageId,
+        description: packageId,
+        author: 'motusai',
+        version: '1.0.0',
+        minAppVersion: '0.3.28',
+      },
+    });
+    const catalog = new PluginCapabilityCatalog();
+    const webPlugin = makeRuntimePlugin('com.motusai.seed.web-search', ['cloud.relay']);
+    const edgePlugin = makeRuntimePlugin('com.motusai.seed.edge.org-1', []);
+    catalog.publish(webPlugin, [
+      {
+        id: 'web_search',
+        version: 1,
+        methods: [
+          {
+            name: 'seed_search',
+            risk: 'read',
+            annotations: {
+              'billing.settlement': 'cloud_relay',
+              'billing.relay_template': 'firecrawl_search',
+              'billing.product': 'web.search',
+            },
+          },
+        ],
+      },
+    ]);
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [
+          { name: 'ai_web_search', risk: 'read' },
+          { name: 'get_ai_capabilities_status', risk: 'read' },
+        ],
+      },
+    ]);
+
+    let enterpriseMode = false;
+    let edgeWebSearchEnabled = false;
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      runtimePlugins: [webPlugin, edgePlugin],
+      pluginCapabilityCatalog: catalog,
+      enterpriseRelayStatusCache: new Map(),
+      activeWorkbenchScopeId: () => 'org:org-1',
+      isEnterpriseCloudMode: () => enterpriseMode,
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: {
+        invokePluginCapability: vi.fn(async (_caller: string, req: { method: string }) => {
+          if (req.method === 'get_ai_capabilities_status') {
+            return {
+              web_search: { enabled: edgeWebSearchEnabled, configured: edgeWebSearchEnabled },
+              web_read: { enabled: edgeWebSearchEnabled, configured: edgeWebSearchEnabled },
+            };
+          }
+          return { payload: { success: true } };
+        }),
+      },
+    });
+    const broker = (service: string, args: Record<string, unknown>) =>
+      Reflect.get(runtime, 'invokePluginBroker').call(runtime, webPlugin.package_id, service, args);
+
+    // 1. Personal cloud mode -> available
+    await expect(
+      broker('seed.cloud.status', { capability_id: 'web_search', method: 'seed_search' }),
+    ).resolves.toMatchObject({ mode: 'personal_cloud', available: true });
+
+    // 2. Enterprise Edge mode with web_search disabled -> unavailable + edge_not_configured
+    enterpriseMode = true;
+    await expect(
+      broker('seed.cloud.status', { capability_id: 'web_search', method: 'seed_search', refresh: true }),
+    ).resolves.toMatchObject({
+      mode: 'enterprise_edge',
+      available: false,
+      reason: 'edge_not_configured',
+    });
+
+    // 3. After org admin enables web_search on Edge -> refresh returns available: true
+    edgeWebSearchEnabled = true;
+    await expect(
+      broker('seed.cloud.status', { capability_id: 'web_search', method: 'seed_search', refresh: true }),
+    ).resolves.toMatchObject({ mode: 'enterprise_edge', available: true });
+  });
 });
