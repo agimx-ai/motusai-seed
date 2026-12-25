@@ -145,9 +145,9 @@ describe('BrowserWorkModals save-playbook dialog', () => {
     const dialog = await screen.findByRole('dialog', { name: '保存代劳剧本' });
     expect(dialog).toBeTruthy();
     expect(screen.getByText('只读抓取')).toBeTruthy();
-    expect(screen.getByText('密码已脱敏隔离，回放时由你安全登录')).toBeTruthy();
+    expect(screen.getByText('不记录密码，回放时由你手动登录')).toBeTruthy();
     expect(screen.getByText('密码步骤已隐藏画面')).toBeTruthy();
-    expect(screen.getByText(/随剧本保存步骤快照图/)).toBeTruthy();
+    expect(screen.getByText(/同时保存步骤截图/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /YAML/i })).toBeNull();
 
     const nameInput = screen.getByDisplayValue('OA 审批中心 自动化流程');
@@ -173,10 +173,11 @@ describe('BrowserWorkModals save-playbook dialog', () => {
     expect(cancelRecordingMock).toHaveBeenCalledTimes(1);
   });
 
-  it('closes non-Radix browser utility modals on Escape key', async () => {
+  it('renders browser utility modals inside global SDK Dialog and closes on Escape', async () => {
     render(<BrowserWorkModals state={buildState({ modalPanel: 'import-passwords' })} />);
-    await screen.findByText('导入书签和密码');
-    fireEvent.keyDown(window, { key: 'Escape' });
+    const dialog = await screen.findByRole('dialog', { name: '导入书签和密码' });
+    expect(dialog).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(window.motusSeed.browserWorkSetModalPanel).toHaveBeenCalledWith(null);
   });
 });
