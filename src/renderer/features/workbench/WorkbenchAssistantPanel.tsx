@@ -10,8 +10,7 @@ import {
   FileText,
   History,
   Loader2,
-  Minus,
-  PanelRight,
+  Minimize2,
   Pencil,
   PictureInPicture2,
   RotateCcw,
@@ -212,6 +211,25 @@ export const COPILOT_HEADER_ICON_ONLY_THRESHOLD = 396;
 
 export type CopilotCorner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 export type CopilotDockMode = 'floating' | 'docked';
+
+function CopilotDockRightIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6" />
+      <rect x="14" y="4" width="8" height="16" rx="2" />
+    </svg>
+  );
+}
 
 function computeCopilotCornerAnchorStyle(corner: CopilotCorner, inset = COPILOT_CORNER_INSET) {
   const isLeft = corner === 'top-left' || corner === 'bottom-left';
@@ -3423,7 +3441,7 @@ export function WorkbenchAssistantPanel({
           }
           className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
-          {isDockedCopilot ? <PictureInPicture2 size={14} /> : <PanelRight size={14} />}
+          {isDockedCopilot ? <PictureInPicture2 size={14} /> : <CopilotDockRightIcon size={14} />}
         </button>
       </Tooltip>
     ) : null;
@@ -3599,7 +3617,7 @@ export function WorkbenchAssistantPanel({
                 aria-label={t('workbench.assistant.collapse', '收起')}
                 className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <Minus size={15} />
+                <Minimize2 size={14} />
               </button>
             </Tooltip>
           </div>
