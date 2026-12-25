@@ -86,6 +86,11 @@ export type BrowserOverlayBounds = {
   height: number;
 };
 
+export type BrowserPageBoundsSyncInput = BrowserOverlayBounds & {
+  viewportWidth?: number;
+  viewportHeight?: number;
+};
+
 export type BrowserTabSnapshot = {
   id: string;
   title: string;

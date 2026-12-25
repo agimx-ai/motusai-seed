@@ -1119,13 +1119,22 @@ export function registerIpc(runtime: SeedRuntime) {
     width: z.number().finite().min(0),
     height: z.number().finite().min(0),
   });
+  const browserPageBoundsSyncSchema = browserOverlayBoundsSchema.extend({
+    viewportWidth: z.number().finite().positive().optional(),
+    viewportHeight: z.number().finite().positive().optional(),
+  });
   handle(ipcChannels.browserWorkGetState, () => runtime.browserWorkGetState());
   handle(ipcChannels.browserWorkSetHostVisibility, (_event, visible) =>
     runtime.browserWorkSetHostVisibility(z.boolean().parse(visible)),
   );
-  handle(ipcChannels.browserWorkSyncPageBounds, (_event, bounds) =>
-    runtime.browserWorkSyncPageBounds(browserOverlayBoundsSchema.parse(bounds)),
-  );
+  ipcMain.on(ipcChannels.browserWorkSyncPageBounds, (event, bounds) => {
+    try {
+      assertTrustedSender(event);
+      runtime.browserWorkSyncPageBounds(browserPageBoundsSyncSchema.parse(bounds));
+    } catch {
+      // Ignore malformed or untrusted one-way bounds sync events.
+    }
+  });
   handle(ipcChannels.browserWorkSyncComposerBounds, (_event, bounds, visible) =>
     runtime.browserWorkSyncComposerBounds(
       browserOverlayBoundsSchema.parse(bounds),

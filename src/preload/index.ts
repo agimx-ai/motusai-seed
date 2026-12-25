@@ -470,7 +470,7 @@ const api: SeedApi = {
   workmateRevokeReceipt: (receiptId, reason) => ipcRenderer.invoke(ipcChannels.workmateRevokeReceipt, receiptId, reason),
   browserWorkGetState: () => ipcRenderer.invoke(ipcChannels.browserWorkGetState),
   browserWorkSetHostVisibility: (visible) => ipcRenderer.invoke(ipcChannels.browserWorkSetHostVisibility, visible),
-  browserWorkSyncPageBounds: (bounds) => ipcRenderer.invoke(ipcChannels.browserWorkSyncPageBounds, bounds),
+  browserWorkSyncPageBounds: (bounds) => ipcRenderer.send(ipcChannels.browserWorkSyncPageBounds, bounds),
   browserWorkSyncComposerBounds: (bounds, visible) =>
     ipcRenderer.invoke(ipcChannels.browserWorkSyncComposerBounds, bounds, visible),
   browserWorkSetModalOcclusion: (occluded) => ipcRenderer.invoke(ipcChannels.browserWorkSetModalOcclusion, occluded),

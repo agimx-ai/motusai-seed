@@ -2031,6 +2031,7 @@ export class SeedRuntime {
     await this.developmentStatus.start();
     if (this.store.pluginDevelopmentEnabled()) await this.startPluginDevelopment();
     nativeTheme?.on?.('updated', this.systemAppearanceChanged);
+    this.browserWorkspace.setTheme(this.pluginViewAppearance().theme);
     this.localClients = await this.store.localClients();
     this.languagePreferenceChanged(this.store.languagePreference());
     this.syncPreventSystemSleep();
@@ -5565,6 +5566,7 @@ export class SeedRuntime {
     const appearance = this.pluginViewAppearance();
     for (const host of this.pluginViewHosts.values()) host.setAppearance(appearance);
     this.meetingManager.setAppearance(appearance);
+    this.browserWorkspace.setTheme(appearance.theme);
   }
 
   private reportPluginViewFailure(id: string, error: unknown) {
@@ -13292,7 +13294,7 @@ export class SeedRuntime {
     this.browserWorkspace.setHostVisibility(visible);
   }
 
-  browserWorkSyncPageBounds(bounds: import('../shared/browser-work').BrowserOverlayBounds) {
+  browserWorkSyncPageBounds(bounds: import('../shared/browser-work').BrowserPageBoundsSyncInput) {
     this.browserWorkspace.syncPageBounds(bounds);
   }
 

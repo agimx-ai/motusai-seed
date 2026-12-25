@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Monitor, Smartphone, Tablet, X } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
 import {
@@ -23,11 +23,13 @@ export function BrowserWorkPage({
   const [state, setState] = useState<BrowserWorkStateSnapshot | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const canvasSlotRef = useRef<HTMLDivElement>(null);
+  const lastSentBoundsKeyRef = useRef<string>('');
 
   const activeTab = state?.tabs.find((t) => t.active) ?? state?.tabs[0] ?? null;
   const isDeviceMode = Boolean(
     activeTab && !activeTab.isBlank && activeTab.devicePreset !== 'desktop',
   );
+  const hasSavePrompt = Boolean(state?.pendingSavePrompt);
   const deviceLayout = useMemo(
     () =>
       isDeviceMode && activeTab
@@ -36,22 +38,35 @@ export function BrowserWorkPage({
     [activeTab, isDeviceMode, stageSize.height, stageSize.width],
   );
 
-  const syncBounds = useCallback(() => {
-    const el = canvasSlotRef.current;
-    if (!el || !active) return;
-    const rect = el.getBoundingClientRect();
-    setStageSize((prev) =>
-      prev.width === Math.round(rect.width) && prev.height === Math.round(rect.height)
-        ? prev
-        : { width: Math.round(rect.width), height: Math.round(rect.height) },
-    );
-    void window.motusSeed.browserWorkSyncPageBounds({
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-    });
-  }, [active]);
+  const syncBounds = useCallback(
+    (force = false) => {
+      const el = canvasSlotRef.current;
+      if (!el || !active) return;
+      const rect = el.getBoundingClientRect();
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      if (isDeviceMode) {
+        setStageSize((prev) =>
+          prev.width === Math.round(rect.width) && prev.height === Math.round(rect.height)
+            ? prev
+            : { width: Math.round(rect.width), height: Math.round(rect.height) },
+        );
+      }
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const key = `${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}:${Math.round(viewportWidth)}:${Math.round(viewportHeight)}`;
+      if (!force && lastSentBoundsKeyRef.current === key) return;
+      lastSentBoundsKeyRef.current = key;
+      window.motusSeed.browserWorkSyncPageBounds({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        viewportWidth,
+        viewportHeight,
+      });
+    },
+    [active, isDeviceMode],
+  );
 
   useEffect(() => {
     void window.motusSeed.browserWorkGetState().then(setState).catch(() => undefined);
@@ -69,14 +84,17 @@ export function BrowserWorkPage({
     return () => unsub();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void window.motusSeed.browserWorkSetHostVisibility(active);
-    if (active) {
-      const raf = requestAnimationFrame(() => syncBounds());
-      return () => cancelAnimationFrame(raf);
-    }
-    return undefined;
-  }, [active, headerContainer, isDeviceMode, syncBounds]);
+  }, [active]);
+
+  useLayoutEffect(() => {
+    lastSentBoundsKeyRef.current = '';
+    if (!active) return undefined;
+    syncBounds(true);
+    const raf = requestAnimationFrame(() => syncBounds());
+    return () => cancelAnimationFrame(raf);
+  }, [active, headerContainer, isDeviceMode, activeTab?.isBlank, hasSavePrompt, syncBounds]);
 
   useEffect(() => {
     void window.motusSeed.browserWorkSetModalOcclusion(modalOccluded);
@@ -85,12 +103,13 @@ export function BrowserWorkPage({
   useEffect(() => {
     const el = canvasSlotRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => syncBounds());
+    const handleSync = () => syncBounds();
+    const ro = new ResizeObserver(handleSync);
     ro.observe(el);
-    window.addEventListener('resize', syncBounds);
+    window.addEventListener('resize', handleSync);
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', syncBounds);
+      window.removeEventListener('resize', handleSync);
     };
   }, [syncBounds]);
 

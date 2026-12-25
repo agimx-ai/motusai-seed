@@ -32,6 +32,7 @@ import {
   BrowserOmniboxState,
   BrowserOmniboxSuggestion,
   BrowserOverlayBounds,
+  BrowserPageBoundsSyncInput,
   BrowserPlaybook,
   BrowserPlaybookHealProposal,
   BrowserPlaybookHealStepChange,
@@ -89,6 +90,18 @@ const BACKGROUND_FALLBACK_BOUNDS: BrowserOverlayBounds = {
   height: 800,
 };
 const DUPLICATE_TAB_WINDOW_MS = 5_000;
+const POPOVER_IDLE_PRESIZE_DEBOUNCE_MS = 180;
+const GUEST_TAB_BACKGROUND_COLOR: Record<'light' | 'dark', string> = {
+  light: '#ffffff',
+  dark: '#070708',
+};
+
+type BrowserPageInsets = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
 
 type PendingSaveSecret = {
   id: string;
@@ -176,9 +189,16 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   private hostVisible = false;
   private modalOccluded = false;
   private pageBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 0, height: 0 };
+  private pageInsets: BrowserPageInsets | null = null;
   private composerBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 620, height: 76 };
   private popoverBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 260, height: 360 };
   private pagePlaceholderDataUrl: string | null = null;
+  private resolvedTheme: 'light' | 'dark' = 'light';
+  private boundWindow: BrowserWindow | null = null;
+  private popoverIdlePreSizeTimer: NodeJS.Timeout | null = null;
+  private readonly appliedViewBounds = new WeakMap<WebContentsView, BrowserOverlayBounds>();
+  private readonly appliedViewVisible = new WeakMap<WebContentsView, boolean>();
+  private readonly appliedBgThrottling = new WeakMap<Electron.WebContents, boolean>();
 
   private mode: BrowserWorkMode = 'idle';
   private glowWaveSeq = 0;
@@ -259,6 +279,160 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.vault = new BrowserVaultStore(join(this.storageBaseRoot, this.partitionScope));
     this.playbookStore = new BrowserPlaybookStore(join(this.storageBaseRoot, this.partitionScope));
     this.composer.visible = true;
+    this.ensureWindowListenersBound(this.getMainWindow());
+  }
+
+  setTheme(theme: 'light' | 'dark'): void {
+    if (this.resolvedTheme === theme) return;
+    this.resolvedTheme = theme;
+    for (const tab of this.tabs.values()) {
+      this.applyTabBackgroundColor(tab.view);
+    }
+  }
+
+  private applyTabBackgroundColor(view: WebContentsView): void {
+    if (typeof view.setBackgroundColor === 'function') {
+      view.setBackgroundColor(GUEST_TAB_BACKGROUND_COLOR[this.resolvedTheme]);
+    }
+  }
+
+  private boundsEqual(a: BrowserOverlayBounds | undefined, b: BrowserOverlayBounds): boolean {
+    return Boolean(a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+  }
+
+  private applyViewBounds(view: WebContentsView, raw: BrowserOverlayBounds): boolean {
+    const rounded = this.roundBounds(raw);
+    if (this.boundsEqual(this.appliedViewBounds.get(view), rounded)) {
+      return false;
+    }
+    view.setBounds(rounded);
+    this.appliedViewBounds.set(view, rounded);
+    return true;
+  }
+
+  private applyViewVisible(view: WebContentsView, visible: boolean): boolean {
+    if (this.appliedViewVisible.get(view) === visible) {
+      return false;
+    }
+    view.setVisible(visible);
+    this.appliedViewVisible.set(view, visible);
+    return true;
+  }
+
+  private clearPopoverIdlePreSizeTimer(): void {
+    if (this.popoverIdlePreSizeTimer) {
+      clearTimeout(this.popoverIdlePreSizeTimer);
+      this.popoverIdlePreSizeTimer = null;
+    }
+  }
+
+  private preSizeIdlePopoverView(win: BrowserWindow): void {
+    if (!this.popoverView || !this.hostVisible || this.popover !== null) return;
+    // Keep popoverView pre-sized to the top-header popover area so opening a LiquidGlass
+    // popover never triggers a frame-1 horizontal width jump.
+    const full = this.getFullContentBounds(win);
+    const idleOffsetX = this.computeTopHeaderOffsetX(win);
+    const idleOffsetY = Math.min(this.lastTopHeaderOffsetY, Math.max(0, full.height - 120));
+    this.applyViewBounds(this.popoverView, {
+      x: idleOffsetX,
+      y: idleOffsetY,
+      width: Math.max(280, full.width - idleOffsetX),
+      height: Math.max(120, full.height - idleOffsetY),
+    });
+  }
+
+  private scheduleIdlePopoverPreSize(): void {
+    this.clearPopoverIdlePreSizeTimer();
+    this.popoverIdlePreSizeTimer = setTimeout(() => {
+      this.popoverIdlePreSizeTimer = null;
+      const win = this.getMainWindow();
+      if (!win || win.isDestroyed() || !this.hostVisible || this.popover !== null) return;
+      this.preSizeIdlePopoverView(win);
+    }, POPOVER_IDLE_PRESIZE_DEBOUNCE_MS);
+  }
+
+  private getWindowContentSize(win: BrowserWindow): { width: number; height: number } {
+    const contentViewBounds =
+      typeof win.contentView?.getBounds === 'function' ? win.contentView.getBounds() : null;
+    if (contentViewBounds && contentViewBounds.width > 0 && contentViewBounds.height > 0) {
+      return { width: contentViewBounds.width, height: contentViewBounds.height };
+    }
+    const content = win.getContentBounds();
+    return {
+      width: Math.max(0, content.width),
+      height: Math.max(0, content.height),
+    };
+  }
+
+  private recomputePageBoundsFromInsets(win: BrowserWindow | null): boolean {
+    if (!win || win.isDestroyed() || !this.pageInsets) return false;
+    const content = this.getWindowContentSize(win);
+    if (content.width <= 10 || content.height <= 10) return false;
+    const next = this.roundBounds({
+      x: this.pageInsets.left,
+      y: this.pageInsets.top,
+      width: Math.max(0, content.width - this.pageInsets.left - this.pageInsets.right),
+      height: Math.max(0, content.height - this.pageInsets.top - this.pageInsets.bottom),
+    });
+    if (this.boundsEqual(this.pageBounds, next)) return false;
+    this.pageBounds = next;
+    return true;
+  }
+
+  private readonly handleWindowBoundsChanged = (): void => {
+    if (!this.hostVisible) return;
+    const win = this.getMainWindow();
+    if (!win || win.isDestroyed()) return;
+    const changed = this.recomputePageBoundsFromInsets(win);
+    if (!changed && this.popover === null) return;
+    this.syncZOrderAndVisibility({ deferHiddenPopoverResize: true });
+    if (this.popover === null) {
+      this.scheduleIdlePopoverPreSize();
+    }
+  };
+
+  private readonly handleWindowResizedSettled = (): void => {
+    if (!this.hostVisible) return;
+    const win = this.getMainWindow();
+    if (!win || win.isDestroyed()) return;
+    this.recomputePageBoundsFromInsets(win);
+    this.syncZOrderAndVisibility({ deferHiddenPopoverResize: false });
+  };
+
+  private readonly handleBoundWindowClosed = (): void => {
+    this.detachWindowListeners();
+  };
+
+  private detachWindowListeners(): void {
+    const win = this.boundWindow;
+    this.boundWindow = null;
+    if (!win || win.isDestroyed()) return;
+    win.contentView?.off?.('bounds-changed', this.handleWindowBoundsChanged);
+    win.off?.('resize', this.handleWindowBoundsChanged);
+    win.off?.('maximize', this.handleWindowBoundsChanged);
+    win.off?.('unmaximize', this.handleWindowBoundsChanged);
+    win.off?.('enter-full-screen', this.handleWindowBoundsChanged);
+    win.off?.('leave-full-screen', this.handleWindowBoundsChanged);
+    win.off?.('resized', this.handleWindowResizedSettled);
+    win.off?.('closed', this.handleBoundWindowClosed);
+  }
+
+  private ensureWindowListenersBound(win: BrowserWindow | null): void {
+    if (!win || win.isDestroyed()) {
+      this.detachWindowListeners();
+      return;
+    }
+    if (this.boundWindow === win) return;
+    this.detachWindowListeners();
+    this.boundWindow = win;
+    win.contentView?.on?.('bounds-changed', this.handleWindowBoundsChanged);
+    win.on?.('resize', this.handleWindowBoundsChanged);
+    win.on?.('maximize', this.handleWindowBoundsChanged);
+    win.on?.('unmaximize', this.handleWindowBoundsChanged);
+    win.on?.('enter-full-screen', this.handleWindowBoundsChanged);
+    win.on?.('leave-full-screen', this.handleWindowBoundsChanged);
+    win.on?.('resized', this.handleWindowResizedSettled);
+    win.once?.('closed', this.handleBoundWindowClosed);
   }
 
   setScope(scopeKey: string): void {
@@ -387,9 +561,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     });
     view.setBackgroundColor('#00000000');
     if (initialBounds) {
-      view.setBounds(this.roundBounds(initialBounds));
+      this.applyViewBounds(view, initialBounds);
     }
-    view.setVisible(false);
+    this.applyViewVisible(view, false);
     view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     void view.webContents.loadURL(this.getOverlayPageUrl(hashRoute));
     return view;
@@ -426,9 +600,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     win.contentView.addChildView(child);
   }
 
-  private syncZOrderAndVisibility(): void {
+  private syncZOrderAndVisibility(options?: { deferHiddenPopoverResize?: boolean }): void {
     const win = this.getMainWindow();
     if (!win || win.isDestroyed()) return;
+    this.ensureWindowListenersBound(win);
 
     const activeTab = this.getActiveTab();
     const shouldShowPage =
@@ -449,8 +624,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           attachedNewPage = true;
         }
         const tabBounds = this.computeTabViewBounds(tab.devicePreset);
-        tab.view.setBounds(tabBounds);
-        tab.view.setVisible(true);
+        this.applyViewBounds(tab.view, tabBounds);
+        this.applyViewVisible(tab.view, true);
         if (tab.devicePreset !== 'desktop') {
           this.syncDeviceEmulationScale(tab);
         } else if (tab.backgroundViewportEmulated) {
@@ -460,7 +635,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           }
         }
       } else {
-        tab.view.setVisible(false);
+        this.applyViewVisible(tab.view, false);
       }
     }
 
@@ -484,10 +659,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.pageBounds.width > 200 &&
         this.pageBounds.height > 120;
       if (showComposer) {
-        this.composerView.setBounds(this.computeClampedComposerBounds());
-        this.composerView.setVisible(true);
+        this.applyViewBounds(this.composerView, this.computeClampedComposerBounds());
+        this.applyViewVisible(this.composerView, true);
       } else {
-        this.composerView.setVisible(false);
+        this.applyViewVisible(this.composerView, false);
       }
     }
 
@@ -497,43 +672,33 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       }
       const showPopover = this.hostVisible && !this.modalOccluded && !this.modalPanel && this.popover !== null;
       if (showPopover) {
+        this.clearPopoverIdlePreSizeTimer();
         if (this.popover === 'find' || this.popover === 'omnibox') {
-          this.popoverView.setBounds(this.roundBounds(this.popoverBounds));
+          this.applyViewBounds(this.popoverView, this.popoverBounds);
         } else {
           const offsetX = this.computePopoverViewportOffsetX(win);
           const offsetY = this.computePopoverViewportOffsetY(win);
           const full = this.getFullContentBounds(win);
-          this.popoverView.setBounds(
-            this.roundBounds({
-              x: offsetX,
-              y: offsetY,
-              width: Math.max(280, full.width - offsetX),
-              height: Math.max(120, full.height - offsetY),
-            }),
-          );
+          this.applyViewBounds(this.popoverView, {
+            x: offsetX,
+            y: offsetY,
+            width: Math.max(280, full.width - offsetX),
+            height: Math.max(120, full.height - offsetY),
+          });
         }
-        this.popoverView.setVisible(true);
+        this.applyViewVisible(this.popoverView, true);
       } else {
         this.clearPopoverCloseTimer();
         this.popoverClosing = false;
-        if (this.hostVisible) {
-          // Keep popoverView pre-sized to the top-header popover area so opening a LiquidGlass
-          // popover never triggers a frame-1 horizontal width jump.
-          const full = this.getFullContentBounds(win);
-          const idleOffsetX = this.computeTopHeaderOffsetX(win);
-          const idleOffsetY = Math.min(this.lastTopHeaderOffsetY, Math.max(0, full.height - 120));
-          this.popoverView.setBounds(
-            this.roundBounds({
-              x: idleOffsetX,
-              y: idleOffsetY,
-              width: Math.max(280, full.width - idleOffsetX),
-              height: Math.max(120, full.height - idleOffsetY),
-            }),
-          );
+        if (this.hostVisible && !options?.deferHiddenPopoverResize) {
+          this.clearPopoverIdlePreSizeTimer();
+          this.preSizeIdlePopoverView(win);
         }
-        this.popoverView.setVisible(false);
+        this.applyViewVisible(this.popoverView, false);
       }
     }
+
+    this.syncBackgroundThrottling();
   }
 
   private isTopHeaderPopover(kind: BrowserPopoverKind): boolean {
@@ -571,7 +736,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   private computeTopHeaderOffsetX(win: BrowserWindow | null): number {
     if (!win || win.isDestroyed()) return 0;
-    const content = win.getContentBounds();
+    const content = this.getWindowContentSize(win);
     if (this.pageBounds.width <= 200 || this.pageBounds.x <= 0) return 0;
     return Math.max(0, Math.min(Math.round(this.pageBounds.x), Math.max(0, content.width - 360)));
   }
@@ -585,7 +750,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (!this.isTopHeaderPopover(this.popover) || !this.popoverAnchor || !win || win.isDestroyed()) {
       return 0;
     }
-    const content = win.getContentBounds();
+    const content = this.getWindowContentSize(win);
     const offsetY = Math.max(
       0,
       Math.min(
@@ -598,7 +763,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   private getFullContentBounds(win: BrowserWindow): BrowserOverlayBounds {
-    const content = win.getContentBounds();
+    const content = this.getWindowContentSize(win);
     return {
       x: 0,
       y: 0,
@@ -721,7 +886,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         webSecurity: true,
       },
     });
-    view.setVisible(false);
+    this.applyTabBackgroundColor(view);
+    this.applyViewVisible(view, false);
 
     const id = `tab_${randomUUID().slice(0, 10)}`;
     const hasUrl = Boolean(rawUrl?.trim() && rawUrl.trim() !== 'about:blank');
@@ -748,6 +914,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const keepAwake = this.activeCapabilityOps > 0 || this.agentActivity.status === 'running';
     if (typeof wc.setBackgroundThrottling === 'function') {
       wc.setBackgroundThrottling(!keepAwake);
+      this.appliedBgThrottling.set(wc, !keepAwake);
     }
     wc.setWindowOpenHandler(({ url: nextUrl }) => {
       if (nextUrl && (nextUrl.startsWith('http://') || nextUrl.startsWith('https://'))) {
@@ -1198,8 +1365,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   setHostVisibility(visible: boolean): void {
     this.hostVisible = visible;
-    if (visible) this.ensureInitialTab();
-    if (!visible) {
+    const win = this.getMainWindow();
+    if (visible) {
+      this.ensureWindowListenersBound(win);
+      this.ensureInitialTab();
+      this.recomputePageBoundsFromInsets(win);
+    } else {
+      this.clearPopoverIdlePreSizeTimer();
       this.popover = null;
       this.popoverAnchor = null;
       this.omnibox = null;
@@ -1218,9 +1390,70 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.emitState();
   }
 
-  syncPageBounds(bounds: BrowserOverlayBounds): void {
-    this.pageBounds = bounds;
-    this.syncZOrderAndVisibility();
+  syncPageBounds(bounds: BrowserPageBoundsSyncInput): void {
+    const win = this.getMainWindow();
+    this.ensureWindowListenersBound(win);
+
+    const hasViewport =
+      typeof bounds.viewportWidth === 'number' &&
+      Number.isFinite(bounds.viewportWidth) &&
+      bounds.viewportWidth > 10 &&
+      typeof bounds.viewportHeight === 'number' &&
+      Number.isFinite(bounds.viewportHeight) &&
+      bounds.viewportHeight > 10;
+
+    if (bounds.width > 10 && bounds.height > 10) {
+      if (hasViewport) {
+        this.pageInsets = {
+          left: Math.max(0, bounds.x),
+          top: Math.max(0, bounds.y),
+          right: Math.max(0, bounds.viewportWidth! - (bounds.x + bounds.width)),
+          bottom: Math.max(0, bounds.viewportHeight! - (bounds.y + bounds.height)),
+        };
+      } else if (win && !win.isDestroyed()) {
+        const content = this.getWindowContentSize(win);
+        if (
+          content.width > 10 &&
+          content.height > 10 &&
+          bounds.x + bounds.width <= content.width + 2 &&
+          bounds.y + bounds.height <= content.height + 2
+        ) {
+          this.pageInsets = {
+            left: Math.max(0, bounds.x),
+            top: Math.max(0, bounds.y),
+            right: Math.max(0, content.width - (bounds.x + bounds.width)),
+            bottom: Math.max(0, content.height - (bounds.y + bounds.height)),
+          };
+        }
+      }
+    }
+
+    let nextBounds: BrowserOverlayBounds;
+    if (this.pageInsets && win && !win.isDestroyed()) {
+      const content = this.getWindowContentSize(win);
+      if (content.width > 10 && content.height > 10) {
+        nextBounds = this.roundBounds({
+          x: this.pageInsets.left,
+          y: this.pageInsets.top,
+          width: Math.max(0, content.width - this.pageInsets.left - this.pageInsets.right),
+          height: Math.max(0, content.height - this.pageInsets.top - this.pageInsets.bottom),
+        });
+      } else {
+        nextBounds = this.roundBounds(bounds);
+      }
+    } else {
+      nextBounds = this.roundBounds(bounds);
+    }
+
+    if (this.boundsEqual(this.pageBounds, nextBounds)) {
+      return;
+    }
+
+    this.pageBounds = nextBounds;
+    this.syncZOrderAndVisibility({ deferHiddenPopoverResize: true });
+    if (this.popover === null && this.hostVisible) {
+      this.scheduleIdlePopoverPreSize();
+    }
   }
 
   syncComposerBounds(bounds: BrowserOverlayBounds, visible?: boolean): void {
@@ -1341,7 +1574,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.popoverBounds = this.clampPopoverBounds(anchorBounds);
       } else {
         const win = this.getMainWindow();
-        const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+        const content = win && !win.isDestroyed() ? this.getWindowContentSize(win) : { width: 1280, height: 800 };
         this.popoverBounds = this.clampPopoverBounds({
           x: Math.max(16, content.width - 360),
           y: 88,
@@ -1415,7 +1648,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (input.anchorBounds) {
       this.popoverAnchor = this.roundBounds(input.anchorBounds);
       const win = this.getMainWindow();
-      const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+      const content = win && !win.isDestroyed() ? this.getWindowContentSize(win) : { width: 1280, height: 800 };
       const padX = 16;
       const padTop = 4;
       const padBottom = 24;
@@ -1436,7 +1669,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   private clampPopoverBounds(desired: BrowserOverlayBounds): BrowserOverlayBounds {
     const win = this.getMainWindow();
-    const content = win && !win.isDestroyed() ? win.getContentBounds() : { width: 1280, height: 800 };
+    const content = win && !win.isDestroyed() ? this.getWindowContentSize(win) : { width: 1280, height: 800 };
     const width = Math.min(desired.width, Math.max(200, content.width - 8));
     const height = Math.min(desired.height, Math.max(120, content.height - 24));
     const x = Math.max(4, Math.min(content.width - width - 4, desired.x));
@@ -2550,12 +2783,18 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   private syncBackgroundThrottling(): void {
-    const keepAwake = this.activeCapabilityOps > 0 || this.agentActivity.status === 'running';
+    const keepAllAwake = this.activeCapabilityOps > 0 || this.agentActivity.status === 'running';
+    const activeTab = this.getActiveTab();
+    const foregroundVisible =
+      this.hostVisible && !this.modalOccluded && !this.modalPanel && Boolean(activeTab) && !activeTab!.isBlank;
     for (const tab of this.tabs.values()) {
-      if (tab.view.webContents.isDestroyed()) continue;
-      if (typeof tab.view.webContents.setBackgroundThrottling === 'function') {
-        tab.view.webContents.setBackgroundThrottling(!keepAwake);
-      }
+      const wc = tab.view.webContents;
+      if (wc.isDestroyed()) continue;
+      if (typeof wc.setBackgroundThrottling !== 'function') continue;
+      const shouldThrottle = !(keepAllAwake || (foregroundVisible && tab.id === activeTab?.id));
+      if (this.appliedBgThrottling.get(wc) === shouldThrottle) continue;
+      wc.setBackgroundThrottling(shouldThrottle);
+      this.appliedBgThrottling.set(wc, shouldThrottle);
     }
   }
 
@@ -2589,11 +2828,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.pageBounds.width > 10 && this.pageBounds.height > 10
           ? this.roundBounds(this.pageBounds)
           : BACKGROUND_FALLBACK_BOUNDS;
-      tab.view.setBounds(effectiveBounds);
+      this.applyViewBounds(tab.view, effectiveBounds);
       const isHidden =
         !this.hostVisible || tab.id !== this.activeTabId || this.modalOccluded || Boolean(this.modalPanel) || tab.isBlank;
       if (isHidden) {
-        tab.view.setVisible(false);
+        this.applyViewVisible(tab.view, false);
       }
     }
     if (tab.pendingLoadUrl) {
@@ -2604,6 +2843,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
     if (typeof tab.view.webContents.setBackgroundThrottling === 'function') {
       tab.view.webContents.setBackgroundThrottling(false);
+      this.appliedBgThrottling.set(tab.view.webContents, false);
     }
   }
 
@@ -3226,6 +3466,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   dispose(): void {
     this.persistSessionTabsNow();
     this.clearPopoverCloseTimer();
+    this.clearPopoverIdlePreSizeTimer();
+    this.detachWindowListeners();
     if (this.handoverWaiter) {
       clearTimeout(this.handoverWaiter.timer);
       this.handoverWaiter = null;

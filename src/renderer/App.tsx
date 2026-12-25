@@ -859,16 +859,21 @@ export default function App() {
     />
   );
 
+  // Disable sidebar CSS transition while dragging, under reduced motion, or when native
+  // WebContentsView-backed Delegate (`browser-work`) is active so native view bounds never
+  // lag behind a 240ms renderer CSS animation.
+  const disableSidebarTransition = resizingSidebar || reducedMotion || view === 'browser-work';
+
   return (
     <>
       <div
         className={`seed-app-shell relative grid h-full text-foreground ${resizingSidebar ? 'select-none' : ''}`}
+        data-sidebar-transition={disableSidebarTransition ? 'instant' : undefined}
         style={{
           gridTemplateColumns: sidebarCollapsed ? '0px minmax(0,1fr)' : `${sidebarWidth}px minmax(0,1fr)`,
-          transition:
-            resizingSidebar || reducedMotion
-              ? 'none'
-              : 'grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: disableSidebarTransition
+            ? 'none'
+            : 'grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         <WindowChrome
@@ -888,7 +893,7 @@ export default function App() {
         />
         <Sidebar
           collapsed={sidebarCollapsed}
-          resizing={resizingSidebar}
+          resizing={resizingSidebar || view === 'browser-work'}
           width={sidebarWidth}
           view={view}
           selectedNavigationKey={pluginRoute?.key}
@@ -938,10 +943,9 @@ export default function App() {
         <section
           className={`seed-page-frame col-start-2 grid min-h-0 min-w-0 ${isWindows ? 'grid-rows-[minmax(0,1fr)]' : 'grid-rows-[44px_minmax(0,1fr)]'} pr-2 pb-2 ${sidebarCollapsed ? 'pl-2' : 'pl-0'}`}
           style={{
-            transition:
-              resizingSidebar || reducedMotion
-                ? 'none'
-                : 'padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: disableSidebarTransition
+              ? 'none'
+              : 'padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
           {!isWindows && appHeader}

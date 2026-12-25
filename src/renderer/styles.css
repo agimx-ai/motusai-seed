@@ -507,6 +507,10 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
     padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.seed-app-shell[data-sidebar-transition='instant'] .seed-app-header {
+  transition: none;
+}
+
 .seed-app-header--mac {
   -webkit-app-region: drag;
 }
