@@ -143,7 +143,13 @@ export class BrowserAnnotationOverlay {
     return contextId;
   }
 
-  invalidate(webContents: WebContents): void {
+  isInjected(webContents: WebContents | null | undefined): boolean {
+    if (!webContents || webContents.isDestroyed()) return false;
+    return this.contextIds.has(webContents);
+  }
+
+  invalidate(webContents: WebContents | null | undefined): void {
+    if (!webContents) return;
     this.contextIds.delete(webContents);
   }
 
@@ -152,7 +158,7 @@ export class BrowserAnnotationOverlay {
     state: OverlaySyncState,
     onEvent: (event: OverlayHostEvent) => void,
   ): Promise<void> {
-    if (webContents.isDestroyed()) return;
+    if (!webContents || webContents.isDestroyed()) return;
     const url = webContents.getURL();
     if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) return;
     try {
@@ -172,7 +178,7 @@ export class BrowserAnnotationOverlay {
     annotationId: string,
     onEvent: (event: OverlayHostEvent) => void,
   ): Promise<{ rect?: { x: number; y: number; width: number; height: number }; anchor?: { x: number; y: number } } | null> {
-    if (webContents.isDestroyed()) return null;
+    if (!webContents || webContents.isDestroyed()) return null;
     try {
       const contextId = await this.ensureInjected(webContents, onEvent);
       return await this.cdp.evaluateJson<{
@@ -193,6 +199,7 @@ export class BrowserAnnotationOverlay {
     refs: ReadonlyMap<string, CachedRefTarget>,
     onEvent: (event: OverlayHostEvent) => void,
   ): Promise<void> {
+    if (!webContents || webContents.isDestroyed()) return;
     const items = Array.from(refs.values())
       .filter((item) => item.rect)
       .slice(0, 80)
@@ -210,6 +217,7 @@ export class BrowserAnnotationOverlay {
   }
 
   async clearTempRefBadges(webContents: WebContents): Promise<void> {
+    if (!webContents || webContents.isDestroyed()) return;
     const contextId = this.contextIds.get(webContents);
     if (contextId === undefined) return;
     await this.cdp

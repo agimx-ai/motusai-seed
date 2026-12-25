@@ -17,6 +17,7 @@ export type BrowserNetworkFailureEntry = {
 
 type AttachedState = {
   attached: boolean;
+  listenersBound: boolean;
   consoleLogs: BrowserConsoleLogEntry[];
   networkFailures: BrowserNetworkFailureEntry[];
   pendingRequests: Map<string, { url: string; method: string }>;
@@ -71,6 +72,7 @@ export class CdpEngine {
     if (!state) {
       state = {
         attached: false,
+        listenersBound: false,
         consoleLogs: [],
         networkFailures: [],
         pendingRequests: new Map(),
@@ -81,8 +83,30 @@ export class CdpEngine {
     return state;
   }
 
+  isAttached(webContents: WebContents | null | undefined): boolean {
+    if (!webContents || webContents.isDestroyed()) return false;
+    return Boolean(this.states.get(webContents)?.attached && webContents.debugger.isAttached());
+  }
+
+  detach(webContents: WebContents | null | undefined): void {
+    if (!webContents) return;
+    const state = this.states.get(webContents);
+    if (state) {
+      state.attached = false;
+      state.bindingHandlers.clear();
+      state.pendingRequests.clear();
+    }
+    if (!webContents.isDestroyed() && webContents.debugger.isAttached()) {
+      try {
+        webContents.debugger.detach();
+      } catch {
+        // Ignore if debugger was already detached or destroyed.
+      }
+    }
+  }
+
   async ensureAttached(webContents: WebContents): Promise<void> {
-    if (webContents.isDestroyed()) {
+    if (!webContents || webContents.isDestroyed()) {
       throw new Error('目标浏览器标签页已关闭。');
     }
     const state = this.getOrInitState(webContents);
@@ -92,13 +116,22 @@ export class CdpEngine {
       webContents.debugger.attach('1.3');
     }
 
-    if (!state.attached) {
-      state.attached = true;
+    state.attached = true;
+    if (!state.listenersBound) {
+      state.listenersBound = true;
       webContents.debugger.on('detach', () => {
         state.attached = false;
       });
       webContents.debugger.on('message', (_event, method, params) => {
         this.handleDebuggerMessage(state, method, params as Record<string, unknown>);
+      });
+      webContents.on('console-message', (event) => {
+        const level = typeof event?.level === 'string' ? event.level : '';
+        if (level !== 'error' && level !== 'warning') return;
+        const text = typeof event?.message === 'string' ? event.message.slice(0, 600) : '';
+        if (!text) return;
+        state.consoleLogs.push({ level, text, at: new Date().toISOString() });
+        if (state.consoleLogs.length > MAX_LOG_ENTRIES) state.consoleLogs.shift();
       });
       webContents.once('destroyed', () => {
         state.attached = false;
@@ -107,10 +140,14 @@ export class CdpEngine {
       });
     }
 
+    // Intentionally omit `Runtime.enable`: all CDP operations we use (`Runtime.evaluate`,
+    // `Runtime.callFunctionOn`, `Runtime.addBinding` / `Runtime.bindingCalled`,
+    // `Page.createIsolatedWorld`, `DOM.*`, `Accessibility.*`, `Input.*`) work without
+    // enabling the DevTools Console object-preview pipeline, while avoiding eager console
+    // argument serialization overhead and sites misidentifying a live DevTools Console.
     await Promise.allSettled([
       webContents.debugger.sendCommand('Page.enable'),
       webContents.debugger.sendCommand('DOM.enable'),
-      webContents.debugger.sendCommand('Runtime.enable'),
       webContents.debugger.sendCommand('Accessibility.enable'),
       webContents.debugger.sendCommand('Network.enable'),
     ]);
@@ -379,7 +416,7 @@ export class CdpEngine {
   }
 
   async ensureLogicalViewport(webContents: WebContents, width = 1280, height = 800): Promise<boolean> {
-    if (webContents.isDestroyed()) return false;
+    if (!webContents || webContents.isDestroyed()) return false;
     await this.ensureAttached(webContents);
     const dims = await this.evaluateJson<{ w: number; h: number }>(
       webContents,
@@ -402,7 +439,7 @@ export class CdpEngine {
   }
 
   async clearLogicalViewport(webContents: WebContents): Promise<void> {
-    if (webContents.isDestroyed()) return;
+    if (!webContents || webContents.isDestroyed() || !this.isAttached(webContents)) return;
     await this.sendCommand(webContents, 'Emulation.clearDeviceMetricsOverride').catch(() => undefined);
   }
 

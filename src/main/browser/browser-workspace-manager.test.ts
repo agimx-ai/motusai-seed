@@ -10,6 +10,7 @@ const { MockWebContentsView, createdViews } = vi.hoisted(() => {
 
   class HoistedMockWebContents extends EE {
     private destroyed = false;
+    private debuggerAttached = false;
     private url = 'about:blank';
     setBackgroundThrottling = vi.fn();
     setWindowOpenHandler = vi.fn();
@@ -18,6 +19,9 @@ const { MockWebContentsView, createdViews } = vi.hoisted(() => {
     });
     send = vi.fn();
     focus = vi.fn();
+    reload = vi.fn();
+    stop = vi.fn();
+    stopFindInPage = vi.fn();
     close = vi.fn(() => {
       this.destroyed = true;
     });
@@ -27,19 +31,39 @@ const { MockWebContentsView, createdViews } = vi.hoisted(() => {
     navigationHistory = {
       canGoBack: () => false,
       canGoForward: () => false,
+      goBack: vi.fn(),
+      goForward: vi.fn(),
     };
     debugger = {
-      isAttached: () => false,
-      attach: vi.fn(),
-      detach: vi.fn(),
-      sendCommand: vi.fn(async () => ({})),
+      isAttached: () => this.debuggerAttached,
+      attach: vi.fn(() => {
+        this.debuggerAttached = true;
+      }),
+      detach: vi.fn(() => {
+        this.debuggerAttached = false;
+      }),
+      sendCommand: vi.fn(async (method: string) => {
+        if (method === 'Page.getFrameTree') {
+          return { frameTree: { frame: { id: 'frame-main' } } };
+        }
+        if (method === 'Page.createIsolatedWorld') {
+          return { executionContextId: 42 };
+        }
+        return { result: { value: true } };
+      }),
       on: vi.fn(),
       off: vi.fn(),
     };
+
+    markDestroyedExternally() {
+      this.destroyed = true;
+      this.debuggerAttached = false;
+    }
   }
 
   class HoistedMockWebContentsView extends EE {
-    readonly webContents = new HoistedMockWebContents();
+    webContents: HoistedMockWebContents | undefined = new HoistedMockWebContents();
+    destroyedView = false;
     private bounds = { x: 0, y: 0, width: 0, height: 0 };
     private visible = true;
     backgroundColor = '';
@@ -59,6 +83,20 @@ const { MockWebContentsView, createdViews } = vi.hoisted(() => {
       super();
       views.push(this);
     }
+
+    simulateGuestWindowClose(parentContentView?: { children: HoistedMockWebContentsView[] }) {
+      const wc = this.webContents;
+      this.destroyedView = true;
+      this.webContents = undefined;
+      if (parentContentView) {
+        const idx = parentContentView.children.indexOf(this);
+        if (idx >= 0) parentContentView.children.splice(idx, 1);
+      }
+      if (wc) {
+        wc.markDestroyedExternally();
+        wc.emit('destroyed');
+      }
+    }
   }
 
   return { MockWebContentsView: HoistedMockWebContentsView, createdViews: views };
@@ -75,6 +113,9 @@ class MockContentView extends EventEmitter {
     this.bounds = { x: 0, y: 0, width, height };
   }
   addChildView = vi.fn((child: MockWebContentsViewInstance, index?: number) => {
+    if (child.destroyedView) {
+      throw new Error("Can't add a destroyed child view to a parent view");
+    }
     const existingIdx = this.children.indexOf(child);
     if (existingIdx >= 0) this.children.splice(existingIdx, 1);
     if (typeof index === 'number') {
@@ -154,6 +195,31 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
     while (tempDirs.length > 0) {
       rmSync(tempDirs.pop()!, { recursive: true, force: true });
     }
+  });
+
+  it('finishes shutdown when native tab and overlay webContents have already been released', () => {
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+    mgr.setHostVisibility(true);
+    mgr.createTab('https://example.com/closed', true);
+    const releasedViews = [...createdViews];
+    mgr.createTab('https://example.com/live', true);
+    const liveView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
+    for (const view of releasedViews) {
+      Object.defineProperty(view, 'webContents', { value: undefined });
+    }
+
+    expect(() => mgr.dispose()).not.toThrow();
+    expect(liveView.webContents.close).toHaveBeenCalledOnce();
+    expect(mgr.getActiveTab()).toBeNull();
+    expect(win.contentView.children).toEqual([]);
+    expect(() => mgr.dispose()).not.toThrow();
   });
 
   it('synchronously resizes active tab & composer from contentView bounds-changed, ignores stale IPCs, and defers hidden popover pre-sizing', () => {
@@ -304,15 +370,15 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
       viewportHeight: 800,
     });
     // Visible foreground active tab stays unthrottled during idle browsing for crisp resizes.
-    expect(firstView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+    expect(firstView.webContents!.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
 
     // Create second active tab -> first becomes hidden background tab and re-enables throttling.
     const second = mgr.createTab('https://example.com/2', true);
     expect(second.id).not.toBe(first.id);
     const secondView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
     expect(secondView.backgroundColor).toBe('#070708');
-    expect(secondView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
-    expect(firstView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+    expect(secondView.webContents!.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+    expect(firstView.webContents!.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 
     // Switching theme updates all existing tabs.
     mgr.setTheme('light');
@@ -321,8 +387,138 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
 
     // Hiding Delegate re-enables throttling on active tab when Agent is idle.
     mgr.setHostVisibility(false);
-    expect(secondView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+    expect(secondView.webContents!.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 
     mgr.dispose();
+  });
+
+  it('does not eagerly attach CDP debugger during passive browsing and detaches when returning to idle', async () => {
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    mgr.setHostVisibility(true);
+    mgr.createTab('https://www.zhipin.com/guangzhou/?seoRefer=index', true);
+    const tabView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
+    const wc = tabView.webContents!;
+
+    // Normal passive page load completes -> debugger must remain detached.
+    wc.emit('did-navigate', {}, 'https://www.zhipin.com/guangzhou/?seoRefer=index');
+    wc.emit('did-stop-loading');
+    await Promise.resolve();
+    expect(wc.debugger.attach).not.toHaveBeenCalled();
+
+    // Entering annotation mode attaches debugger on demand without enabling Runtime console previews.
+    mgr.toggleAnnotationMode(true);
+    await vi.waitFor(() => {
+      expect(wc.debugger.attach).toHaveBeenCalledTimes(1);
+    });
+    expect(wc.debugger.isAttached()).toBe(true);
+    expect(wc.debugger.sendCommand).not.toHaveBeenCalledWith('Runtime.enable');
+
+    // Exiting annotation mode with zero annotations detaches debugger cleanly after idle grace delay.
+    mgr.toggleAnnotationMode(false);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(wc.debugger.detach).toHaveBeenCalledTimes(1);
+    expect(wc.debugger.isAttached()).toBe(false);
+
+    // Re-entering annotation mode attaches again without duplicating debugger listeners.
+    mgr.toggleAnnotationMode(true);
+    await vi.waitFor(() => {
+      expect(wc.debugger.attach).toHaveBeenCalledTimes(2);
+    });
+    expect(wc.debugger.on).toHaveBeenCalledTimes(2); // only 'detach' + 'message' once
+
+    // Navigating while idle detaches immediately if still attached.
+    mgr.toggleAnnotationMode(false);
+    wc.emit('did-navigate', {}, 'https://example.com/next');
+    expect(wc.debugger.isAttached()).toBe(false);
+
+    mgr.dispose();
+  });
+
+  it('gracefully recovers without crashing when a guest WebContentsView is destroyed externally (e.g. window.close)', () => {
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    mgr.setHostVisibility(true);
+    const first = mgr.createTab('https://www.zhipin.com/guangzhou/?seoRefer=index', true);
+    mgr.syncPageBounds({
+      x: 241,
+      y: 89,
+      width: 950,
+      height: 702,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+    });
+
+    const deadView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
+    expect(win.contentView.children).toContain(deadView);
+
+    // Simulate Electron 44 guest WebContentsView destruction via window.close():
+    // view.webContents becomes undefined, view is removed from contentView, and 'destroyed' emits.
+    deadView.simulateGuestWindowClose(win.contentView);
+
+    // Manager must immediately replace the sole destroyed tab with a fresh healthy blank tab
+    // and never throw on subsequent resize, state query, navigation, focus, or shutdown calls.
+    const state = mgr.getState();
+    expect(state.tabs).toHaveLength(1);
+    expect(state.tabs[0]!.id).not.toBe(first.id);
+    expect(state.tabs[0]!.isBlank).toBe(true);
+
+    expect(() => win.simulateResize(1440, 900, ['resize', 'resized'])).not.toThrow();
+    expect(() => mgr.syncComposerBounds({ x: 0, y: 0, width: 620, height: 82 })).not.toThrow();
+    expect(() => mgr.setComposerExpanded(true)).not.toThrow();
+    expect(() => mgr.focusOverlay('page')).not.toThrow();
+    expect(() => mgr.navAction('reload')).not.toThrow();
+    expect(() => mgr.openPopover('more-menu')).not.toThrow();
+    expect(() => mgr.closePopover()).not.toThrow();
+    expect(() => mgr.dispose()).not.toThrow();
+  });
+
+  it('guards against transiently destroyed view.webContents === undefined before destroyed event arrives', () => {
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    mgr.setHostVisibility(true);
+    mgr.createTab('https://example.com', true);
+    mgr.syncPageBounds({
+      x: 241,
+      y: 89,
+      width: 950,
+      height: 702,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+    });
+
+    // Force transient Electron 44 destroyed state without emitting 'destroyed' yet.
+    const tabView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
+    tabView.destroyedView = true;
+    tabView.webContents = undefined;
+    win.contentView.removeChildView(tabView);
+
+    expect(() => mgr.getState()).not.toThrow();
+    expect(() => win.simulateResize(1400, 900, ['resize', 'resized'])).not.toThrow();
+    expect(() => mgr.navAction('reload')).not.toThrow();
+    expect(() => mgr.focusOverlay('page')).not.toThrow();
+    expect(() => mgr.setComposerExpanded(true)).not.toThrow();
+    expect(() => mgr.dispose()).not.toThrow();
   });
 });

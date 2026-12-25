@@ -8,11 +8,13 @@ import {
 } from './browser-context-hygiene.mjs';
 import {
   BrowserSubagentPool,
+  buildAtomicBrowserTools,
   classifyBrowserActRisk,
   describeBrowserSubagentStep,
   resolveBrowserExecutorModel,
   type BrowserRefMeta,
 } from './browser-subagent.mjs';
+import { classifyCapabilityApproval } from './capability-approval.mjs';
 import type { BrainConfig } from './model-settings.mjs';
 import { filterToolsByPolicy, type DynamicAgentToolDescriptor } from './seed-tools.mjs';
 
@@ -232,6 +234,70 @@ describe('classifyBrowserActRisk & describeBrowserSubagentStep', () => {
       '在「报销事由」输入内容',
     );
     expect(describeBrowserSubagentStep('codemode')).toBe('批量执行网页操作');
+  });
+
+  it('signs L0 browser_act clicks/scrolls via agent.reversible approval token so connector verification succeeds without prompting', async () => {
+    const fakeToken = {
+      id: 'appr_l0_click',
+      authorization_id: 'auth-browser',
+      expires_at: Date.now() + 60_000,
+    };
+    const approve = vi.fn(async (req) => {
+      const cls = classifyCapabilityApproval(req);
+      expect(cls.riskTier).toBe('local_reversible');
+      return fakeToken as never;
+    });
+    const invokeDynamicTool = vi.fn(async () => ({
+      ok: true,
+      tab_id: 'tab_1',
+      url: 'https://www.zhipin.com/web/geek/job?query=%E5%89%8D%E7%AB%AF',
+      title: '前端招聘',
+      navigated: true,
+    }));
+    const refMeta = new Map<string, BrowserRefMeta>([
+      ['@e8', { role: 'button', name: '搜索' }],
+    ]);
+    const tools = buildAtomicBrowserTools(
+      {
+        current: {
+          cwd: '/tmp',
+          dataPath: '/tmp',
+          modelRuntime: {} as never,
+          getConfig: () => ({
+            model_profiles: [],
+            default_model_profile_id: '',
+            dual_model_routing: { enabled: false, planner_model_profile_id: '', executor_model_profile_id: '' },
+            system_prompt: '',
+          }),
+          fallbackModel: fakeModel('gemini-2.5-flash'),
+          fallbackProfileId: 'p1',
+          defaultTabId: 'tab_1',
+          authId: 'auth-browser',
+          invokeDynamicTool,
+          approve,
+        },
+      },
+      refMeta,
+    );
+
+    const actTool = tools.find((t) => t.name === 'browser_act')!;
+    await actTool.execute('call-click-search', { action: 'click', ref: '@e8' }, undefined, undefined, {} as never);
+
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(approve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'act',
+        risk: 'write',
+        annotations: expect.objectContaining({ 'agent.reversible': true }),
+      }),
+    );
+    expect(invokeDynamicTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'act',
+        auth_id: 'auth-browser',
+        approval: fakeToken,
+      }),
+    );
   });
 });
 

@@ -366,7 +366,7 @@ function formatBrowserToolResult(raw: unknown): {
   };
 }
 
-function buildAtomicBrowserTools(
+export function buildAtomicBrowserTools(
   optionsRef: { current: BrowserSubagentPoolOptions },
   refMeta: Map<string, BrowserRefMeta>,
 ): ToolDefinition[] {
@@ -382,7 +382,18 @@ function buildAtomicBrowserTools(
     const normalizedArgs =
       !args.tab_id && options.defaultTabId ? { ...args, tab_id: options.defaultTabId } : args;
     let approval: SeedLocalClientCapabilityApproval | undefined;
-    if ((risk === 'write' || risk === 'control') && options.approve) {
+    // `builtin.browser.act` is declared `risk: 'write'` in the host capability contract, so the
+    // connector strictly requires a signed local-client approval token for EVERY `act` call.
+    // For L0 safe interactions (`classified.risk === 'read'`, e.g., navigation/search clicks,
+    // scroll, hover, search box typing), route through `options.approve` marked `agent.reversible`
+    // so `CapabilityApprovalController` silently issues a valid token without popping a dialog.
+    const needsApprovalToken = risk === 'write' || risk === 'control' || method === 'act';
+    if (needsApprovalToken && options.approve) {
+      const approvalRisk: 'write' | 'control' = risk === 'control' ? 'control' : 'write';
+      const approvalAnnotations =
+        risk === 'read'
+          ? { ...(approvalExtra?.annotations ?? {}), 'agent.reversible': true }
+          : approvalExtra?.annotations;
       approval = await options.approve({
         authorizationId: options.authId || '',
         providerPluginId: BUILTIN_BROWSER_PLUGIN_ID,
@@ -391,8 +402,8 @@ function buildAtomicBrowserTools(
         capabilityLabel: '代劳浏览器',
         method,
         methodLabel,
-        risk,
-        ...(approvalExtra?.annotations ? { annotations: approvalExtra.annotations } : {}),
+        risk: approvalRisk,
+        ...(approvalAnnotations ? { annotations: approvalAnnotations } : {}),
         arguments: normalizedArgs,
         ...(approvalExtra?.displayArguments ? { displayArguments: approvalExtra.displayArguments } : {}),
       });
