@@ -1,9 +1,9 @@
 import { statSync, watch } from 'node:fs'
 import { createRequire } from 'node:module'
-import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prepareElectronDev } from './prepare-electron-dev.mjs'
+import { spawnElectronDev } from './spawn-electron-dev.mjs'
 
 const require = createRequire(import.meta.url)
 const electronBinary = require('electron')
@@ -18,10 +18,9 @@ let restarting = false
 let stopping = false
 
 function startElectron() {
-  electronProcess = spawn(developmentElectronBinary, ['.'], {
+  electronProcess = spawnElectronDev(developmentElectronBinary, ['.'], {
     cwd: projectRoot,
     env: process.env,
-    stdio: 'inherit',
   })
 
   electronProcess.once('exit', (code, signal) => {
