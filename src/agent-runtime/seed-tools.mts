@@ -732,8 +732,9 @@ export function extractPersonalDeferredToolMetadata(
 }
 
 /**
- * In constrained plugin task runs, keeps built-in core tools active from turn 1 while deferring
- * unrelated third-party plugin tools behind `load_plugin_tools` to avoid schema bloat.
+ * In `general` (e.g. Obsidian sidebar) and constrained plugin task runs, keeps built-in core
+ * tools active from turn 1 while deferring third-party plugin tools behind `tool_search`
+ * so installed plugins never bloat prompts or hit provider 128-tool limits.
  */
 export function extractTaskChannelDeferredToolMetadata(
   descriptors: readonly DynamicAgentToolDescriptor[],

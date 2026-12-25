@@ -2822,8 +2822,11 @@ export class BuiltinAgentSessionEngine {
           ? extractPersonalDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy).filter((item) =>
               addedDynamicToolNames?.has(item.name),
             )
-          : input.profile === 'plugin-channel' && input.mode === 'task'
-            ? extractTaskChannelDeferredToolMetadata(dynamicDescriptors, effectiveToolPolicy)
+          : input.profile === 'general' || (input.profile === 'plugin-channel' && input.mode === 'task')
+            ? extractTaskChannelDeferredToolMetadata(
+                dynamicDescriptors,
+                isInteractiveChatUpgrade ? 'default' : effectiveToolPolicy,
+              )
             : !input.profile.startsWith('workbench-')
               ? extractDeferredToolMetadata(dynamicDescriptors)
               : [];

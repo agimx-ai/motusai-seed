@@ -14,7 +14,8 @@ const PROFILE_POLICIES: Record<BuiltinAgentProfileId, BuiltinAgentProfilePolicy>
     allowSessionControl: true,
     allowInteractiveQuestions: true,
     defaultToolPolicy: 'default',
-    systemPromptPrefix: 'You are MotusAI Seed built-in assistant running locally with authorized plugin capabilities.',
+    systemPromptPrefix:
+      'You are MotusAI Seed built-in assistant running locally with authorized plugin capabilities. Use active built-in tools directly, and discover/load deferred plugin tools via `tool_search` on demand when the user asks about external plugins or services.',
   },
   personal: {
     id: 'personal',

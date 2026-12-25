@@ -1506,8 +1506,9 @@ describe('builtin agent session-engine multimodal behavior', () => {
       expect(finished.status).toBe('completed');
       expect(finished.execution_mode).toBe('agent');
 
-      // Turn 1 (chat): web_search + ask_user + request_work_mode (NO read_file)
-      expect(seenToolsPerTurn[0]).toContain('web_search');
+      // Turn 1 (chat): non-builtin web_search deferred behind tool_search; request_work_mode active (NO read_file)
+      expect(seenToolsPerTurn[0]).toContain('tool_search');
+      expect(seenToolsPerTurn[0]).not.toContain('web_search');
       expect(seenToolsPerTurn[0]).toContain('request_work_mode');
       expect(seenToolsPerTurn[0]).not.toContain('read_file');
 
@@ -4002,22 +4003,36 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
 
       const seenDeclaredByCall: Array<Map<string, Record<string, unknown>>> = [];
+      let generalSearched = false;
       const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
-        seenDeclaredByCall.push(extractDeclaredTools(context));
+        const declared = extractDeclaredTools(context);
+        seenDeclaredByCall.push(declared);
+        const shouldSearchInGeneral =
+          !generalSearched && declared.has('tool_search') && !declared.has('workbench_query_dataset');
+        if (shouldSearchInGeneral) generalSearched = true;
         const stream = createAssistantMessageEventStream();
         queueMicrotask(() => {
           const finalMsg = {
             role: 'assistant' as const,
-            content: [{ type: 'text' as const, text: '完成。' }],
+            content: shouldSearchInGeneral
+              ? [
+                  {
+                    type: 'toolCall' as const,
+                    id: 'tc-search-edge',
+                    name: 'tool_search',
+                    arguments: { query: 'seed_edge', limit: 10 },
+                  },
+                ]
+              : [{ type: 'text' as const, text: '完成。' }],
             api: model.api,
             provider: model.provider,
             model: model.id,
             usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-            stopReason: 'stop' as const,
+            stopReason: shouldSearchInGeneral ? ('toolUse' as const) : ('stop' as const),
             timestamp: Date.now(),
           };
           stream.push({ type: 'start', partial: finalMsg as never });
-          stream.push({ type: 'done', reason: 'stop', message: finalMsg as never });
+          stream.push({ type: 'done', reason: shouldSearchInGeneral ? 'toolUse' : 'stop', message: finalMsg as never });
           stream.end();
         });
         return stream;
@@ -4076,7 +4091,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
       });
       await engine.waitForRun('local.general', generalRun.run_id, 5_000);
 
-      expect(seenDeclaredByCall).toHaveLength(3);
+      expect(seenDeclaredByCall).toHaveLength(4);
 
       const buildTools = seenDeclaredByCall[0]!;
       expect(buildTools.has('workbench_preview_dataset')).toBe(true);
@@ -4103,7 +4118,13 @@ describe('builtin agent session-engine multimodal behavior', () => {
       expect(copilotTools.has('seed_edge_invoke_function')).toBe(true);
       expect(copilotTools.has('seed_edge_catalog')).toBe(false);
 
-      const generalTools = seenDeclaredByCall[2]!;
+      const generalTurn1Tools = seenDeclaredByCall[2]!;
+      expect(generalTurn1Tools.has('tool_search')).toBe(true);
+      expect(generalTurn1Tools.has('seed_edge_query')).toBe(false);
+      expect(generalTurn1Tools.has('seed_edge_catalog')).toBe(false);
+      expect(generalTurn1Tools.has('seed_edge_invoke_function')).toBe(false);
+
+      const generalTools = seenDeclaredByCall[3]!;
       expect(generalTools.has('seed_edge_query')).toBe(true);
       expect(generalTools.has('seed_edge_catalog')).toBe(true);
       expect(generalTools.has('seed_edge_invoke_function')).toBe(true);
@@ -4583,6 +4604,157 @@ describe('builtin agent session-engine multimodal behavior', () => {
       expect(completedTool?.payload?.is_error).toBe(true);
 
       streamSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it('defers 135 third-party plugin tools behind tool_search in general work mode so turn 1 stays under 128 tools', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-general-135-tools-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai',
+          profiles: [{ id: 'oai', provider: 'openai', model: 'gpt-4o', api_key: 'sk-oai' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+
+      const descriptors = [
+        {
+          provider_plugin_id: 'builtin.files',
+          capability_id: 'files',
+          method: 'read_file',
+          tool_name: 'read_file',
+          description: 'Read local file',
+          risk: 'read' as const,
+          input_schema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        },
+        ...Array.from({ length: 135 }, (_, idx) => ({
+          provider_plugin_id: 'com.example.heavy-plugin',
+          capability_id: 'heavy',
+          method: `action_${idx}`,
+          tool_name: `heavy_tool_${idx}`,
+          description: `External heavy plugin action ${idx}`,
+          risk: 'read' as const,
+          annotations: { 'agent.tool': true, 'agent.tool_name': `heavy_tool_${idx}` },
+          input_schema: { type: 'object', properties: { id: { type: 'string' } } },
+        })),
+      ];
+      const invoker = vi.fn(async (call) => ({ ok: true, tool: call.method }));
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => descriptors,
+        invoker,
+      );
+      await engine.initialize();
+
+      const extractDeclaredToolNames = (messages: readonly unknown[]): string[] => {
+        const declared = new Set<string>();
+        for (const msg of messages) {
+          if (!msg || typeof msg !== 'object') continue;
+          const record = msg as {
+            role?: unknown;
+            toolsAdded?: Array<{ name?: unknown }>;
+            toolsRemoved?: Array<{ name?: unknown }>;
+          };
+          if (record.role !== 'system') continue;
+          for (const added of record.toolsAdded ?? []) {
+            if (typeof added?.name === 'string') declared.add(added.name);
+          }
+          for (const removed of record.toolsRemoved ?? []) {
+            if (typeof removed?.name === 'string') declared.delete(removed.name);
+          }
+        }
+        return [...declared];
+      };
+
+      const seenToolsPerTurn: string[][] = [];
+      let turn = 0;
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"大量插件工具测试"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        seenToolsPerTurn.push(extractDeclaredToolNames(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const content =
+            turn === 1
+              ? [{ type: 'toolCall' as const, id: 'tc-search-heavy', name: 'tool_search', arguments: { query: 'heavy_tool_42', limit: 3 } }]
+              : turn === 2
+                ? [{ type: 'toolCall' as const, id: 'tc-call-heavy', name: 'heavy_tool_42', arguments: { id: 'abc' } }]
+                : [{ type: 'text' as const, text: '完成调用。' }];
+          const reason = turn <= 2 ? ('toolUse' as const) : ('stop' as const);
+          const msg = {
+            role: 'assistant' as const,
+            content,
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: reason,
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: msg as never });
+          stream.push({ type: 'done', reason, message: msg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const opened = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-heavy',
+        cwd: dataPath,
+      });
+      const submitted = await engine.submitMessage({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-heavy',
+        session_id: opened.session_id,
+        text: '执行重型插件动作 42',
+        execution_mode: 'work',
+        tool_policy: 'default',
+        cwd: dataPath,
+      });
+      const finished = await engine.waitForRun('local.obsidian', submitted.run_id, 5_000);
+      expect(finished.status).toBe('completed');
+
+      expect(seenToolsPerTurn[0]!.length).toBeLessThan(128);
+      expect(seenToolsPerTurn[0]).toContain('read_file');
+      expect(seenToolsPerTurn[0]).toContain('tool_search');
+      expect(seenToolsPerTurn[0]).not.toContain('heavy_tool_42');
+
+      expect(seenToolsPerTurn[1]).toContain('heavy_tool_42');
+      expect(invoker).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider_plugin_id: 'com.example.heavy-plugin',
+          method: 'action_42',
+        }),
+      );
+
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
       await engine.shutdown();
     } finally {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
