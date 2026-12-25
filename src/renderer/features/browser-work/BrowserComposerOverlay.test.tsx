@@ -168,11 +168,31 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
 
     // 1. Active recording hides bottom chat input completely (controls live in header popover)
     await waitFor(() => {
-      expect(screen.queryByPlaceholderText(/告诉小黑在这个网页上帮你做什么/)).toBeNull();
+      expect(screen.queryByPlaceholderText('告诉小黑要做什么')).toBeNull();
     });
     expect(screen.queryByRole('button', { name: /选区取数/ })).toBeNull();
 
-    // 2. Emitting pendingPlaybookHealUpdate displays one-click update strip above idle composer
+    // 2. Idle state uses calm LiquidGlass 'pill' material, elevates to 'panel' on focus, with zero native title=
+    for (const cb of listeners) {
+      cb({
+        type: 'browser_work.changed',
+        state: makeState({ mode: 'idle' }),
+      });
+    }
+
+    const input = await screen.findByPlaceholderText('告诉小黑要做什么');
+    const surface = input.closest('[data-glass-variant]') as HTMLElement | null;
+    expect(surface?.getAttribute('data-glass-variant')).toBe('pill');
+    expect(surface?.getAttribute('data-focused')).toBe('false');
+    expect(surface?.querySelector('button[title]')).toBeNull();
+
+    fireEvent.focus(input);
+    expect(surface?.getAttribute('data-glass-variant')).toBe('pill');
+    expect(surface?.getAttribute('data-focused')).toBe('true');
+    fireEvent.blur(input);
+    expect(surface?.getAttribute('data-focused')).toBe('false');
+
+    // 3. Emitting pendingPlaybookHealUpdate displays one-click update strip above idle composer
     for (const cb of listeners) {
       cb({
         type: 'browser_work.changed',

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentQuestionResponseItem } from '../../../shared/agent-runtime';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
 import type {
@@ -26,6 +27,7 @@ import type {
 } from '../../../shared/contracts';
 import type { SeedLocalizedText } from '../../../shared/plugin-manifest';
 import { CanvasAnnotationsSummaryPill } from '../../components/CanvasAnnotationsTray';
+import { getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
 import { ShimmerText } from '../../components/Shimmer';
 import {
   isShortcutRecordingActive,
@@ -117,6 +119,7 @@ function BrowserComposerOverlayInner({
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const [applyingHeal, setApplyingHeal] = useState(false);
 
   const sessionIdRef = useRef(sessionId);
@@ -277,15 +280,32 @@ function BrowserComposerOverlayInner({
     !showHandoverCapsule &&
     !awaitingUserAction;
   const isExpandedCard = showReplyCard;
-  const beamRadius = isExpandedCard || showHealBanner ? '18px' : '24px';
+  const isCardSurface = isExpandedCard || showHealBanner;
+  const beamRadius = isCardSurface ? '18px' : '23px';
   const optionsPopoverOpen = state?.popover === 'composer-options';
   const isFullAccess = state?.composer.approvalMode === 'full_access';
+  const isFocusedGlass =
+    !isCardSurface &&
+    (inputFocused ||
+      optionsPopoverOpen ||
+      dragOver ||
+      showRunningCapsule ||
+      showHandoverCapsule ||
+      isVoiceMode);
+  const floatingGlassStyle = useMemo(
+    () =>
+      getLiquidGlassFloatingStyle(resolvedTheme, isCardSurface ? 'panel' : 'pill', {
+        accentRing: dragOver,
+      }),
+    [dragOver, isCardSurface, resolvedTheme],
+  );
 
   const syncBoundsToMain = useCallback(() => {
     const el = cardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const height = Math.max(82, Math.ceil(rect.height) + 36);
+    // Reserve 36px top headroom for SDK <Tooltip side="top"> + 16px bottom shadow clearance.
+    const height = Math.max(98, Math.ceil(rect.height) + 52);
     const width = Math.max(360, Math.ceil(rect.width) + 48);
     void window.motusSeed.browserWorkSyncComposerBounds({ x: 0, y: 0, width, height });
   }, []);
@@ -615,8 +635,10 @@ function BrowserComposerOverlayInner({
       key={surfaceMode}
       ref={cardRef}
       data-beam={beamId}
+      data-glass-variant={isCardSurface ? 'panel' : 'pill'}
+      data-focused={isFocusedGlass ? 'true' : 'false'}
       {...(beamActive ? { 'data-active': '' } : {})}
-      style={{ ['--home-composer-radius' as string]: beamRadius }}
+      style={{ ...floatingGlassStyle, ['--home-composer-radius' as string]: beamRadius }}
       onMouseDown={() => void window.motusSeed.browserWorkFocusOverlay('composer')}
       onDragOver={(e) => {
         e.preventDefault();
@@ -628,22 +650,21 @@ function BrowserComposerOverlayInner({
         }
       }}
       onDrop={handleDrop}
-      className={`home-slot-panel-enter relative flex w-full flex-col border bg-card text-foreground transition-colors dark:bg-[#14171d] ${
-        dragOver
-          ? 'border-blue-500 ring-2 ring-blue-500/25'
-          : isExpandedCard
-            ? 'border-border/80'
-            : isRecordingActive
-              ? 'border-red-500/35 dark:border-red-400/35'
-              : 'border-black/[0.1] focus-within:border-black/[0.2] dark:border-white/[0.12] dark:focus-within:border-white/[0.24]'
-      } ${
+      className={`home-slot-panel-enter relative flex w-full flex-col text-foreground ${
         isExpandedCard
-          ? 'max-w-[656px] rounded-[18px] shadow-[0_6px_16px_rgba(0,0,0,0.13),0_2px_6px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_18px_rgba(0,0,0,0.52)]'
+          ? 'max-w-[656px] rounded-[18px]'
           : showHealBanner
-            ? 'max-w-[596px] rounded-[18px] shadow-[0_5px_15px_rgba(0,0,0,0.10),0_1px_4px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_18px_rgba(0,0,0,0.52)]'
-            : 'max-w-[596px] rounded-[24px] shadow-[0_4px_14px_rgba(0,0,0,0.09),0_1px_4px_rgba(0,0,0,0.05)] dark:shadow-[0_6px_16px_rgba(0,0,0,0.52)]'
+            ? 'max-w-[596px] rounded-[18px]'
+            : 'max-w-[596px] rounded-[23px]'
       }`}
     >
+      {/* Subtle GPU-interpolated focus veil (avoids instant snapping of CSS linear-gradient/shadow counts) */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-[1] rounded-[inherit] bg-white/30 ring-1 ring-inset ring-black/[0.09] dark:bg-white/[0.06] dark:ring-white/[0.15] ${
+          reducedMotion ? '' : 'transition-opacity duration-200 ease-out'
+        } ${isFocusedGlass ? 'opacity-100' : 'opacity-0'}`}
+      />
       <div data-beam-bloom="" aria-hidden="true" />
 
         <input
@@ -663,7 +684,7 @@ function BrowserComposerOverlayInner({
         {showReplyCard && (
           <>
             {/* Minimal Prompt Header + Single × Dismiss Button */}
-            <div className="relative z-[2] flex shrink-0 items-start justify-between gap-3 border-b border-border/65 bg-muted/30 px-4 py-2.5 dark:bg-white/[0.025]">
+            <div className="relative z-[2] flex shrink-0 items-start justify-between gap-3 border-b border-black/[0.06] bg-black/[0.025] px-4 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
               <div className="min-w-0 flex-1">
                 <p className="m-0 line-clamp-2 text-[12.5px] leading-relaxed text-muted-foreground">
                   {latestPrompt.text ? `「${latestPrompt.text}」` : '小黑代劳'}
@@ -682,15 +703,16 @@ function BrowserComposerOverlayInner({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                title="关闭 (Esc)"
-                aria-label="关闭"
-                onClick={handleDismissCard}
-                className="-mr-1 -mt-0.5 grid size-[26px] shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <X size={14} />
-              </button>
+              <Tooltip content="关闭 (Esc)" side="top">
+                <button
+                  type="button"
+                  aria-label="关闭"
+                  onClick={handleDismissCard}
+                  className="-mr-1 -mt-0.5 grid size-[26px] shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
+                >
+                  <X size={14} />
+                </button>
+              </Tooltip>
             </div>
 
             {/* Reply Body (hidden when purely awaiting approval/question with no text yet) */}
@@ -762,33 +784,35 @@ function BrowserComposerOverlayInner({
 
         {/* Gentle Self-Healing Locator Update Strip (one-click write-back into saved YAML playbook) */}
         {showHealBanner && healProposal && (
-          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-border/60 bg-blue-500/[0.06] px-3.5 py-2 text-[12px] dark:bg-blue-400/[0.09]">
+          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] bg-[#007aff]/[0.07] px-3.5 py-2 text-[12px] dark:border-white/[0.08] dark:bg-[#0a84ff]/[0.12]">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Sparkles size={13.5} className="shrink-0 text-blue-600 dark:text-blue-400" />
-              <div
-                className="min-w-0 flex-1 truncate text-foreground/90"
-                title={`「${healProposal.playbook_name}」检测到页面改版并已自动绕过，点击右侧按钮将新定位写回剧本`}
+              <Sparkles size={13.5} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+              <Tooltip
+                content={`「${healProposal.playbook_name}」检测到页面改版并已自动绕过，点击右侧按钮将新定位写回剧本`}
+                side="top"
               >
-                <span className="font-medium">「{healProposal.playbook_name}」</span>
-                <span className="text-muted-foreground">
-                  {(() => {
-                    const first = healProposal.changes[0];
-                    const prevLabel = first?.previous_locator?.name || first?.previous_locator?.fallback_css;
-                    const nextLabel = first?.updated_locator?.name || first?.updated_locator?.fallback_css;
-                    if (prevLabel && nextLabel && prevLabel !== nextLabel) {
-                      return ` 定位已变（${prevLabel} → ${nextLabel}）`;
-                    }
-                    return ` 有 ${healProposal.changes.length} 处定位已自愈，可写回剧本`;
-                  })()}
-                </span>
-              </div>
+                <div className="min-w-0 flex-1 truncate text-foreground/90">
+                  <span className="font-medium">「{healProposal.playbook_name}」</span>
+                  <span className="text-muted-foreground">
+                    {(() => {
+                      const first = healProposal.changes[0];
+                      const prevLabel = first?.previous_locator?.name || first?.previous_locator?.fallback_css;
+                      const nextLabel = first?.updated_locator?.name || first?.updated_locator?.fallback_css;
+                      if (prevLabel && nextLabel && prevLabel !== nextLabel) {
+                        return ` 定位已变（${prevLabel} → ${nextLabel}）`;
+                      }
+                      return ` 有 ${healProposal.changes.length} 处定位已自愈，可写回剧本`;
+                    })()}
+                  </span>
+                </div>
+              </Tooltip>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 disabled={applyingHeal}
                 onClick={() => void window.motusSeed.browserWorkPlaybookHealDismiss()}
-                className="inline-flex h-6.5 cursor-pointer items-center rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.08]"
+                className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.10]"
               >
                 暂不
               </button>
@@ -801,7 +825,7 @@ function BrowserComposerOverlayInner({
                     .browserWorkPlaybookHealApply(healProposal.id)
                     .finally(() => setApplyingHeal(false));
                 }}
-                className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full bg-foreground px-3 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white disabled:opacity-50 dark:bg-white/[0.14] dark:text-[#0a84ff] dark:hover:bg-white/[0.20]"
               >
                 {applyingHeal && <Loader2 size={11} className="animate-spin" />}
                 <span>更新剧本</span>
@@ -816,7 +840,7 @@ function BrowserComposerOverlayInner({
           !showHandoverCapsule &&
           !awaitingUserAction &&
           (annotations.length > 0 || attachments.length > 0 || attachmentNotice) && (
-            <div className="relative z-[2] flex flex-wrap items-center gap-1.5 border-t border-border/50 px-3.5 pt-2.5 pb-1">
+            <div className="relative z-[2] flex flex-wrap items-center gap-1.5 border-t border-black/[0.06] px-3 pt-2.5 pb-1 dark:border-white/[0.08]">
               {annotations.length > 0 && (
                 <CanvasAnnotationsSummaryPill
                   ref={annotationsPillRef}
@@ -828,7 +852,7 @@ function BrowserComposerOverlayInner({
               {attachments.map((item) => (
                 <span
                   key={item.id}
-                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full border border-border/75 bg-muted/65 px-2.5 py-1 text-[12px] text-foreground"
+                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-full bg-black/[0.05] px-2.5 py-1 text-[12px] text-foreground dark:bg-white/[0.09]"
                 >
                   {item.previewUrl ? (
                     <img src={item.previewUrl} alt="" className="h-4 w-4 shrink-0 rounded object-cover" />
@@ -840,7 +864,7 @@ function BrowserComposerOverlayInner({
                     type="button"
                     aria-label="移除附件"
                     onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10"
+                    className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-black/[0.08] dark:hover:bg-white/[0.14]"
                   >
                     <X size={10.5} />
                   </button>
@@ -854,7 +878,7 @@ function BrowserComposerOverlayInner({
 
         {/* Bottom Control Bar: Handover Capsule / Running Capsule / Follow-up & Idle Input */}
         {isRecordingActive ? null : showHandoverCapsule && state?.handover ? (
-          <div className="relative z-[2] flex min-h-[46px] items-center gap-2.5 px-4 py-2">
+          <div className="relative z-[2] flex min-h-[46px] items-center gap-2.5 py-[7px] pr-[7px] pl-4">
             <span className="inline-flex size-[7px] shrink-0 rounded-full bg-amber-500" />
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
               {state.handover.message || '请完成登录或验证，完成后将自动继续'}
@@ -862,22 +886,23 @@ function BrowserComposerOverlayInner({
             <button
               type="button"
               onClick={() => void window.motusSeed.browserWorkResumeHandover()}
-              className="inline-flex h-7 shrink-0 items-center rounded-full bg-amber-500 px-3 text-[12px] font-medium text-zinc-950 transition-colors hover:bg-amber-400"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-full bg-amber-500 px-3.5 text-[12px] font-medium text-zinc-950 transition-colors hover:bg-amber-400"
             >
               我已完成，继续
             </button>
-            <button
-              type="button"
-              title="停止并接管"
-              aria-label="停止并接管"
-              onClick={handleStop}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90"
-            >
-              <Square size={10.5} className="fill-current" />
-            </button>
+            <Tooltip content="停止并接管" side="top">
+              <button
+                type="button"
+                aria-label="停止并接管"
+                onClick={handleStop}
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90"
+              >
+                <Square size={10.5} className="fill-current" />
+              </button>
+            </Tooltip>
           </div>
         ) : showRunningCapsule ? (
-          <div className="relative z-[2] flex min-h-[46px] items-center gap-2.5 px-4 py-2">
+          <div className="relative z-[2] flex min-h-[46px] items-center gap-2 py-[7px] pr-[7px] pl-4">
             <span
               aria-hidden="true"
               className={`size-[7px] shrink-0 rounded-full ${
@@ -913,32 +938,34 @@ function BrowserComposerOverlayInner({
                 <span className="block truncate text-foreground/90">{activeHeadline}</span>
               )}
             </div>
-            <button
-              type="button"
-              title={isPaused ? '继续执行' : '暂停执行'}
-              aria-label={isPaused ? '继续执行' : '暂停执行'}
-              onClick={handleTogglePause}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border/75 bg-muted/50 px-2.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
-            >
-              {isPaused ? <Play size={11} className="fill-current" /> : <Pause size={11} />}
-              <span>{isPaused ? '继续' : '暂停'}</span>
-            </button>
-            <button
-              type="button"
-              title="停止并接管网页"
-              aria-label="停止并接管网页"
-              onClick={handleStop}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-foreground px-3 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
-            >
-              <Square size={9.5} className="fill-current" />
-              <span>接管</span>
-            </button>
+            <Tooltip content={isPaused ? '继续执行' : '暂停执行'} side="top">
+              <button
+                type="button"
+                aria-label={isPaused ? '继续执行' : '暂停执行'}
+                onClick={handleTogglePause}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-black/[0.055] px-3 text-[12px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.09] hover:text-foreground dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+              >
+                {isPaused ? <Play size={11} className="fill-current" /> : <Pause size={11} />}
+                <span>{isPaused ? '继续' : '暂停'}</span>
+              </button>
+            </Tooltip>
+            <Tooltip content="停止并接管网页" side="top">
+              <button
+                type="button"
+                aria-label="停止并接管网页"
+                onClick={handleStop}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
+              >
+                <Square size={9.5} className="fill-current" />
+                <span>接管</span>
+              </button>
+            </Tooltip>
           </div>
         ) : !awaitingUserAction ? (
           isVoiceMode ? (
             <div
-              className={`relative z-[2] flex min-h-[46px] items-center gap-2.5 px-4 py-2 ${
-                showReplyCard ? 'border-t border-border/60' : ''
+              className={`relative z-[2] flex min-h-[46px] items-center gap-2 py-[7px] pr-[7px] pl-4 ${
+                showReplyCard ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''
               }`}
             >
               {isVoiceListening && <LiveVoiceWave levelRef={voice.levelRef} active={isVoiceListening} />}
@@ -952,45 +979,50 @@ function BrowserComposerOverlayInner({
               <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground">
                 {formatVoiceDuration(voice.durationSec)}
               </span>
-              <button
-                type="button"
-                title="取消语音输入 (Esc)"
-                aria-label="取消语音输入"
-                onClick={() => void voice.cancel()}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <X size={14} strokeWidth={2} />
-              </button>
-              <button
-                type="button"
-                title="完成语音输入"
-                aria-label="完成语音输入"
-                disabled={isVoiceTranscribing || voice.state === 'starting'}
-                onClick={() => void voice.stop()}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-88 disabled:opacity-45"
-              >
-                {isVoiceTranscribing || voice.state === 'starting' ? (
-                  <Loader2 size={13.5} className="animate-spin" />
-                ) : (
-                  <Check size={14} strokeWidth={2.3} />
-                )}
-              </button>
+              <Tooltip content="取消语音输入 (Esc)" side="top">
+                <button
+                  type="button"
+                  aria-label="取消语音输入"
+                  onClick={() => void voice.cancel()}
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
+                >
+                  <X size={14} strokeWidth={2} />
+                </button>
+              </Tooltip>
+              <Tooltip content="完成语音输入" side="top">
+                <span className="inline-flex shrink-0">
+                  <button
+                    type="button"
+                    aria-label="完成语音输入"
+                    disabled={isVoiceTranscribing || voice.state === 'starting'}
+                    onClick={() => void voice.stop()}
+                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-88 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {isVoiceTranscribing || voice.state === 'starting' ? (
+                      <Loader2 size={13.5} className="animate-spin" />
+                    ) : (
+                      <Check size={14} strokeWidth={2.3} />
+                    )}
+                  </button>
+                </span>
+              </Tooltip>
             </div>
           ) : (
             <div
-              className={`relative z-[2] flex min-h-[46px] items-center gap-1.5 px-3.5 py-2 ${
-                showReplyCard ? 'border-t border-border/60' : ''
+              className={`relative z-[2] flex min-h-[46px] items-end gap-1 p-[7px] ${
+                showReplyCard ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''
               }`}
             >
-              <button
-                type="button"
-                title="上传本地文件或图片"
-                aria-label="上传本地文件或图片"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <Paperclip size={15} strokeWidth={1.9} />
-              </button>
+              <Tooltip content="添加文件或图片" side="top">
+                <button
+                  type="button"
+                  aria-label="上传本地文件或图片"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
+                >
+                  <Paperclip size={15} strokeWidth={1.85} />
+                </button>
+              </Tooltip>
 
               <textarea
                 ref={textareaRef}
@@ -998,13 +1030,15 @@ function BrowserComposerOverlayInner({
                 value={inputText}
                 placeholder={
                   showReplyCard
-                    ? '继续追问或交代下一步…'
+                    ? '继续追问或交代下一步'
                     : annotations.length > 0
-                      ? '结合批注告诉小黑怎么处理…'
+                      ? '结合批注告诉小黑怎么处理'
                       : attachments.length > 0
-                        ? '告诉小黑怎么用这些文件处理当前网页…'
-                        : '告诉小黑在这个网页上帮你做什么…'
+                        ? '告诉小黑怎么处理这些文件'
+                        : '告诉小黑要做什么'
                 }
+                onFocus={() => setInputFocused(true)}
+                onBlur={() => setInputFocused(false)}
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1012,52 +1046,57 @@ function BrowserComposerOverlayInner({
                     void handleSubmit();
                   }
                 }}
-                className="max-h-24 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-[13.5px] leading-snug text-foreground outline-none placeholder:text-muted-foreground/75"
+                className="max-h-24 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[6px] text-[13.5px] leading-[20px] text-foreground outline-none placeholder:text-muted-foreground/75"
               />
 
-              <button
-                ref={optionsBtnRef}
-                type="button"
-                title="模型与操作权限"
-                aria-label="模型与操作权限"
-                aria-haspopup="menu"
-                aria-expanded={optionsPopoverOpen}
-                onClick={handleToggleOptionsPopover}
-                className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors ${
-                  optionsPopoverOpen
-                    ? 'bg-muted text-foreground'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                }`}
-              >
-                <SlidersHorizontal size={14.5} strokeWidth={1.85} />
-                {isFullAccess && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500"
-                  />
-                )}
-              </button>
+              <Tooltip content={optionsPopoverOpen ? '' : '模型与操作权限'} side="top">
+                <button
+                  ref={optionsBtnRef}
+                  type="button"
+                  aria-label="模型与操作权限"
+                  aria-haspopup="menu"
+                  aria-expanded={optionsPopoverOpen}
+                  onClick={handleToggleOptionsPopover}
+                  className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                    optionsPopoverOpen
+                      ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
+                      : 'text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]'
+                  }`}
+                >
+                  <SlidersHorizontal size={14.5} strokeWidth={1.85} />
+                  {isFullAccess && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
+                    />
+                  )}
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                title="语音输入"
-                aria-label="语音输入"
-                onClick={() => void voice.start()}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <Mic size={15} strokeWidth={1.85} />
-              </button>
+              <Tooltip content="语音输入" side="top">
+                <button
+                  type="button"
+                  aria-label="语音输入"
+                  onClick={() => void voice.start()}
+                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
+                >
+                  <Mic size={15} strokeWidth={1.85} />
+                </button>
+              </Tooltip>
 
-              <button
-                type="button"
-                title="发送给小黑"
-                aria-label="发送给小黑"
-                disabled={!inputText.trim() && annotations.length === 0 && attachments.length === 0}
-                onClick={() => void handleSubmit()}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:opacity-30"
-              >
-                <ArrowUp size={15} strokeWidth={2.2} />
-              </button>
+              <Tooltip content="发送给小黑" side="top">
+                <span className="inline-flex shrink-0">
+                  <button
+                    type="button"
+                    aria-label="发送给小黑"
+                    disabled={!inputText.trim() && annotations.length === 0 && attachments.length === 0}
+                    onClick={() => void handleSubmit()}
+                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    <ArrowUp size={15} strokeWidth={2.2} />
+                  </button>
+                </span>
+              </Tooltip>
             </div>
           )
         ) : null}
@@ -1069,7 +1108,7 @@ function BrowserComposerOverlayInner({
   }
 
   return (
-    <div className="flex h-screen w-screen items-end justify-center bg-transparent px-6 pt-5 pb-4">
+    <div className="flex h-screen w-screen items-end justify-center bg-transparent px-6 pt-9 pb-4">
       {isVoiceMode ? (
         <WorkbenchVoiceBeam
           active={isVoiceListening}
@@ -1078,7 +1117,7 @@ function BrowserComposerOverlayInner({
           theme={resolvedTheme}
           reducedMotion={reducedMotion}
           type="pill"
-          roundedClassName={isExpandedCard ? 'rounded-[18px]' : 'rounded-[24px]'}
+          roundedClassName={isExpandedCard || showHealBanner ? 'rounded-[18px]' : 'rounded-[23px]'}
           className={isExpandedCard ? 'w-full max-w-[656px]' : 'w-full max-w-[596px]'}
         >
           {cardSurface}
