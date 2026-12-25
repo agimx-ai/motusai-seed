@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Monitor, Smartphone, Tablet, X } from 'lucide-react';
+import { Monitor, Smartphone, Tablet, X } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
 import {
   BROWSER_DEVICE_PRESET_SIZES,
@@ -176,25 +176,15 @@ export function BrowserWorkPage({
               · 适合窗口 ({Math.round(deviceLayout.scale * 100)}%)
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void window.motusSeed.browserWorkOpenExternal(activeTab.url)}
-              className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
-            >
-              <ExternalLink size={12} strokeWidth={1.85} aria-hidden="true" />
-              <span>外部打开</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectDevice('desktop')}
-              className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
-            >
-              <Monitor size={12.5} strokeWidth={1.85} aria-hidden="true" />
-              <span>返回桌面</span>
-              <X size={12} strokeWidth={1.85} className="ml-0.5 opacity-70" aria-hidden="true" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectDevice('desktop')}
+            className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
+          >
+            <Monitor size={12.5} strokeWidth={1.85} aria-hidden="true" />
+            <span>返回桌面</span>
+            <X size={12} strokeWidth={1.85} className="ml-0.5 opacity-70" aria-hidden="true" />
+          </button>
         </div>
       )}
 
