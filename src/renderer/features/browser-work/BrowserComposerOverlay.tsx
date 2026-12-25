@@ -913,7 +913,7 @@ function BrowserComposerOverlayInner({
                     : 'animate-pulse bg-foreground/55'
               }`}
             />
-            <div className="min-w-0 flex-1 overflow-hidden text-[13px] font-medium leading-snug">
+            <div className="flex min-w-0 flex-1 items-center overflow-hidden text-[13px] font-medium leading-[20px]">
               {!isPaused && !reducedMotion ? (
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
@@ -922,7 +922,7 @@ function BrowserComposerOverlayInner({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -2 }}
                     transition={{ duration: 0.16, ease: 'easeOut' }}
-                    className="block truncate"
+                    className="flex min-w-0 flex-1 items-center"
                   >
                     <ShimmerText
                       text={activeHeadline}
@@ -930,12 +930,12 @@ function BrowserComposerOverlayInner({
                       shineColor="var(--foreground)"
                       speed={1.8}
                       delay={0.3}
-                      className="truncate"
+                      className="min-w-0 truncate leading-[20px]"
                     />
                   </motion.span>
                 </AnimatePresence>
               ) : (
-                <span className="block truncate text-foreground/90">{activeHeadline}</span>
+                <span className="block min-w-0 truncate leading-[20px] text-foreground/90">{activeHeadline}</span>
               )}
             </div>
             <Tooltip content={isPaused ? '继续执行' : '暂停执行'} side="top">
