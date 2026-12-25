@@ -965,6 +965,8 @@ export type SeedApi = {
     runId: string;
     approvalId: string;
     allowed: boolean;
+    allowForRun?: boolean;
+    feedback?: string;
   }): Promise<{ ok: true }>;
   workbenchCopilotSync(input: {
     appId: string;
@@ -1098,6 +1100,8 @@ export type SeedApi = {
     runId: string;
     approvalId: string;
     allowed: boolean;
+    allowForRun?: boolean;
+    feedback?: string;
   }): Promise<{ ok: true }>;
   homePersonalSpeak(input: {
     streamId?: string;

@@ -898,21 +898,31 @@ describe('Runtime Cloud relay', () => {
     expect(publishSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it('caches workbench badges for personal workbench.list and caps concurrent workbench consults at 2', async () => {
+  it('caches cloud and local sidebar workbench badges for personal workbench.list and caps concurrent workbench consults at 4', async () => {
     const badgesByProvider = new Map();
+    const sidebarBadgesByAppId = new Map();
     const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
       workbenchBadgesByProvider: badgesByProvider,
+      workbenchSidebarBadgesByAppId: sidebarBadgesByAppId,
+      lastWorkbenchBadgeSyncAt: Date.now(),
       activeWorkbenchConsults: 0,
       workbenchConsultWaiters: [],
+      activeWorkbenchScopeId: () => 'org:org-1',
       isEnterpriseCloudMode: () => false,
-      workbenchCall: vi.fn(async () => ({
-        manifest: {
-          apps: [
-            { id: 'app-1', name: '生产交付台', description: '交期监控', cloud: { workbenchId: 'wb-cloud-1', role: 'owner' } },
-            { id: 'app-2', name: '销售看板', description: '线索追踪', cloud: { workbenchId: 'wb-cloud-2', role: 'shared' } },
-          ],
-        },
-      })),
+      workbenchCall: vi.fn(async (op: { type: string; scopeKey?: string; badges?: Record<string, unknown> }) => {
+        if (op.type === 'sidebar.badges.sync') {
+          return await SeedRuntime.prototype.workbenchCall.call(runtime, op as never);
+        }
+        return {
+          manifest: {
+            apps: [
+              { id: 'app-1', name: '生产交付台', description: '交期监控', cloud: { workbenchId: 'wb-cloud-1', role: 'owner' } },
+              { id: 'app-2', name: '销售看板', description: '线索追踪', cloud: { workbenchId: 'wb-cloud-2', role: 'shared' } },
+              { id: 'app-3', name: '本地监控台', description: '无角标', cloud: null },
+            ],
+          },
+        };
+      }),
     });
 
     Reflect.get(runtime, 'recordWorkbenchBadges').call(runtime, 'com.motusai.seed.edge.org-1', 'snapshot', [
@@ -926,18 +936,28 @@ describe('Runtime Cloud relay', () => {
       },
     ]);
 
+    // Mirror local sidebar badge from renderer (e.g., set by micro-app via setBadge)
+    await SeedRuntime.prototype.workbenchCall.call(runtime, {
+      type: 'sidebar.badges.sync',
+      scopeKey: 'org:org-1',
+      badges: {
+        'app-2': { count: 3, dot: false, tone: 'danger', updatedAt: '2026-12-24T09:05:00Z' },
+      },
+    });
+
     const listed = (await Reflect.get(runtime, 'handlePersonalHostInvoke').call(runtime, 'workbench.list', {})) as {
       workbenches: Array<{ app_id: string; badge: { count: number; tone: string } | null }>;
       badged_app_ids: string[];
     };
-    expect(listed.badged_app_ids).toEqual(['app-1']);
+    expect(listed.badged_app_ids).toEqual(['app-1', 'app-2']);
     expect(listed.workbenches[0]?.badge).toMatchObject({ count: 6, tone: 'danger' });
-    expect(listed.workbenches[1]?.badge).toBeNull();
+    expect(listed.workbenches[1]?.badge).toMatchObject({ count: 3, tone: 'danger' });
+    expect(listed.workbenches[2]?.badge).toBeNull();
 
-    // Concurrency semaphore limits simultaneous consults to 2
+    // Concurrency semaphore allows up to 4 simultaneous consults (so 4-workbench morning patrol runs in parallel)
     let inFlight = 0;
     let peak = 0;
-    const tasks = Array.from({ length: 5 }, (_, idx) =>
+    const tasks = Array.from({ length: 6 }, (_, idx) =>
       Reflect.get(runtime, 'withWorkbenchConsultSlot').call(runtime, async () => {
         inFlight += 1;
         peak = Math.max(peak, inFlight);
@@ -947,7 +967,7 @@ describe('Runtime Cloud relay', () => {
       }),
     );
     const results = await Promise.all(tasks);
-    expect(results).toEqual([0, 1, 2, 3, 4]);
-    expect(peak).toBe(2);
+    expect(results).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(peak).toBe(4);
   });
 });

@@ -256,6 +256,14 @@ export type WorkbenchRuntimeOperation =
   | { type: 'cloud.badges.list'; providerPluginId?: string }
   | { type: 'cloud.badges.clear'; workbenchId: string; providerPluginId?: string }
   | {
+      type: 'sidebar.badges.sync';
+      scopeKey: string;
+      badges: Record<
+        string,
+        { count: number; dot: boolean; tone: string; updatedAt?: string }
+      >;
+    }
+  | {
       type: 'cloud.publish';
       appId: string;
       providerPluginId?: string;

@@ -1275,7 +1275,7 @@ export function HomePage({
                     personal.stop();
                   }}
                   onDismiss={dismissToHome}
-                  onResolveApproval={(allowed) => void personal.resolveApproval(allowed)}
+                  onResolveApproval={(decision) => void personal.resolveApproval(decision)}
                   onAnswerQuestion={(qId, qText, answer) =>
                     void personal.answerQuestion(qId, qText, answer)
                   }

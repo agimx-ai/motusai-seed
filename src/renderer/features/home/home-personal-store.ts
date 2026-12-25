@@ -574,21 +574,35 @@ export function resetHomePersonalScope(scopeKey: string): void {
   }));
 }
 
+export type HomePersonalApprovalDecision = {
+  allowed: boolean;
+  allowForRun?: boolean;
+  feedback?: string;
+};
+
 export async function resolveHomePersonalApproval(
   scopeKey: string,
-  allowed: boolean,
+  decision: boolean | HomePersonalApprovalDecision,
 ): Promise<void> {
   const runtime = getOrCreateScope(scopeKey);
   const { activeRunId, pendingApproval, busyAction } = runtime.state;
   if (!activeRunId || !pendingApproval || busyAction) return;
+  const payload =
+    typeof decision === 'boolean' ? { allowed: decision } : decision;
   updateScopeState(runtime, (prev) => ({ ...prev, busyAction: true }));
   try {
     await window.motusSeed.homePersonalResolveApproval({
       runId: activeRunId,
       approvalId: pendingApproval.id,
-      allowed,
+      allowed: payload.allowed,
+      ...(payload.allowForRun !== undefined ? { allowForRun: payload.allowForRun } : {}),
+      ...(payload.feedback !== undefined ? { feedback: payload.feedback } : {}),
     });
     updateScopeState(runtime, (prev) => ({ ...prev, pendingApproval: null }));
+  } catch (err) {
+    // Gracefully clear stale/timed-out approval cards so the UI never hangs indefinitely
+    updateScopeState(runtime, (prev) => ({ ...prev, pendingApproval: null }));
+    toast.error(userFacingErrorMessage(err));
   } finally {
     updateScopeState(runtime, (prev) => ({ ...prev, busyAction: false }));
   }

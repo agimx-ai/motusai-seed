@@ -136,7 +136,10 @@ import { WorkbenchBuildModeToggle } from './WorkbenchBuildModeToggle';
 import { WorkbenchSlashCommandPopover } from './WorkbenchSlashCommandPopover';
 import { WorkbenchAnsweredPlanSummary, WorkbenchPlanCard, WorkbenchPlanDocument } from './WorkbenchPlanCard';
 import { WorkbenchAnsweredQuestionSummary, WorkbenchQuestionCard } from './WorkbenchQuestionCard';
-import { WorkbenchCapabilityApprovalCard } from './WorkbenchCapabilityApprovalCard';
+import {
+  WorkbenchCapabilityApprovalCard,
+  type CapabilityApprovalDecision,
+} from './WorkbenchCapabilityApprovalCard';
 import { WorkbenchApprovalModeSelector } from './WorkbenchApprovalModeSelector';
 import {
   matchWorkbenchSlashQuery,
@@ -1805,14 +1808,16 @@ export function WorkbenchAssistantPanel({
     await submitQuestionResponse([], true);
   };
 
-  const handleRespondCapabilityApproval = async (allowed: boolean) => {
+  const handleRespondCapabilityApproval = async (decision: CapabilityApprovalDecision) => {
     if (!pendingCapabilityApproval || respondingApproval) return;
     setRespondingApproval(true);
     try {
       await window.motusSeed.workbenchBuildRespondCapabilityApproval({
         runId: pendingCapabilityApproval.runId,
         approvalId: pendingCapabilityApproval.approval.id,
-        allowed,
+        allowed: decision.allowed,
+        ...(decision.allowForRun !== undefined ? { allowForRun: decision.allowForRun } : {}),
+        ...(decision.feedback !== undefined ? { feedback: decision.feedback } : {}),
       });
       setPendingCapabilityApproval(null);
     } catch (err) {
@@ -3464,7 +3469,7 @@ export function WorkbenchAssistantPanel({
                   compact
                   submitting={respondingApproval}
                   resolvedTheme={resolvedTheme}
-                  onRespond={(allowed) => void handleRespondCapabilityApproval(allowed)}
+                  onRespond={(decision) => void handleRespondCapabilityApproval(decision)}
                   onStop={handleStopRun}
                 />
               </motion.div>

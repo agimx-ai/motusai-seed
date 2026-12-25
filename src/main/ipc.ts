@@ -461,6 +461,8 @@ export function registerIpc(runtime: SeedRuntime) {
         runId: z.string().min(1).max(256),
         approvalId: z.string().min(1).max(256),
         allowed: z.boolean(),
+        allowForRun: z.boolean().optional(),
+        feedback: z.string().max(1000).optional(),
       })
       .strict()
       .parse(input);
@@ -808,6 +810,8 @@ export function registerIpc(runtime: SeedRuntime) {
         runId: z.string().min(1).max(160),
         approvalId: z.string().min(1).max(160),
         allowed: z.boolean(),
+        allowForRun: z.boolean().optional(),
+        feedback: z.string().max(1000).optional(),
       })
       .strict()
       .parse(input);

@@ -43,6 +43,8 @@ export type BuiltinAgentNextPrompt = {
   execution_mode: 'chat' | 'agent';
 };
 export type BuiltinAgentExecutionMode = 'chat' | 'agent' | 'goal';
+export type BuiltinAgentCapabilityApprovalRiskTier = 'local_reversible' | 'write' | 'external' | 'control';
+
 export type BuiltinAgentPendingCapabilityApproval = {
   id: string;
   provider_plugin_id?: string;
@@ -53,6 +55,9 @@ export type BuiltinAgentPendingCapabilityApproval = {
   method_label: string;
   display_name?: { en_US: string; zh_Hans: string };
   risk: 'write' | 'control';
+  risk_tier?: BuiltinAgentCapabilityApprovalRiskTier;
+  allow_for_run_eligible?: boolean;
+  queued_count?: number;
   arguments: Record<string, unknown>;
 };
 export type BuiltinAgentGoalRequest = { kind: 'start' } | { kind: 'resume' };
@@ -673,6 +678,8 @@ export type BuiltinAgentOperation =
       approval_id: string;
       auth_id: string;
       allowed: boolean;
+      allow_for_run?: boolean;
+      feedback?: string;
     }
   | {
       type: 'sessions.cancel_goal';

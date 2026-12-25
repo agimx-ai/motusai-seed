@@ -157,7 +157,8 @@ describe('workbenchSidebar profile-isolated running state', () => {
         pendingAskAppIds: [],
       };
       let callCount = 0;
-      const workbenchCall = vi.fn(async () => {
+      const workbenchCall = vi.fn(async (op?: { type?: string }) => {
+        if (op?.type && op.type !== 'snapshot') return { ok: true, entries: [] };
         callCount += 1;
         if (callCount === 1) return stalePromise;
         if (callCount === 2) return freshSnapshot;

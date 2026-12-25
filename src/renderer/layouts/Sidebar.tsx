@@ -371,6 +371,7 @@ export function Sidebar({
             <SidebarNavigation
               view={view}
               selectedKey={selectedNavigationKey}
+              activeOrganizationId={activeOrganization?.id ?? null}
               workbenchLoading={workbenchLoading || switchingOrganization}
               xiaoheiEnabled={xiaoheiEnabled}
               meetingEnabled={meetingEnabled}

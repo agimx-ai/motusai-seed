@@ -981,36 +981,43 @@ export default function App() {
             )}
             {view === 'home' && xiaoheiEnabled && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
-                <HomePage
-                  snapshot={snapshot}
-                  resolvedTheme={resolvedTheme}
-                  actionsContainer={homeActions}
-                  autoOpenTyping={pendingHomeQuickAsk}
-                  onAutoOpenTypingHandled={() => setPendingHomeQuickAsk(false)}
-                  onReturnToPreviousView={canReturnFromPersonal ? returnFromPersonalAgent : undefined}
-                  onOpenWorkbench={(appId, handoffPrompt) => {
-                    dispatchHistory({ type: 'open', page: { view: 'workbench' } });
-                    if (appId) {
-                      workbenchSidebar.dispatchAction({
-                        type: 'select',
-                        appId,
-                        ...(handoffPrompt?.trim()
-                          ? { assistantProfile: 'workbench-copilot' as const, handoffPrompt: handoffPrompt.trim() }
-                          : {}),
-                      });
-                    }
-                  }}
-                  onOpenWorkmate={(roomId) => {
-                    if (!workmateEnabled) return;
-                    if (roomId) setWorkmateInitialRoomId(roomId);
-                    dispatchHistory({ type: 'open', page: { view: 'workmate' } });
-                  }}
-                  onOpenMeeting={(meetingId) => {
-                    if (!meetingEnabled) return;
-                    if (meetingId) setMeetingInitialId(meetingId);
-                    dispatchHistory({ type: 'open', page: { view: 'meeting' } });
-                  }}
-                />
+                <PluginToolDisplayNamesProvider
+                  displayNames={snapshot.agentToolDisplayNames}
+                  toolMeta={snapshot.agentToolMeta}
+                  plugins={snapshot.plugins}
+                  developerMode={snapshot.pluginDevelopmentEnabled}
+                >
+                  <HomePage
+                    snapshot={snapshot}
+                    resolvedTheme={resolvedTheme}
+                    actionsContainer={homeActions}
+                    autoOpenTyping={pendingHomeQuickAsk}
+                    onAutoOpenTypingHandled={() => setPendingHomeQuickAsk(false)}
+                    onReturnToPreviousView={canReturnFromPersonal ? returnFromPersonalAgent : undefined}
+                    onOpenWorkbench={(appId, handoffPrompt) => {
+                      dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+                      if (appId) {
+                        workbenchSidebar.dispatchAction({
+                          type: 'select',
+                          appId,
+                          ...(handoffPrompt?.trim()
+                            ? { assistantProfile: 'workbench-copilot' as const, handoffPrompt: handoffPrompt.trim() }
+                            : {}),
+                        });
+                      }
+                    }}
+                    onOpenWorkmate={(roomId) => {
+                      if (!workmateEnabled) return;
+                      if (roomId) setWorkmateInitialRoomId(roomId);
+                      dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+                    }}
+                    onOpenMeeting={(meetingId) => {
+                      if (!meetingEnabled) return;
+                      if (meetingId) setMeetingInitialId(meetingId);
+                      dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+                    }}
+                  />
+                </PluginToolDisplayNamesProvider>
               </main>
             )}
             {view === 'workmate' && workmateEnabled && (

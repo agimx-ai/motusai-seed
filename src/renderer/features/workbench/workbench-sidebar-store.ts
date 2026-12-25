@@ -350,6 +350,37 @@ let state: WorkbenchSidebarState = {
   backgroundRunAppIds: readPersistedAppIdList(scopedStorageKey(BACKGROUND_RUN_APPS_STORAGE_KEY)),
   badgesByAppId: readPersistedBadges(),
 };
+let lastSyncedBadgesSignature = '';
+
+function syncSidebarBadgesToHost(
+  scopeKey: string,
+  badges: Readonly<Record<string, WorkbenchAppBadge>>,
+): void {
+  if (typeof window === 'undefined' || typeof window.motusSeed?.workbenchCall !== 'function') return;
+  const entries = Object.entries(badges).sort(([a], [b]) => a.localeCompare(b));
+  const payload: Record<string, { count: number; dot: boolean; tone: string; updatedAt?: string }> = {};
+  for (const [appId, badge] of entries) {
+    if (!badge || (badge.count <= 0 && !badge.dot)) continue;
+    payload[appId] = {
+      count: badge.count,
+      dot: badge.dot,
+      tone: badge.tone,
+      ...(badge.updatedAt ? { updatedAt: badge.updatedAt } : {}),
+    };
+  }
+  const hasAny = Object.keys(payload).length > 0;
+  const signature = `${scopeKey}\0${JSON.stringify(payload)}`;
+  if (!hasAny && !lastSyncedBadgesSignature) return;
+  if (signature === lastSyncedBadgesSignature) return;
+  lastSyncedBadgesSignature = signature;
+  void window.motusSeed
+    .workbenchCall({
+      type: 'sidebar.badges.sync',
+      scopeKey,
+      badges: payload,
+    })
+    .catch(() => undefined);
+}
 const runningProfileKeys = new Set<string>();
 let runningPollTimer: ReturnType<typeof setInterval> | null = null;
 let pollingRunning = false;
@@ -427,6 +458,7 @@ function ensureRunningPollTimer() {
 }
 
 function emit() {
+  syncSidebarBadgesToHost(state.scopeKey, state.badgesByAppId);
   for (const listener of listeners) listener();
 }
 
@@ -467,6 +499,7 @@ export const workbenchSidebar = {
   subscribe(listener: Listener): () => void {
     listeners.add(listener);
     ensureHostSubscription();
+    syncSidebarBadgesToHost(state.scopeKey, state.badgesByAppId);
     if (!state.loaded && typeof window !== 'undefined' && typeof window.motusSeed?.workbenchCall === 'function') {
       void workbenchSidebar.refresh();
     }
@@ -1206,6 +1239,7 @@ export const workbenchSidebar = {
       ...next,
     };
     pendingAction = null;
+    lastSyncedBadgesSignature = '';
     emit();
   },
 };

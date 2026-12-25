@@ -1012,7 +1012,14 @@ export function WorkmatePage({
     [localWorkbenchIcons],
   );
 
+  const activeCatalogOrg = useMemo(
+    () => snapshot.catalogOrganizations?.find((o) => o.id === activeWorkmateOrgId) ?? null,
+    [activeWorkmateOrgId, snapshot.catalogOrganizations],
+  );
+  const canManageOrgWorkmate = activeCatalogOrg ? activeCatalogOrg.isMember !== false : true;
+
   const publishableWorkbenches = useMemo<WorkmatePublishableWorkbench[]>(() => {
+    if (!canManageOrgWorkmate) return [];
     const enabledIds = new Set(directory.workbenches.map((wb) => wb.workbench_id));
     return workbenchState.apps
       .filter((app) => {
@@ -1030,7 +1037,7 @@ export function WorkmatePage({
         name: app.name,
         icon: resolveWorkbenchIcon(app.cloud!.workbenchId, app.icon, app.name),
       }));
-  }, [activeWorkmateOrgId, directory.workbenches, resolveWorkbenchIcon, workbenchState.apps]);
+  }, [activeWorkmateOrgId, canManageOrgWorkmate, directory.workbenches, resolveWorkbenchIcon, workbenchState.apps]);
 
   const handleQuickEnableWorkbench = useCallback(
     async (wb: WorkmatePublishableWorkbench): Promise<WorkmateShareCard | null> => {
@@ -2580,7 +2587,12 @@ export function WorkmatePage({
         submitting={submittingModal}
         resolveWorkbenchIcon={resolveWorkbenchIcon}
         publishableWorkbenches={publishableWorkbenches}
-        onQuickEnableWorkbench={handleQuickEnableWorkbench}
+        onQuickEnableWorkbench={canManageOrgWorkmate ? handleQuickEnableWorkbench : undefined}
+        emptyAgentsHint={
+          !canManageOrgWorkmate
+            ? '当前为跨组织调试只读视角（非该组织正式成员），暂不支持在此开启或配置搭子权限；如需协作，可切换回所属组织或通过下方邀请码添加外部智能体。'
+            : undefined
+        }
         onResolveShareCode={handleResolveExternalCard}
         onClose={() => setCreateOpen(false)}
         onSubmit={handleCreateRoom}

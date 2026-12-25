@@ -2601,12 +2601,20 @@ export class BuiltinAgentSessionEngine {
         this.onRunChanged(approvalSlot.state.owner_id, { ...approvalSlot.state });
         for (const wake of approvalSlot.waiters) wake();
       });
+      const smartTieredApproval =
+        input.profile === 'personal' || input.profile === 'workbench-copilot';
       approveDynamicTool = (req) => {
+        const enrichedReq = { ...req, authorizationId: authId, ...(cwd && !req.cwd ? { cwd } : {}) };
+        const classification = approvalController!.classify(enrichedReq);
         const autoApprove =
-          approvalMode === 'full_access' || (approvalMode === 'auto_write' && req.risk === 'write');
+          approvalMode === 'full_access' ||
+          (approvalMode === 'auto_write' && req.risk === 'write') ||
+          (approvalMode === 'request_approval' &&
+            smartTieredApproval &&
+            classification.riskTier === 'local_reversible');
         return autoApprove
-          ? Promise.resolve(approvalController!.allow({ ...req, authorizationId: authId }))
-          : approvalController!.request({ ...req, authorizationId: authId });
+          ? Promise.resolve(approvalController!.allow(enrichedReq))
+          : approvalController!.request(enrichedReq);
       };
     }
 
@@ -4452,6 +4460,8 @@ export class BuiltinAgentSessionEngine {
     approval_id: string;
     auth_id: string;
     allowed: boolean;
+    allow_for_run?: boolean;
+    feedback?: string;
   }): Promise<{ ok: true }> {
     const slot = this.runs.get(input.run_id);
     if (!slot || slot.state.owner_id !== input.owner_id) {
@@ -4459,7 +4469,10 @@ export class BuiltinAgentSessionEngine {
     }
     if (
       slot.state.status !== 'running' ||
-      !slot.approvalController?.respond(input.approval_id, input.auth_id, input.allowed)
+      !slot.approvalController?.respond(input.approval_id, input.auth_id, input.allowed, {
+        ...(input.allow_for_run !== undefined ? { allowForRun: input.allow_for_run } : {}),
+        ...(input.feedback !== undefined ? { feedback: input.feedback } : {}),
+      })
     ) {
       throw Object.assign(
         new Error('Capability approval is no longer pending or belongs to another local client.'),

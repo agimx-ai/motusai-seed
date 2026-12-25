@@ -751,4 +751,72 @@ describe('host-rendered plugin and workbench navigation', () => {
     expect(third.queryByText('nav.meeting')).toBeNull();
     expect(third.getByText('nav.workmate')).toBeTruthy();
   });
+
+  it('clears workmate unread badge immediately when activeOrganizationId changes', async () => {
+    const originalMotusSeed = (window as { motusSeed?: unknown }).motusSeed;
+    let resolveOrg2: ((rooms: Array<{ unread_count: number; pending_receipt_count: number }>) => void) | null = null;
+    const workmateListRooms = vi
+      .fn()
+      .mockResolvedValueOnce([{ unread_count: 2, pending_receipt_count: 1 }])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOrg2 = resolve;
+          }),
+      );
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workmateListRooms,
+        subscribe: () => () => undefined,
+      },
+    });
+    try {
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+      const { rerender } = render(
+        <I18nextProvider i18n={i18n}>
+          <SidebarNavigation
+            view="home"
+            activeOrganizationId="org-a"
+            workmateEnabled={true}
+            onNavigate={vi.fn()}
+            onOpenPlugin={vi.fn()}
+          />
+        </I18nextProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const workmateBtn = screen.getByRole('button', { name: /Workmate/ });
+      expect(workmateBtn.textContent).toContain('3');
+
+      // Switching org immediately clears the stale badge BEFORE the new org's request resolves
+      rerender(
+        <I18nextProvider i18n={i18n}>
+          <SidebarNavigation
+            view="home"
+            activeOrganizationId="org-b"
+            workmateEnabled={true}
+            onNavigate={vi.fn()}
+            onOpenPlugin={vi.fn()}
+          />
+        </I18nextProvider>,
+      );
+      expect(screen.getByRole('button', { name: /Workmate/ }).textContent).not.toContain('3');
+
+      await act(async () => {
+        resolveOrg2?.([]);
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('button', { name: /Workmate/ }).textContent).not.toContain('3');
+    } finally {
+      if (originalMotusSeed === undefined) {
+        delete (window as { motusSeed?: unknown }).motusSeed;
+      } else {
+        Object.defineProperty(window, 'motusSeed', { configurable: true, value: originalMotusSeed });
+      }
+    }
+  });
 });

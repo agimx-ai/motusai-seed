@@ -1260,4 +1260,52 @@ describe('builtin agent dynamic seed tools', () => {
       'custom_ping',
     ]);
   });
+
+  it('normalizes top-level oneOf/anyOf/allOf tool schemas into provider-compatible object schemas', () => {
+    const adapted = adaptToolInputSchema({
+      provider_plugin_id: 'com.motusai.seed.wecom-bot',
+      capability_id: 'wecom_smart_table',
+      method: 'edit_data',
+      tool_name: 'edit_wecom_smart_table_data',
+      description: 'Edit smart table rows',
+      risk: 'write',
+      input_schema: {
+        type: 'object',
+        properties: {
+          docid: { type: 'string' },
+          sheet_id: { type: 'string' },
+        },
+        required: ['docid'],
+        oneOf: [
+          {
+            properties: {
+              action: { type: 'string', const: 'add' },
+              records: { type: 'array' },
+            },
+            required: ['action', 'records'],
+          },
+          {
+            properties: {
+              action: { type: 'string', const: 'delete' },
+              record_ids: { type: 'array' },
+            },
+            required: ['action', 'record_ids'],
+          },
+        ],
+      },
+    });
+
+    expect(adapted.type).toBe('object');
+    expect(adapted).not.toHaveProperty('oneOf');
+    expect(adapted).not.toHaveProperty('anyOf');
+    expect(adapted).not.toHaveProperty('allOf');
+    expect(adapted.properties).toMatchObject({
+      docid: { type: 'string' },
+      sheet_id: { type: 'string' },
+      action: { type: 'string', const: 'add' },
+      records: { type: 'array' },
+      record_ids: { type: 'array' },
+    });
+    expect(adapted.required).toEqual(['docid', 'action']);
+  });
 });

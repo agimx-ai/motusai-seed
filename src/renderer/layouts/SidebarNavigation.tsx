@@ -80,6 +80,7 @@ function SidebarNavigationLabel({ title }: { title: string }) {
 export function SidebarNavigation({
   view,
   selectedKey,
+  activeOrganizationId = null,
   workbenchLoading = false,
   xiaoheiEnabled = true,
   meetingEnabled = true,
@@ -90,6 +91,7 @@ export function SidebarNavigation({
 }: {
   view: View;
   selectedKey?: string;
+  activeOrganizationId?: string | null;
   workbenchLoading?: boolean;
   xiaoheiEnabled?: boolean;
   meetingEnabled?: boolean;
@@ -116,8 +118,9 @@ export function SidebarNavigation({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    // Immediately clear previous organization's badge when switching orgs or disabling Workmate
+    setWorkmateBadgeCount(0);
     if (!workmateEnabled) {
-      setWorkmateBadgeCount(0);
       return;
     }
     if (!window.motusSeed?.workmateListRooms || !window.motusSeed?.subscribe) return;
@@ -142,7 +145,7 @@ export function SidebarNavigation({
       active = false;
       unsub();
     };
-  }, [workmateEnabled]);
+  }, [workmateEnabled, activeOrganizationId]);
 
   useEffect(() => {
     if (workbenchLoading) {

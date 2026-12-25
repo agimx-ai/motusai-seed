@@ -226,4 +226,23 @@ describe('WorkmateCreateRoomDialog', () => {
       });
     });
   });
+
+  it('hides quick-enable buttons and renders read-only hint in non-member debug view', () => {
+    render(
+      <WorkmateCreateRoomDialog
+        open
+        directory={{ colleagues: [], workbenches: [] }}
+        submitting={false}
+        resolveWorkbenchIcon={() => 'calendar-clock'}
+        publishableWorkbenches={[]}
+        emptyAgentsHint="当前为跨组织调试只读视角（非该组织正式成员），暂不支持在此开启或配置搭子权限。"
+        onResolveShareCode={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: '开启并选中' })).toBeNull();
+    expect(screen.getByText(/跨组织调试只读视角/)).toBeTruthy();
+  });
 });

@@ -199,11 +199,81 @@ async function buildWorkspaceResourceDetails(
   return resources.length > 0 ? { workspace_resources: resources } : {};
 }
 
+const FORBIDDEN_TOP_LEVEL_SCHEMA_KEYWORDS = ['oneOf', 'anyOf', 'allOf', 'enum', 'const', 'not'] as const;
+
+function normalizeTopLevelObjectSchema(raw: Record<string, unknown>): Record<string, unknown> {
+  const hasForbidden = FORBIDDEN_TOP_LEVEL_SCHEMA_KEYWORDS.some((key) => key in raw);
+  const needsObjectType = raw.type !== 'object' || !raw.properties || typeof raw.properties !== 'object' || Array.isArray(raw.properties);
+  if (!hasForbidden && !needsObjectType) {
+    return raw;
+  }
+
+  const next: Record<string, unknown> = { ...raw, type: 'object' };
+  const mergedProperties: Record<string, unknown> =
+    raw.properties && typeof raw.properties === 'object' && !Array.isArray(raw.properties)
+      ? { ...(raw.properties as Record<string, unknown>) }
+      : {};
+  const baseRequired = Array.isArray(raw.required)
+    ? raw.required.filter((item): item is string => typeof item === 'string')
+    : [];
+  const requiredSet = new Set<string>(baseRequired);
+
+  const mergeBranchProperties = (branches: unknown, intersectRequired: boolean) => {
+    if (!Array.isArray(branches)) return;
+    let commonRequired: string[] | null = null;
+    for (const branch of branches) {
+      if (!branch || typeof branch !== 'object' || Array.isArray(branch)) continue;
+      const rec = branch as Record<string, unknown>;
+      if (rec.properties && typeof rec.properties === 'object' && !Array.isArray(rec.properties)) {
+        for (const [propKey, propSchema] of Object.entries(rec.properties as Record<string, unknown>)) {
+          if (!(propKey in mergedProperties)) {
+            mergedProperties[propKey] = propSchema;
+          }
+        }
+      }
+      if (intersectRequired) {
+        const branchReq = new Set<string>(
+          Array.isArray(rec.required)
+            ? rec.required.filter((item): item is string => typeof item === 'string')
+            : [],
+        );
+        commonRequired =
+          commonRequired === null
+            ? [...branchReq]
+            : commonRequired.filter((item) => branchReq.has(item));
+      } else if (Array.isArray(rec.required)) {
+        for (const reqKey of rec.required) {
+          if (typeof reqKey === 'string') requiredSet.add(reqKey);
+        }
+      }
+    }
+    if (intersectRequired && commonRequired) {
+      for (const reqKey of commonRequired) requiredSet.add(reqKey);
+    }
+  };
+
+  if ('allOf' in raw) mergeBranchProperties(raw.allOf, false);
+  if ('oneOf' in raw) mergeBranchProperties(raw.oneOf, true);
+  if ('anyOf' in raw) mergeBranchProperties(raw.anyOf, true);
+
+  for (const key of FORBIDDEN_TOP_LEVEL_SCHEMA_KEYWORDS) {
+    delete next[key];
+  }
+  next.properties = mergedProperties;
+  if (requiredSet.size > 0) {
+    next.required = [...requiredSet];
+  } else {
+    delete next.required;
+  }
+  return next;
+}
+
 export function adaptToolInputSchema(descriptor: DynamicAgentToolDescriptor): Record<string, unknown> {
-  const schema =
+  const rawSchema =
     descriptor.input_schema && typeof descriptor.input_schema === 'object'
       ? descriptor.input_schema
       : { type: 'object', properties: {}, additionalProperties: true };
+  const schema = normalizeTopLevelObjectSchema(rawSchema);
 
   const omitKeys = new Set<string>(hiddenArgumentNames(descriptor.annotations));
   if (isWorkspaceScoped(descriptor.annotations)) {
@@ -1019,8 +1089,10 @@ export function buildSeedAgentTools(
                 methodLabel: descriptor.method_label || descriptor.method,
                 ...(descriptor.display_name_localized ? { displayName: descriptor.display_name_localized } : {}),
                 risk: descriptor.risk,
+                ...(descriptor.annotations ? { annotations: descriptor.annotations } : {}),
                 arguments: nextArgs,
                 displayArguments: rawArgs,
+                ...(options.cwd ? { cwd: options.cwd } : {}),
                 authorizationId: options.authId ?? '',
                 signal,
               })

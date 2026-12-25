@@ -1122,7 +1122,7 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
 
       expect(screen.getByTestId('home-stage-inner').className).toContain('max-w-[820px]');
       const scrollHost = screen.getByTestId('home-reply-scroll');
-      expect(scrollHost.firstElementChild?.className).toContain('pb-11');
+      expect(scrollHost.firstElementChild?.className).toContain('pb-16');
     } finally {
       actionsHost.remove();
     }

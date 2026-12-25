@@ -1,10 +1,8 @@
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   ChevronRight,
   Paperclip,
-  ShieldAlert,
   Square,
   Volume2,
   VolumeX,
@@ -26,6 +24,10 @@ import type {
 } from '../../../shared/agent-runtime';
 import type { WorkbenchBuildAttachment } from '../../../shared/contracts';
 import { userFacingErrorMessage } from '../../lib/errors';
+import {
+  WorkbenchCapabilityApprovalCard,
+  type CapabilityApprovalDecision,
+} from '../workbench/WorkbenchCapabilityApprovalCard';
 import { WorkbenchVoiceBeam } from '../workbench/WorkbenchVoiceBeam';
 import type { WorkbenchVoiceState } from '../workbench/use-workbench-voice';
 
@@ -135,7 +137,8 @@ export function useHomePersonalAgent({
   }, [scopeKey]);
 
   const resolveApproval = useCallback(
-    (allowed: boolean) => resolveHomePersonalApproval(scopeKey, allowed),
+    (decision: boolean | CapabilityApprovalDecision) =>
+      resolveHomePersonalApproval(scopeKey, decision),
     [scopeKey],
   );
 
@@ -520,7 +523,7 @@ export function HomeInlineReplyCard({
   onToggleSpeech?: () => void;
   onStop: () => void;
   onDismiss: () => void;
-  onResolveApproval: (allowed: boolean) => void;
+  onResolveApproval: (decision: CapabilityApprovalDecision) => void;
   onAnswerQuestion: (
     qId: string,
     qText: string,
@@ -759,79 +762,65 @@ export function HomeInlineReplyCard({
         </div>
       </div>
 
-      {/* Zone 2: Dedicated Scrollable Output Body (cleanly separated from header and action dock) */}
-      <div className="relative z-[2] flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scrollRef}
-          data-testid="home-reply-scroll"
-          className="min-h-0 flex-1 overflow-y-auto"
-        >
-          <div ref={contentRef} className="space-y-2.5 px-4 pt-3.5 pb-11">
-            {latest.reply || (awaitingUserAction && latest.liveNote) ? (
-              <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_table]:w-full [&_.seed-markdown_td]:align-top [&_.seed-markdown_td]:tabular-nums [&_.seed-markdown_th]:whitespace-nowrap [&_.seed-markdown_ul]:my-2">
-                <MarkdownContent streaming={running && !awaitingUserAction}>
-                  {latest.reply || latest.liveNote || ''}
-                </MarkdownContent>
-              </div>
-            ) : running && !latest.error && !awaitingUserAction ? (
-              <AmbientPresenceLine note={latest.liveNote} />
-            ) : null}
-
-            {latest.error && (
-              <div className="break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/8 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-red-600 dark:text-red-400">
-                {userFacingErrorMessage(latest.error)}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {showScrollDown && (
-          <button
-            type="button"
-            onClick={scrollToBottom}
-            aria-label="回到底部"
-            title="回到底部"
-            className="absolute bottom-2 left-1/2 z-10 grid size-7 -translate-x-1/2 place-items-center rounded-full border border-border bg-card/95 text-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-muted"
+      {/* Zone 2: Dedicated Scrollable Output Body (hidden when empty during pure approval/question sign-off) */}
+      {(!awaitingUserAction || Boolean(latest.reply || latest.liveNote || latest.error)) && (
+        <div className="relative z-[2] flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            data-testid="home-reply-scroll"
+            className="min-h-0 flex-1 overflow-y-auto"
           >
-            <ArrowDown size={13} />
-          </button>
-        )}
-      </div>
+            <div ref={contentRef} className="space-y-2.5 px-4 pt-3.5 pb-16">
+              {latest.reply || (awaitingUserAction && latest.liveNote) ? (
+                <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_table]:w-full [&_.seed-markdown_td]:align-top [&_.seed-markdown_td]:break-normal [&_.seed-markdown_td]:tabular-nums [&_.seed-markdown_td:not(:first-child)]:[word-break:keep-all] [&_.seed-markdown_th]:whitespace-nowrap [&_.seed-markdown_ul]:my-2">
+                  <MarkdownContent streaming={running && !awaitingUserAction}>
+                    {latest.reply || latest.liveNote || ''}
+                  </MarkdownContent>
+                </div>
+              ) : running && !latest.error && !awaitingUserAction ? (
+                <AmbientPresenceLine note={latest.liveNote} />
+              ) : null}
+
+              {latest.error && (
+                <div className="break-words [overflow-wrap:anywhere] rounded-xl border border-red-500/30 bg-red-500/8 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-red-600 dark:text-red-400">
+                  {userFacingErrorMessage(latest.error)}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {showScrollDown && (
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              aria-label="回到底部"
+              title="回到底部"
+              className="absolute right-4 bottom-3 z-10 grid size-7 place-items-center rounded-full border border-border/85 bg-card/95 text-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-muted"
+            >
+              <ArrowDown size={13} />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Zone 3: Pinned Interactive Action Dock (Approval / Clarification Question — never clipped mid-scroll) */}
       {pendingApproval && (
         <div
           data-approval-dock
-          className="relative z-[2] max-h-[46%] shrink-0 overflow-y-auto border-t border-amber-500/30 bg-amber-500/[0.06] px-4 py-3"
+          className={`relative z-[2] shrink-0 overflow-y-auto ${
+            latest.reply || latest.liveNote || latest.error
+              ? 'max-h-[72%] border-t border-border/65 bg-muted/15 dark:bg-white/[0.02]'
+              : 'max-h-[85%]'
+          }`}
         >
-          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-amber-700 dark:text-amber-300">
-            <ShieldAlert size={14} />
-            <span>需要你确认执行：{pendingApproval.method_label || pendingApproval.method}</span>
-          </div>
-          {Object.keys(pendingApproval.arguments ?? {}).length > 0 && (
-            <pre className="mt-2 mb-0 max-h-28 overflow-auto rounded-lg bg-background/85 p-2.5 font-mono text-[11px] text-foreground/85 select-text">
-              {JSON.stringify(pendingApproval.arguments, null, 2)}
-            </pre>
-          )}
-          <div className="mt-2.5 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => onResolveApproval(true)}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-[9px] bg-foreground px-3 text-[12px] font-medium text-background hover:opacity-88 disabled:opacity-50"
-            >
-              <Check size={12} />
-              允许执行
-            </button>
-            <button
-              type="button"
-              disabled={busyAction}
-              onClick={() => onResolveApproval(false)}
-              className="inline-flex h-[30px] items-center rounded-[9px] border border-border/80 bg-background px-3 text-[12px] text-foreground hover:bg-muted disabled:opacity-50"
-            >
-              拒绝
-            </button>
-          </div>
+          <WorkbenchCapabilityApprovalCard
+            approval={pendingApproval}
+            embedded
+            submitting={busyAction}
+            resolvedTheme={resolvedTheme}
+            onRespond={onResolveApproval}
+            onStop={onStop}
+          />
         </div>
       )}
 

@@ -35,6 +35,7 @@ export type WorkmateCreateRoomDialogProps = {
   onQuickEnableWorkbench?: (
     wb: WorkmatePublishableWorkbench,
   ) => Promise<WorkmateShareCard | null>;
+  emptyAgentsHint?: string;
   onResolveShareCode: (code: string) => Promise<WorkmateShareCard>;
   onClose: () => void;
   onSubmit: (payload: {
@@ -88,6 +89,7 @@ export function WorkmateCreateRoomDialog({
   resolveWorkbenchIcon,
   publishableWorkbenches = [],
   onQuickEnableWorkbench,
+  emptyAgentsHint,
   onResolveShareCode,
   onClose,
   onSubmit,
@@ -443,7 +445,8 @@ export function WorkmateCreateRoomDialog({
                           </div>
                         ) : (
                           <p className="m-0">
-                            暂无已开启搭子的团队智能体。可先将工作台发布到企业云端，并在「发布 → 搭子协作」中开启。
+                            {emptyAgentsHint ??
+                              '暂无已开启搭子的团队智能体。可先将工作台发布到企业云端，并在「发布 → 搭子协作」中开启。'}
                           </p>
                         )}
                       </div>

@@ -528,6 +528,16 @@ export class SeedRuntime {
     string,
     Map<string, import('../shared/contracts').WorkbenchCloudBadgeItem>
   >();
+  private readonly workbenchSidebarBadgesByAppId = new Map<
+    string,
+    {
+      count: number;
+      dot: boolean;
+      tone: 'danger' | 'warning' | 'info' | 'neutral';
+      updated_at: string;
+    }
+  >();
+  private lastWorkbenchBadgeSyncAt = 0;
   private cachedLaunchAtLogin: { value: boolean; checkedAt: number } | null = null;
   private activeWorkbenchConsults = 0;
   private readonly workbenchConsultWaiters: Array<() => void> = [];
@@ -9041,6 +9051,55 @@ export class SeedRuntime {
     store.set(providerPluginId, providerMap);
   }
 
+  private hasAnyCloudWorkbenchBadge(): boolean {
+    const store = this.workbenchBadgesByProvider;
+    if (!store) return false;
+    for (const providerMap of store.values()) {
+      for (const badge of providerMap.values()) {
+        if (badge.count > 0 || badge.dot) return true;
+      }
+    }
+    return false;
+  }
+
+  private resolveEffectiveWorkbenchBadge(
+    appId: string,
+    cloudWorkbenchId: string | null | undefined,
+    providerPluginId?: string | null,
+  ): {
+    count: number;
+    dot: boolean;
+    tone: 'danger' | 'warning' | 'info' | 'neutral';
+    updated_at: string;
+  } | null {
+    const cloudBadge = this.lookupWorkbenchBadge(cloudWorkbenchId, providerPluginId);
+    const localBadge = this.workbenchSidebarBadgesByAppId?.get(appId) ?? null;
+    const hasCloud = Boolean(cloudBadge && (cloudBadge.count > 0 || cloudBadge.dot));
+    const hasLocal = Boolean(localBadge && (localBadge.count > 0 || localBadge.dot));
+    if (hasCloud && hasLocal) {
+      const cloudTs = Date.parse(cloudBadge!.updated_at);
+      const localTs = Date.parse(localBadge!.updated_at);
+      if (Number.isFinite(localTs) && (!Number.isFinite(cloudTs) || localTs > cloudTs)) {
+        return localBadge!;
+      }
+      return {
+        count: cloudBadge!.count,
+        dot: cloudBadge!.dot,
+        tone: cloudBadge!.tone,
+        updated_at: cloudBadge!.updated_at,
+      };
+    }
+    if (hasCloud) {
+      return {
+        count: cloudBadge!.count,
+        dot: cloudBadge!.dot,
+        tone: cloudBadge!.tone,
+        updated_at: cloudBadge!.updated_at,
+      };
+    }
+    return hasLocal ? localBadge! : null;
+  }
+
   private lookupWorkbenchBadge(
     cloudWorkbenchId: string | null | undefined,
     providerPluginId?: string | null,
@@ -9112,6 +9171,7 @@ export class SeedRuntime {
         // Best-effort sync; ignore offline/unconfigured cloud connectors
       }
     }
+    this.lastWorkbenchBadgeSyncAt = Date.now();
     return { entries };
   }
 
@@ -9256,6 +9316,50 @@ export class SeedRuntime {
       } catch {
         return null as T;
       }
+    }
+    if (operation.type === 'sidebar.badges.sync') {
+      const expectedScope = this.activeWorkbenchScopeId() || 'default';
+      const incomingScope = typeof operation.scopeKey === 'string' && operation.scopeKey.trim()
+        ? operation.scopeKey.trim()
+        : 'default';
+      if (incomingScope !== expectedScope) {
+        return { ok: false, stale: true } as T;
+      }
+      const next = new Map<
+        string,
+        {
+          count: number;
+          dot: boolean;
+          tone: 'danger' | 'warning' | 'info' | 'neutral';
+          updated_at: string;
+        }
+      >();
+      const rawBadges =
+        operation.badges && typeof operation.badges === 'object' && !Array.isArray(operation.badges)
+          ? operation.badges
+          : {};
+      const validTones = new Set(['danger', 'warning', 'info', 'neutral']);
+      for (const [appId, entry] of Object.entries(rawBadges)) {
+        const cleanAppId = appId.trim();
+        if (!cleanAppId || !entry || typeof entry !== 'object') continue;
+        const count =
+          typeof entry.count === 'number' && Number.isFinite(entry.count)
+            ? Math.max(0, Math.min(9999, Math.floor(entry.count)))
+            : 0;
+        const dot = entry.dot === true;
+        if (count === 0 && !dot) continue;
+        const tone = (
+          typeof entry.tone === 'string' && validTones.has(entry.tone) ? entry.tone : 'danger'
+        ) as 'danger' | 'warning' | 'info' | 'neutral';
+        const updatedAt =
+          typeof entry.updatedAt === 'string' && entry.updatedAt.trim()
+            ? entry.updatedAt.trim()
+            : new Date().toISOString();
+        next.set(cleanAppId, { count, dot, tone, updated_at: updatedAt });
+      }
+      this.workbenchSidebarBadgesByAppId.clear();
+      for (const [k, v] of next) this.workbenchSidebarBadgesByAppId.set(k, v);
+      return { ok: true, count: next.size } as T;
     }
     if (operation.type === 'cloud.badges.list') {
       return (await this.syncWorkbenchBadgesBestEffort(operation.providerPluginId)) as T;
@@ -9425,6 +9529,8 @@ export class SeedRuntime {
     this.workbenchMentionSourcesCache = null;
     this.workbenchCopilotState?.clear?.();
     this.workbenchAppNames?.clear?.();
+    this.workbenchSidebarBadgesByAppId?.clear?.();
+    this.lastWorkbenchBadgeSyncAt = 0;
     if (Array.isArray(this.workbenchTrayApps)) {
       this.workbenchTrayApps = [];
     }
@@ -9928,6 +10034,8 @@ export class SeedRuntime {
     runId: string;
     approvalId: string;
     allowed: boolean;
+    allowForRun?: boolean;
+    feedback?: string;
   }): Promise<{ ok: true }> {
     return (await this.agentRuntime.call({
       type: 'runs.respond_approval',
@@ -9936,6 +10044,8 @@ export class SeedRuntime {
       approval_id: input.approvalId,
       auth_id: this.workbenchApprovalAuthId,
       allowed: input.allowed,
+      ...(input.allowForRun !== undefined ? { allow_for_run: input.allowForRun } : {}),
+      ...(input.feedback !== undefined ? { feedback: input.feedback } : {}),
     })) as { ok: true };
   }
 
@@ -10370,19 +10480,9 @@ export class SeedRuntime {
   }
 
   private async buildWorkbenchBadgeHomeSignals(): Promise<HomeSignalCard[]> {
-    const store = this.workbenchBadgesByProvider;
-    if (!store || store.size === 0) return [];
-    let hasActiveBadge = false;
-    for (const providerMap of store.values()) {
-      for (const badge of providerMap.values()) {
-        if (badge.count > 0 || badge.dot) {
-          hasActiveBadge = true;
-          break;
-        }
-      }
-      if (hasActiveBadge) break;
-    }
-    if (!hasActiveBadge) return [];
+    const hasCloudBadge = this.hasAnyCloudWorkbenchBadge();
+    const hasLocalBadge = (this.workbenchSidebarBadgesByAppId?.size ?? 0) > 0;
+    if (!hasCloudBadge && !hasLocalBadge) return [];
 
     const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
       manifest?: {
@@ -10403,7 +10503,11 @@ export class SeedRuntime {
     const apps = snap?.manifest?.apps ?? snap?.apps ?? [];
     const signals: HomeSignalCard[] = [];
     for (const app of apps) {
-      const badge = this.lookupWorkbenchBadge(app.cloud?.workbenchId, app.cloud?.providerPluginId);
+      const badge = this.resolveEffectiveWorkbenchBadge(
+        app.id,
+        app.cloud?.workbenchId,
+        app.cloud?.providerPluginId,
+      );
       if (!badge || (badge.count <= 0 && !badge.dot)) continue;
       const severity: HomeSignalCard['severity'] =
         badge.tone === 'danger' ? 'urgent' : badge.tone === 'warning' ? 'high' : 'normal';
@@ -10470,7 +10574,9 @@ export class SeedRuntime {
       typeof this.isEnterpriseCloudMode === 'function' &&
       this.isEnterpriseCloudMode() &&
       typeof this.syncWorkbenchBadgesBestEffort === 'function' &&
-      (forceRefresh || (this.workbenchBadgesByProvider?.size ?? 0) === 0);
+      (forceRefresh ||
+        !this.hasAnyCloudWorkbenchBadge() ||
+        Date.now() - (this.lastWorkbenchBadgeSyncAt ?? 0) > 30_000);
 
     const providers = this.listAnnotatedHomeMethods('home.signal_provider');
     const nowMs = Date.now();
@@ -10835,7 +10941,7 @@ export class SeedRuntime {
             const tn = typeof m.annotations?.['agent.tool_name'] === 'string'
               ? m.annotations['agent.tool_name']
               : m.name;
-            if (toolNames.length < 4) toolNames.push(tn);
+            if (toolNames.length < 6) toolNames.push(tn);
           }
         }
       }
@@ -10846,7 +10952,7 @@ export class SeedRuntime {
         items.push(`- ${name}（${tags.join(' · ')}）`);
       }
     }
-    return items.slice(0, 12);
+    return items.slice(0, 30);
   }
 
   private async buildPersonalContextPrompt(extraGuidance?: string): Promise<string> {
@@ -10951,10 +11057,10 @@ export class SeedRuntime {
     }
     if (action === 'workbench.list') {
       if (
-        (this.workbenchBadgesByProvider?.size ?? 0) === 0 &&
         typeof this.isEnterpriseCloudMode === 'function' &&
         this.isEnterpriseCloudMode() &&
-        typeof this.syncWorkbenchBadgesBestEffort === 'function'
+        typeof this.syncWorkbenchBadgesBestEffort === 'function' &&
+        (!this.hasAnyCloudWorkbenchBadge() || Date.now() - (this.lastWorkbenchBadgeSyncAt ?? 0) > 30_000)
       ) {
         await Promise.race([
           this.syncWorkbenchBadgesBestEffort().catch(() => undefined),
@@ -10979,7 +11085,11 @@ export class SeedRuntime {
       };
       const apps = snap.manifest?.apps ?? snap.apps ?? [];
       const workbenches = apps.map((a) => {
-        const badge = this.lookupWorkbenchBadge(a.cloud?.workbenchId, a.cloud?.providerPluginId);
+        const badge = this.resolveEffectiveWorkbenchBadge(
+          a.id,
+          a.cloud?.workbenchId,
+          a.cloud?.providerPluginId,
+        );
         return {
           app_id: a.id,
           name: a.name,
@@ -11261,7 +11371,7 @@ export class SeedRuntime {
   }
 
   private async withWorkbenchConsultSlot<T>(work: () => Promise<T>): Promise<T> {
-    const maxConcurrent = 2;
+    const maxConcurrent = 4;
     const waiters = this.workbenchConsultWaiters;
     if (waiters && (this.activeWorkbenchConsults ?? 0) >= maxConcurrent) {
       await new Promise<void>((resolve) => {
@@ -11286,6 +11396,7 @@ export class SeedRuntime {
     workbench_name: string;
     answer: string;
     tools_used: string[];
+    timed_out?: boolean;
   }> {
     return await this.withWorkbenchConsultSlot(async () => {
       const contextId = this.workbenchAssistantContextId(appId, 'workbench-copilot');
@@ -11309,6 +11420,7 @@ export class SeedRuntime {
       const guidance = [
         `你正在作为「${workbenchName}」工作台的专属业务专家，响应个人助理「小黑」的后台只读调研委托。`,
         '请直接运用本工作台的业务口径、Authorized Data Catalog、workbench_query_dataset（含 joins / group_by / metrics）与只读云函数给出精准结论、核心数字与依据。',
+        '请优先用 1–2 次聚焦聚合查询在 25 秒内给出高密度结论，避免逐条翻页扫描全表导致超时。',
         '后台委派模式下工作台前端页面未打开：禁止执行未获用户前台确认的写回/删除操作（若任务需要写入或修改数据，仅在结论中列出建议操作方案交由小黑向用户确认）。',
         '用简洁、结构化的中文汇报核心结论与关键依据，不要暴露内部技术表名或参数 ID。',
       ].join('\n');
@@ -11330,14 +11442,14 @@ export class SeedRuntime {
       let collected = '';
       let lastStatus = submitted.status;
       const toolsUsed = new Set<string>();
-      const deadline = Date.now() + 75_000;
+      const deadline = Date.now() + 35_000;
       while (Date.now() < deadline && !this.stopping) {
         const polled = (await this.agentRuntime.call({
           type: 'runs.events',
           owner_id: 'builtin.personal.consult',
           run_id: submitted.run_id,
           after: cursor,
-          wait_ms: 4_000,
+          wait_ms: 2_500,
         })) as {
           run: import('../shared/agent-runtime').BuiltinAgentRunState;
           events: import('../shared/agent-runtime').BuiltinAgentRunEvent[];
@@ -11363,7 +11475,8 @@ export class SeedRuntime {
         }
       }
 
-      if (lastStatus === 'running') {
+      const timedOut = lastStatus === 'running';
+      if (timedOut) {
         await this.agentRuntime
           .call({
             type: 'runs.cancel',
@@ -11384,11 +11497,19 @@ export class SeedRuntime {
         if (lastAssistant?.text) collected = lastAssistant.text;
       }
 
+      const trimmed = collected.trim();
+      const answer = timedOut
+        ? trimmed
+          ? `${trimmed}\n\n（注：「${workbenchName}」深度核查超时，以上为已采集的阶段性结果，如需明细可稍后单独深查。）`
+          : `「${workbenchName}」在 35 秒内尚未返回完整结果，已自动熔断跳过以避免阻塞整体简报，可稍后单独深查。`
+        : trimmed || `未能从「${workbenchName}」业务助手获取到有效分析结论。`;
+
       return {
         app_id: appId,
         workbench_name: workbenchName,
-        answer: collected.trim() || `未能从「${workbenchName}」业务助手获取到有效分析结论。`,
+        answer,
         tools_used: [...toolsUsed],
+        ...(timedOut ? { timed_out: true } : {}),
       };
     });
   }
@@ -12076,6 +12197,8 @@ export class SeedRuntime {
     runId: string;
     approvalId: string;
     allowed: boolean;
+    allowForRun?: boolean;
+    feedback?: string;
   }): Promise<{ ok: true }> {
     return (await this.agentRuntime.call({
       type: 'runs.respond_approval',
@@ -12084,6 +12207,8 @@ export class SeedRuntime {
       approval_id: input.approvalId,
       auth_id: this.workbenchApprovalAuthId,
       allowed: input.allowed,
+      ...(input.allowForRun !== undefined ? { allow_for_run: input.allowForRun } : {}),
+      ...(input.feedback !== undefined ? { feedback: input.feedback } : {}),
     })) as { ok: true };
   }
 
