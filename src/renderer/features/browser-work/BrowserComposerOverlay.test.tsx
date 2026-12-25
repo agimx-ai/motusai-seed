@@ -247,6 +247,13 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
     expect(container.querySelector('[data-slot="workbench-attachment-strip"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="workbench-attachment-card"]')).not.toBeNull();
 
+    // Attaching a file keeps the restrained 'pill' LiquidGlass shadow (no clipped heavy 'panel' box)
+    // and switches the input bar into stacked 2-row layout while syncing expanded height.
+    const surface = container.querySelector('[data-glass-variant]') as HTMLElement | null;
+    expect(surface?.getAttribute('data-glass-variant')).toBe('pill');
+    const layoutEl = container.querySelector('[data-composer-layout]') as HTMLElement | null;
+    expect(layoutEl?.getAttribute('data-composer-layout')).toBe('stacked');
+
     // Opening attachment preview expands composerView to fullscreen so PreviewDialog/ImagePreview is unclipped
     syncBoundsMock.mockClear();
     fireEvent.click(previewBtn);
@@ -265,10 +272,75 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
       expect.not.objectContaining({ fullscreen: true }),
     );
 
-    // Removing the attachment removes the canonical card cleanly
+    // Removing the attachment removes the canonical card cleanly and restores single-line pill layout
     fireEvent.click(screen.getByRole('button', { name: /移除 notes\.txt/ }));
     await waitFor(() => {
       expect(container.querySelector('[data-slot="workbench-attachment-card"]')).toBeNull();
     });
+    expect(container.querySelector('[data-composer-layout]')?.getAttribute('data-composer-layout')).toBe('inline');
+  });
+
+  it('morphs smoothly between single-line pill and auto-growing stacked card on multiline input without remounting textarea', async () => {
+    const syncBoundsMock = window.motusSeed.browserWorkSyncComposerBounds as ReturnType<typeof vi.fn>;
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      makeState({ mode: 'idle' }),
+    );
+
+    const { container } = render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserComposerOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    const textarea = (await screen.findByPlaceholderText('告诉小黑要做什么')) as HTMLTextAreaElement;
+    const card = textarea.closest('[data-glass-variant]') as HTMLElement;
+    let cardScrollHeight = 46;
+    Object.defineProperty(card, 'scrollHeight', {
+      configurable: true,
+      get: () => cardScrollHeight,
+    });
+    let textareaScrollHeight = 32;
+    Object.defineProperty(textarea, 'scrollHeight', {
+      configurable: true,
+      get: () => textareaScrollHeight,
+    });
+
+    // 1. Single-line typing stays inline pill
+    fireEvent.change(textarea, { target: { value: '1111' } });
+    expect(container.querySelector('[data-composer-layout]')?.getAttribute('data-composer-layout')).toBe('inline');
+    expect(card.getAttribute('data-glass-variant')).toBe('pill');
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    // 2. Multiline input (Shift+Enter -> '\n') switches to stacked 2-row card, keeps the SAME textarea node,
+    //    auto-grows textarea height without scrollbar, and syncs expanded card height to main process
+    syncBoundsMock.mockClear();
+    textareaScrollHeight = 72;
+    cardScrollHeight = 128;
+    fireEvent.change(textarea, { target: { value: '1111\n2222\n3333' } });
+
+    expect(container.querySelector('[data-composer-layout]')?.getAttribute('data-composer-layout')).toBe('stacked');
+    expect(screen.getByPlaceholderText('告诉小黑要做什么')).toBe(textarea);
+    expect(card.getAttribute('data-glass-variant')).toBe('pill');
+    expect(textarea.style.height).toBe('72px');
+    expect(textarea.style.overflowY).toBe('hidden');
+    expect(syncBoundsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ height: 128 + 56 }),
+    );
+
+    // 3. Overflowing past max height enables vertical scrolling at the capped height
+    textareaScrollHeight = 240;
+    fireEvent.change(textarea, { target: { value: '1\n2\n3\n4\n5\n6\n7\n8\n9\n10' } });
+    expect(textarea.style.height).toBe('168px');
+    expect(textarea.style.overflowY).toBe('auto');
+
+    // 4. Clearing back to single line collapses cleanly to inline pill
+    textareaScrollHeight = 32;
+    cardScrollHeight = 46;
+    fireEvent.change(textarea, { target: { value: '1111' } });
+    expect(container.querySelector('[data-composer-layout]')?.getAttribute('data-composer-layout')).toBe('inline');
+    expect(textarea.style.height).toBe('32px');
+    expect(textarea.style.overflowY).toBe('hidden');
   });
 });

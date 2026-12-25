@@ -14,7 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+} from 'react';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BuiltinAgentQuestionResponseItem } from '../../../shared/agent-runtime';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
@@ -101,6 +110,15 @@ function extractMessageText(msg: BrowserUIMessage): string {
     .join('');
 }
 
+const SINGLE_LINE_TEXTAREA_HEIGHT = 32;
+const INLINE_WRAP_THRESHOLD = 38;
+const STACKED_MAX_TEXTAREA_HEIGHT = 168;
+const INLINE_COLLAPSE_HYSTERESIS_PX = 28;
+const COMPOSER_PILL_PAD_X = 48; // px-6 (24px each side) clears 'pill' shadow
+const COMPOSER_PILL_PAD_Y = 56; // pt-9 (36px top tooltips) + pb-5 (20px bottom shadow clearance)
+const COMPOSER_CARD_PAD_X = 64; // px-8 (32px each side) clears 'launcher' shadow
+const COMPOSER_CARD_PAD_Y = 68; // pt-9 (36px top tooltips) + pb-8 (32px bottom shadow clearance)
+
 function BrowserComposerOverlayInner({
   resolvedTheme,
 }: {
@@ -119,6 +137,7 @@ function BrowserComposerOverlayInner({
   const [attachments, setAttachments] = useState<WorkbenchAttachmentDraft[]>([]);
   const [attachmentNotice, setAttachmentNotice] = useState('');
   const [attachmentPreviewOpen, setAttachmentPreviewOpen] = useState(false);
+  const [wrappedMultiline, setWrappedMultiline] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [applyingHeal, setApplyingHeal] = useState(false);
@@ -129,8 +148,11 @@ function BrowserComposerOverlayInner({
   inputTextRef.current = inputText;
   const attachmentPreviewOpenRef = useRef(attachmentPreviewOpen);
   attachmentPreviewOpenRef.current = attachmentPreviewOpen;
+  const isExpandedCardRef = useRef(false);
+  const inlineTextareaWidthRef = useRef(0);
   const cardRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const singleLineMeasureRef = useRef<HTMLSpanElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const optionsBtnRef = useRef<HTMLButtonElement>(null);
   const initializedRef = useRef(false);
@@ -283,18 +305,35 @@ function BrowserComposerOverlayInner({
     !showHandoverCapsule &&
     !awaitingUserAction;
   const isExpandedCard = showReplyCard;
+  isExpandedCardRef.current = isExpandedCard;
   const hasVisibleAttachments =
     attachments.length > 0 &&
     !isRecordingActive &&
     !showRunningCapsule &&
     !showHandoverCapsule &&
     !awaitingUserAction;
-  const isCardSurface = isExpandedCard || showHealBanner || hasVisibleAttachments;
-  const beamRadius = isCardSurface ? '18px' : '23px';
+  const hasAttachmentRow =
+    !isRecordingActive &&
+    !showRunningCapsule &&
+    !showHandoverCapsule &&
+    !awaitingUserAction &&
+    (annotations.length > 0 || attachments.length > 0 || Boolean(attachmentNotice));
+  const isInputBarVisible =
+    !isRecordingActive &&
+    !showHandoverCapsule &&
+    !showRunningCapsule &&
+    !awaitingUserAction &&
+    !isVoiceMode;
+  const hasExplicitNewline = inputText.includes('\n');
+  const isMultilineInput = hasExplicitNewline || wrappedMultiline;
+  const isStackedComposer = isInputBarVisible && (isMultilineInput || hasAttachmentRow);
+  const isStackedSurface = showHealBanner || hasVisibleAttachments || isStackedComposer;
+  const beamRadius = isExpandedCard ? '18px' : isStackedSurface ? '22px' : '23px';
   const optionsPopoverOpen = state?.popover === 'composer-options';
   const isFullAccess = state?.composer.approvalMode === 'full_access';
+  const floatingGlassVariant = isExpandedCard ? 'launcher' : 'pill';
   const isFocusedGlass =
-    !isCardSurface &&
+    !isExpandedCard &&
     (inputFocused ||
       optionsPopoverOpen ||
       dragOver ||
@@ -303,19 +342,25 @@ function BrowserComposerOverlayInner({
       isVoiceMode);
   const floatingGlassStyle = useMemo(
     () =>
-      getLiquidGlassFloatingStyle(resolvedTheme, isCardSurface ? 'panel' : 'pill', {
+      getLiquidGlassFloatingStyle(resolvedTheme, floatingGlassVariant, {
         accentRing: dragOver,
       }),
-    [dragOver, isCardSurface, resolvedTheme],
+    [dragOver, floatingGlassVariant, resolvedTheme],
   );
 
   const syncBoundsToMain = useCallback((fullscreenOverride?: boolean) => {
     const el = cardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    // Reserve 36px top headroom for SDK <Tooltip side="top"> + 16px bottom shadow clearance.
-    const height = Math.max(98, Math.ceil(rect.height) + 52);
-    const width = Math.max(360, Math.ceil(rect.width) + 48);
+    const expanded = isExpandedCardRef.current;
+    const padX = expanded ? COMPOSER_CARD_PAD_X : COMPOSER_PILL_PAD_X;
+    const padY = expanded ? COMPOSER_CARD_PAD_Y : COMPOSER_PILL_PAD_Y;
+    // Use the max of layout rect, offsetHeight, and scrollHeight so animations or transient
+    // viewport clamping never under-report the card's true height to the native WebContentsView.
+    const measuredHeight = Math.max(Math.ceil(rect.height), el.offsetHeight, el.scrollHeight);
+    const measuredWidth = Math.max(Math.ceil(rect.width), el.offsetWidth);
+    const height = Math.max(46 + padY, measuredHeight + padY);
+    const width = Math.max(360, measuredWidth + padX);
     const fullscreen = fullscreenOverride ?? attachmentPreviewOpenRef.current;
     void window.motusSeed.browserWorkSyncComposerBounds({
       x: 0,
@@ -392,28 +437,105 @@ function BrowserComposerOverlayInner({
     }
   }, [awaitingUserAction, localExpanded, setComposerExpanded]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || !isInputBarVisible) return;
+
+    if (!isStackedComposer) {
+      if (textarea.clientWidth > 100) {
+        inlineTextareaWidthRef.current = textarea.clientWidth;
+      }
+      if (!inputText) {
+        textarea.style.minHeight = '';
+        textarea.style.height = `${SINGLE_LINE_TEXTAREA_HEIGHT}px`;
+        textarea.style.overflowY = 'hidden';
+        return;
+      }
+      textarea.style.minHeight = '0px';
+      textarea.style.height = '0px';
+      const naturalHeight = textarea.scrollHeight;
+      textarea.style.minHeight = '';
+      textarea.style.height = `${SINGLE_LINE_TEXTAREA_HEIGHT}px`;
+      textarea.style.overflowY = 'hidden';
+      if (naturalHeight > INLINE_WRAP_THRESHOLD) {
+        setWrappedMultiline(true);
+      }
+      return;
+    }
+
+    if (wrappedMultiline) {
+      if (!inputText) {
+        setWrappedMultiline(false);
+        return;
+      }
+      if (!hasExplicitNewline) {
+        const measuredTextWidth = singleLineMeasureRef.current?.offsetWidth ?? 0;
+        const inlineInnerWidth = Math.max(200, (inlineTextareaWidthRef.current || 430) - 12);
+        if (measuredTextWidth > 0 && measuredTextWidth < inlineInnerWidth - INLINE_COLLAPSE_HYSTERESIS_PX) {
+          setWrappedMultiline(false);
+          return;
+        }
+      }
+    }
+
+    const minH = isMultilineInput ? (hasAttachmentRow ? 46 : 52) : 30;
+    textarea.style.minHeight = '0px';
+    textarea.style.height = '0px';
+    const naturalHeight = textarea.scrollHeight;
+    textarea.style.minHeight = '';
+    const nextHeight =
+      naturalHeight > 0
+        ? Math.min(STACKED_MAX_TEXTAREA_HEIGHT, Math.max(minH, naturalHeight))
+        : minH;
+    textarea.style.height = `${nextHeight}px`;
+    textarea.style.overflowY = naturalHeight > STACKED_MAX_TEXTAREA_HEIGHT ? 'auto' : 'hidden';
+
+    if (wrappedMultiline && !hasExplicitNewline && (singleLineMeasureRef.current?.offsetWidth ?? 0) === 0 && naturalHeight > 0 && naturalHeight <= INLINE_WRAP_THRESHOLD) {
+      setWrappedMultiline(false);
+    }
+  }, [
+    hasAttachmentRow,
+    hasExplicitNewline,
+    inputText,
+    isInputBarVisible,
+    isMultilineInput,
+    isStackedComposer,
+    wrappedMultiline,
+  ]);
+
+  useLayoutEffect(() => {
     const el = cardRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => syncBoundsToMain());
     ro.observe(el);
+    const onResize = () => syncBoundsToMain();
+    window.addEventListener('resize', onResize);
     syncBoundsToMain();
     const raf = requestAnimationFrame(() => syncBoundsToMain());
     return () => {
       cancelAnimationFrame(raf);
+      window.removeEventListener('resize', onResize);
       ro.disconnect();
     };
   }, [
     syncBoundsToMain,
     surfaceMode,
+    isExpandedCard,
+    isStackedComposer,
+    isVoiceMode,
+    inputText,
     annotations.length,
     attachments.length,
+    attachmentNotice,
+    attachmentPreviewOpen,
     latestReplyText.length,
     pendingApproval,
     pendingQuestion,
     chatError,
     showHealBanner,
     healProposal?.id,
+    state?.activeTabId,
+    state?.composer.visible,
   ]);
 
   const handleStop = useCallback(() => {
@@ -441,6 +563,7 @@ function BrowserComposerOverlayInner({
     setPendingQuestion(null);
     setAttachments([]);
     setAttachmentNotice('');
+    setWrappedMultiline(false);
     clearError();
     setComposerExpanded(false);
     void window.motusSeed.browserWorkFocusOverlay('page');
@@ -552,6 +675,7 @@ function BrowserComposerOverlayInner({
     clearError();
     setAttachmentNotice('');
     setInputText('');
+    setWrappedMultiline(false);
     setAttachments([]);
     setLiveStepLabel('正在分析页面…');
     setComposerExpanded(false);
@@ -659,7 +783,7 @@ function BrowserComposerOverlayInner({
       key={surfaceMode}
       ref={cardRef}
       data-beam={beamId}
-      data-glass-variant={isCardSurface ? 'panel' : 'pill'}
+      data-glass-variant={floatingGlassVariant}
       data-focused={isFocusedGlass ? 'true' : 'false'}
       {...(beamActive ? { 'data-active': '' } : {})}
       style={{ ...floatingGlassStyle, ['--home-composer-radius' as string]: beamRadius }}
@@ -676,9 +800,9 @@ function BrowserComposerOverlayInner({
       onDrop={handleDrop}
       className={`home-slot-panel-enter relative flex w-full flex-col text-foreground ${
         isExpandedCard
-          ? 'max-w-[656px] rounded-[18px]'
-          : isCardSurface
-            ? 'max-w-[596px] rounded-[18px]'
+          ? 'max-w-[640px] rounded-[18px]'
+          : isStackedSurface
+            ? 'max-w-[596px] rounded-[22px]'
             : 'max-w-[596px] rounded-[23px]'
       } ${attachmentPreviewOpen ? 'invisible pointer-events-none' : ''}`}
     >
@@ -859,16 +983,12 @@ function BrowserComposerOverlayInner({
         )}
 
         {/* Attached Annotation & Local File Tray (reuses canonical WorkbenchAttachmentTray) */}
-        {!isRecordingActive &&
-          !showRunningCapsule &&
-          !showHandoverCapsule &&
-          !awaitingUserAction &&
-          (annotations.length > 0 || attachments.length > 0 || attachmentNotice) && (
-            <div
-              className={`relative z-[2] flex flex-col gap-2 px-3 pb-1 ${
-                attachments.length > 0 ? 'pt-3' : 'pt-2.5'
-              } ${showReplyCard || showHealBanner ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
-            >
+        {hasAttachmentRow && (
+          <div
+            className={`relative z-[2] flex flex-col gap-2 px-3.5 pb-0.5 ${
+              attachments.length > 0 ? 'pt-3' : 'pt-2.5'
+            } ${showReplyCard || showHealBanner ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
+          >
               {attachments.length > 0 && (
                 <WorkbenchAttachmentTray
                   attachments={attachments}
@@ -1028,20 +1148,27 @@ function BrowserComposerOverlayInner({
             </div>
           ) : (
             <div
-              className={`relative z-[2] flex min-h-[46px] items-end gap-1 p-[7px] ${
-                showReplyCard ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''
-              }`}
+              data-composer-layout={isStackedComposer ? 'stacked' : 'inline'}
+              className={`relative z-[2] grid grid-cols-[auto_1fr_auto] items-center gap-x-1 p-[7px] ${
+                isStackedComposer ? 'gap-y-1.5' : 'min-h-[46px]'
+              } ${showReplyCard && !hasAttachmentRow ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
             >
-              <Tooltip content="添加文件或图片" side="top">
-                <button
-                  type="button"
-                  aria-label="上传本地文件或图片"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
-                >
-                  <Paperclip size={15} strokeWidth={1.85} />
-                </button>
-              </Tooltip>
+              <div
+                className={`flex items-center ${
+                  isStackedComposer ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'
+                }`}
+              >
+                <Tooltip content="添加文件或图片" side="top">
+                  <button
+                    type="button"
+                    aria-label="上传本地文件或图片"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
+                  >
+                    <Paperclip size={15} strokeWidth={1.85} />
+                  </button>
+                </Tooltip>
+              </div>
 
               <textarea
                 ref={textareaRef}
@@ -1059,63 +1186,82 @@ function BrowserComposerOverlayInner({
                 onFocus={() => setInputFocused(true)}
                 onBlur={() => setInputFocused(false)}
                 onChange={(e) => setInputText(e.target.value)}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData?.files ?? []);
+                  if (files.length > 0) {
+                    e.preventDefault();
+                    void handleFilesSelected(files);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void handleSubmit();
                   }
                 }}
-                className="max-h-24 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-[6px] text-[13.5px] leading-[20px] text-foreground outline-none placeholder:text-muted-foreground/75"
+                className={`min-w-0 resize-none bg-transparent text-[13.5px] leading-[20px] text-foreground outline-none placeholder:text-muted-foreground/75 ${
+                  isStackedComposer
+                    ? `col-span-3 row-start-1 w-full px-[9px] [scrollbar-width:thin] ${
+                        hasAttachmentRow ? 'pt-1 pb-0.5' : 'pt-2 pb-1'
+                      }`
+                    : 'col-start-2 row-start-1 h-[32px] min-h-[32px] overflow-hidden px-1.5 py-[6px]'
+                }`}
               />
 
-              <Tooltip content={optionsPopoverOpen ? '' : '模型与操作权限'} side="top">
-                <button
-                  ref={optionsBtnRef}
-                  type="button"
-                  aria-label="模型与操作权限"
-                  aria-haspopup="menu"
-                  aria-expanded={optionsPopoverOpen}
-                  onClick={handleToggleOptionsPopover}
-                  className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                    optionsPopoverOpen
-                      ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
-                      : 'text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]'
-                  }`}
-                >
-                  <SlidersHorizontal size={14.5} strokeWidth={1.85} />
-                  {isFullAccess && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
-                    />
-                  )}
-                </button>
-              </Tooltip>
+              <div
+                className={`flex items-center gap-1 ${
+                  isStackedComposer ? 'col-start-3 row-start-2 justify-self-end' : 'col-start-3 row-start-1'
+                }`}
+              >
+                <Tooltip content={optionsPopoverOpen ? '' : '模型与操作权限'} side="top">
+                  <button
+                    ref={optionsBtnRef}
+                    type="button"
+                    aria-label="模型与操作权限"
+                    aria-haspopup="menu"
+                    aria-expanded={optionsPopoverOpen}
+                    onClick={handleToggleOptionsPopover}
+                    className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                      optionsPopoverOpen
+                        ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
+                        : 'text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]'
+                    }`}
+                  >
+                    <SlidersHorizontal size={14.5} strokeWidth={1.85} />
+                    {isFullAccess && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
+                      />
+                    )}
+                  </button>
+                </Tooltip>
 
-              <Tooltip content="语音输入" side="top">
-                <button
-                  type="button"
-                  aria-label="语音输入"
-                  onClick={() => void voice.start()}
-                  className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
-                >
-                  <Mic size={15} strokeWidth={1.85} />
-                </button>
-              </Tooltip>
-
-              <Tooltip content="发送给小黑" side="top">
-                <span className="inline-flex shrink-0">
+                <Tooltip content="语音输入" side="top">
                   <button
                     type="button"
-                    aria-label="发送给小黑"
-                    disabled={!inputText.trim() && annotations.length === 0 && attachments.length === 0}
-                    onClick={() => void handleSubmit()}
-                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+                    aria-label="语音输入"
+                    onClick={() => void voice.start()}
+                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
                   >
-                    <ArrowUp size={15} strokeWidth={2.2} />
+                    <Mic size={15} strokeWidth={1.85} />
                   </button>
-                </span>
-              </Tooltip>
+                </Tooltip>
+
+                <Tooltip content="发送给小黑" side="top">
+                  <span className="inline-flex shrink-0">
+                    <button
+                      type="button"
+                      aria-label="发送给小黑"
+                      disabled={!inputText.trim() && annotations.length === 0 && attachments.length === 0}
+                      onClick={() => void handleSubmit()}
+                      className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ArrowUp size={15} strokeWidth={2.2} />
+                    </button>
+                  </span>
+                </Tooltip>
+              </div>
             </div>
           )
         ) : null}
@@ -1127,7 +1273,20 @@ function BrowserComposerOverlayInner({
   }
 
   return (
-    <div className="flex h-screen w-screen items-end justify-center bg-transparent px-6 pt-9 pb-4">
+    <div
+      className={`flex h-screen w-screen items-end justify-center bg-transparent pt-9 ${
+        isExpandedCard ? 'px-8 pb-8' : 'px-6 pb-5'
+      }`}
+    >
+      {wrappedMultiline && !hasExplicitNewline && inputText && (
+        <span
+          ref={singleLineMeasureRef}
+          aria-hidden="true"
+          className="pointer-events-none invisible fixed -top-[9999px] left-0 whitespace-pre text-[13.5px] leading-[20px]"
+        >
+          {inputText}
+        </span>
+      )}
       {isVoiceMode ? (
         <WorkbenchVoiceBeam
           active={isVoiceListening}
@@ -1136,8 +1295,10 @@ function BrowserComposerOverlayInner({
           theme={resolvedTheme}
           reducedMotion={reducedMotion}
           type="pill"
-          roundedClassName={isCardSurface ? 'rounded-[18px]' : 'rounded-[23px]'}
-          className={isExpandedCard ? 'w-full max-w-[656px]' : 'w-full max-w-[596px]'}
+          roundedClassName={
+            isExpandedCard ? 'rounded-[18px]' : isStackedSurface ? 'rounded-[22px]' : 'rounded-[23px]'
+          }
+          className={isExpandedCard ? 'w-full max-w-[640px]' : 'w-full max-w-[596px]'}
         >
           {cardSurface}
         </WorkbenchVoiceBeam>

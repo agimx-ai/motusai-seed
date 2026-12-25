@@ -797,7 +797,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const maxWidth = Math.max(320, this.pageBounds.width - padX * 2);
     const desiredWidth = Math.min(isCardExpanded ? 704 : 644, maxWidth);
     const availableHeight = Math.max(82, this.pageBounds.height - bottomClearance);
-    const maxHeight = Math.max(82, Math.round(availableHeight * (isCardExpanded ? 0.78 : 0.42)));
+    const maxHeight = Math.max(82, Math.round(availableHeight * (isCardExpanded ? 0.78 : 0.65)));
     const desiredHeight = Math.min(
       Math.max(82, this.composerBounds.height || (isCardExpanded ? 420 : 82)),
       maxHeight,
