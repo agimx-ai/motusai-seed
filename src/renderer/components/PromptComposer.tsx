@@ -710,7 +710,7 @@ export function PromptComposer({
               >
                 <span className="line-clamp-2 break-words">
                   <span>{trimmedGhost}</span>
-                  <kbd className="ml-1.5 inline-flex align-baseline rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 py-[1px] font-sans text-[10px] font-medium leading-[14px] text-black/48 dark:border-white/[0.14] dark:bg-white/[0.07] dark:text-white/50">
+                  <kbd className="relative -top-[1px] ml-1.5 inline-flex h-[17px] items-center justify-center align-middle rounded-[5px] border border-black/[0.12] bg-black/[0.04] px-1.5 font-sans text-[10px] font-medium leading-none text-black/48 dark:border-white/[0.14] dark:bg-white/[0.07] dark:text-white/50">
                     {ghostHintLabel}
                   </kbd>
                 </span>
