@@ -1137,4 +1137,59 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
       actionsHost.remove();
     }
   });
+
+  it('streams confirmed and interim voice transcript live inside the Home voice pill before sending', async () => {
+    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    (window.motusSeed.subscribe as ReturnType<typeof vi.fn>).mockImplementation(
+      (fn: (event: Record<string, unknown>) => void) => {
+        listeners.add(fn);
+        return () => {
+          listeners.delete(fn);
+        };
+      },
+    );
+
+    const { container } = render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    // Trigger voice via configured shortcut (default Alt+Space on darwin)
+    fireEvent.keyDown(window, { code: 'Space', key: ' ', altKey: true });
+    await waitFor(() => expect(mockVoiceStart).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('正在聆听，松开即可发送…')).toBeTruthy();
+
+    act(() => {
+      for (const listener of listeners) {
+        listener({
+          type: 'workbench.voice_transcript',
+          sessionId: 'voice-1',
+          text: '帮我查一下延期订单',
+          confirmedText: '帮我查一下',
+          delta: '帮我查一下',
+          interimText: '延期订单',
+        });
+      }
+    });
+
+    const liveBox = container.querySelector('[data-slot="home-voice-live-transcript"]');
+    expect(liveBox?.textContent).toBe('帮我查一下延期订单');
+    expect(screen.queryByText('正在聆听，松开即可发送…')).toBeNull();
+
+    // Pressing shortcut again stops voice and dispatches prompt
+    fireEvent.keyDown(window, { code: 'Space', key: ' ', altKey: true });
+    await waitFor(() => expect(mockVoiceStop).toHaveBeenCalledWith('voice-1'));
+    await waitFor(() => expect(mockRun).toHaveBeenCalled());
+  });
 });

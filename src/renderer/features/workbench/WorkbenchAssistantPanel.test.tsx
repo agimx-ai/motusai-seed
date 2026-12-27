@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
@@ -147,30 +148,21 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     expect(screen.queryByRole('button', { name: '收起构建助手' })).toBeNull();
   });
 
-  it('supports Listening mode and populates transcript in Edit mode docked card', async () => {
+  it('supports inline voice dictation and populates transcript in Edit mode docked card', async () => {
     const bridge = setupMockBridge();
     renderPanel({ profile: 'workbench-build', open: true });
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
-    const cancelBtn = screen.getByRole('button', { name: '取消语音输入' });
-    const confirmBtn = screen.getByRole('button', { name: '完成语音输入' });
-    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stopBtn = await screen.findByRole('button', { name: '停止语音输入' });
+    expect(stopBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('textbox')).toBeTruthy();
 
-    fireEvent.click(confirmBtn);
+    fireEvent.click(stopBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-sess-1'));
     const textbox = await screen.findByRole('textbox');
     expect(textbox.textContent).toBe('把这个表格改成折线图');
-
-    fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
-    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('正在聆听…')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: '取消语音输入' }));
-    await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledWith('voice-sess-1'));
-    expect(screen.queryByText('正在聆听…')).toBeNull();
   });
 
   it('auto-opens workbench-copilot corner card and starts voice when shortcut triggers while closed', async () => {
@@ -179,36 +171,32 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
     const i18n = i18next.createInstance();
     void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
 
-    const { rerender } = render(
-      <I18nextProvider i18n={i18n}>
-        <WorkbenchAssistantPanel
-          appId="app-32n3d5a"
-          appName="渠道填报工作台"
-          profile="workbench-copilot"
-          resolvedTheme="dark"
-          open={false}
-          onOpenChange={onOpenChange}
-          voiceTriggerSeq={0}
-        />
-      </I18nextProvider>,
-    );
+    function CopilotHarness({ voiceTriggerSeq }: { voiceTriggerSeq: number }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <I18nextProvider i18n={i18n}>
+          <WorkbenchAssistantPanel
+            appId="app-32n3d5a"
+            appName="渠道填报工作台"
+            profile="workbench-copilot"
+            resolvedTheme="dark"
+            open={open}
+            onOpenChange={(next) => {
+              onOpenChange(next);
+              setOpen(next);
+            }}
+            voiceTriggerSeq={voiceTriggerSeq}
+          />
+        </I18nextProvider>
+      );
+    }
 
-    rerender(
-      <I18nextProvider i18n={i18n}>
-        <WorkbenchAssistantPanel
-          appId="app-32n3d5a"
-          appName="渠道填报工作台"
-          profile="workbench-copilot"
-          resolvedTheme="dark"
-          open={false}
-          onOpenChange={onOpenChange}
-          voiceTriggerSeq={1}
-        />
-      </I18nextProvider>,
-    );
+    const { rerender } = render(<CopilotHarness voiceTriggerSeq={0} />);
+
+    rerender(<CopilotHarness voiceTriggerSeq={1} />);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(true));
-    expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
   });
 
   it('opens the file picker directly when clicking the + button without showing a menu', () => {

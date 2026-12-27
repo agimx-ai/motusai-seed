@@ -6,10 +6,10 @@ import {
   HOSTED_TRANSCRIPTION_METHOD,
   HOSTED_TRANSCRIPTION_PLUGIN_ID,
   encodePcm16Wav,
-  transcribeWorkbenchVoicePcm,
   transcribeWorkbenchVoiceStream,
   type WorkbenchVoiceBillingClient,
   type WorkbenchVoiceStreamReader,
+  type WorkbenchVoiceTranscriptUpdate,
 } from './workbench-voice';
 
 type MockWebSocketInstance = EventEmitter & {
@@ -116,53 +116,9 @@ describe('workbench voice transcription', () => {
     expect(wav.subarray(44).equals(pcm)).toBe(true);
   });
 
-  it('transcribes PCM audio through Cloud request_response relay and records billing charge', async () => {
-    const onCharge = vi.fn();
+  it('cancels billing invocation when Tingwu CreateTask relay fails', async () => {
     const creditBilling: WorkbenchVoiceBillingClient = {
-      relayControl: vi.fn(async () => ({ payload: 'request_response' })),
-      prepare: vi.fn(async () => ({
-        billable: true as const,
-        call_id: '00000000-0000-4000-8000-000000000001',
-        amount: 1,
-        charged_amount: null,
-        price_revision: 1,
-        state: 'prepared' as const,
-      })),
-      relay: vi.fn(async () => ({
-        payload: { choices: [{ message: { content: '  帮我把这个表格加上分页  ' } }] },
-        billing: { state: 'settled' as const, call_id: '00000000-0000-4000-8000-000000000001', charged_amount: 1 },
-      })),
-      cancel: vi.fn(),
-    };
-
-    const text = await transcribeWorkbenchVoicePcm({
-      pcm: Buffer.alloc(3200, 1),
-      sampleRate: 16_000,
-      channels: 1,
-      locale: 'zh-CN',
-      pluginVersion: '1.0.0',
-      creditBilling,
-      onCharge,
-    });
-
-    expect(text).toBe('帮我把这个表格加上分页');
-    expect(creditBilling.prepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        plugin_id: HOSTED_TRANSCRIPTION_PLUGIN_ID,
-        plugin_version: '1.0.0',
-        capability_id: HOSTED_TRANSCRIPTION_CAPABILITY_ID,
-        method: HOSTED_TRANSCRIPTION_METHOD,
-      }),
-    );
-    expect(onCharge).toHaveBeenCalledWith(HOSTED_TRANSCRIPTION_PLUGIN_ID, 1);
-    expect(creditBilling.cancel).not.toHaveBeenCalled();
-  });
-
-  it('cancels billing invocation when Cloud relay fails', async () => {
-    const creditBilling: WorkbenchVoiceBillingClient = {
-      relayControl: vi.fn(async () => {
-        throw Object.assign(new Error('unsupported'), { code: 'credit_relay_control_unsupported' });
-      }),
+      relayControl: vi.fn(async () => ({ payload: { Code: '0' } })),
       prepare: vi.fn(async () => ({
         billable: true as const,
         call_id: '00000000-0000-4000-8000-000000000002',
@@ -184,23 +140,68 @@ describe('workbench voice transcription', () => {
       })),
     };
 
+    const pcm = Buffer.alloc(640, 2);
+    const deliveries: AudioStreamDelivery[] = [
+      {
+        done: false,
+        chunks: [
+          {
+            source: 'microphone',
+            sequence: 0,
+            sample_offset: 0,
+            frames: 320,
+            format: {
+              encoding: 'pcm_s16le',
+              sample_rate: 16_000,
+              channels: 1,
+              bits_per_sample: 16,
+              layout: 'interleaved',
+            },
+            data_base64: pcm.toString('base64'),
+          },
+        ],
+      },
+      { done: true, chunks: [] },
+    ];
+
     await expect(
-      transcribeWorkbenchVoicePcm({
-        pcm: Buffer.alloc(640, 2),
-        sampleRate: 16_000,
-        channels: 1,
+      transcribeWorkbenchVoiceStream({
+        reader: { next: async () => deliveries.shift() ?? { done: true, chunks: [] } },
         locale: 'en-US',
         pluginVersion: '1.0.0',
         creditBilling,
       }),
     ).rejects.toThrow('upstream unavailable');
 
+    expect(creditBilling.prepare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plugin_id: HOSTED_TRANSCRIPTION_PLUGIN_ID,
+        plugin_version: '1.0.0',
+        capability_id: HOSTED_TRANSCRIPTION_CAPABILITY_ID,
+        method: HOSTED_TRANSCRIPTION_METHOD,
+      }),
+    );
+    expect(creditBilling.relayControl).not.toHaveBeenCalled();
     expect(creditBilling.cancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000002');
   });
 
-  it('streams native float32 audio chunks live through Tingwu WS and stops cleanly', async () => {
+  it('streams native float32 audio chunks live through Tingwu WS, emits real-time transcript updates, and stops cleanly', async () => {
     const session = installMockTingwuHandler((ws, data, isBinary) => {
-      if (isBinary) return;
+      if (isBinary) {
+        if (session.receivedBinary.length === 1) {
+          ws.emit(
+            'message',
+            Buffer.from(
+              JSON.stringify({
+                header: { name: 'TranscriptionResultChanged', status: 20000000 },
+                payload: { index: 0, result: '把季度数据' },
+              }),
+            ),
+            false,
+          );
+        }
+        return;
+      }
       const msg = JSON.parse(String(data)) as { header?: { name?: string } };
       if (msg.header?.name === 'StartTranscription') {
         queueMicrotask(() =>
@@ -217,7 +218,17 @@ describe('workbench voice transcription', () => {
             Buffer.from(
               JSON.stringify({
                 header: { name: 'SentenceEnd', status: 20000000 },
-                payload: { index: 0, result: '把季度数据做成柱状图' },
+                payload: { index: 0, result: '把季度数据做成柱状图。' },
+              }),
+            ),
+            false,
+          );
+          ws.emit(
+            'message',
+            Buffer.from(
+              JSON.stringify({
+                header: { name: 'TranscriptionResultChanged', status: 20000000 },
+                payload: { index: 1, result: '再按区域汇总' },
               }),
             ),
             false,
@@ -231,10 +242,8 @@ describe('workbench voice transcription', () => {
       }
     });
 
-    const relayControl = vi.fn(async ({ payload }: { payload: Record<string, unknown> }) => {
-      if (payload.transcription_protocol) return { payload: 'speech_transcriber_ws' };
-      return { payload: { Code: '0' } };
-    });
+    const onCharge = vi.fn();
+    const relayControl = vi.fn(async () => ({ payload: { Code: '0' } }));
 
     const creditBilling: WorkbenchVoiceBillingClient = {
       relayControl,
@@ -288,14 +297,41 @@ describe('workbench voice transcription', () => {
       next: vi.fn(async () => deliveries.shift() ?? { done: true, chunks: [] }),
     };
 
+    const updates: WorkbenchVoiceTranscriptUpdate[] = [];
     const text = await transcribeWorkbenchVoiceStream({
       reader,
       locale: 'zh-CN',
       pluginVersion: '1.0.0',
       creditBilling,
+      onCharge,
+      onTranscript: (update) => updates.push(update),
     });
 
-    expect(text).toBe('把季度数据做成柱状图');
+    expect(text).toBe('把季度数据做成柱状图。再按区域汇总');
+    expect(updates).toEqual([
+      {
+        text: '把季度数据',
+        confirmedText: '',
+        interimText: '把季度数据',
+      },
+      {
+        text: '把季度数据做成柱状图。',
+        confirmedText: '把季度数据做成柱状图。',
+        delta: '把季度数据做成柱状图。',
+        interimText: '',
+      },
+      {
+        text: '把季度数据做成柱状图。再按区域汇总',
+        confirmedText: '把季度数据做成柱状图。',
+        interimText: '再按区域汇总',
+      },
+    ]);
+    expect(onCharge).toHaveBeenCalledWith(HOSTED_TRANSCRIPTION_PLUGIN_ID, 1);
+    expect(relayControl).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ transcription_protocol: true }),
+      }),
+    );
     expect(session.receivedCommands).toEqual(['StartTranscription', 'StopTranscription']);
     expect(session.receivedBinary.length).toBeGreaterThan(0);
     expect(session.sockets[0]?.protocols).toEqual([]);
@@ -324,9 +360,7 @@ describe('workbench voice transcription', () => {
   });
 
   it('rejects untrusted non-Tingwu join URLs while still stopping and reporting zero usage', async () => {
-    const relayControl = vi.fn(async ({ payload }: { payload: Record<string, unknown> }) =>
-      payload.transcription_protocol ? { payload: 'speech_transcriber_ws' } : { payload: { Code: '0' } },
-    );
+    const relayControl = vi.fn(async () => ({ payload: { Code: '0' } }));
     const creditBilling: WorkbenchVoiceBillingClient = {
       relayControl,
       prepare: vi.fn(async () => ({
@@ -431,10 +465,7 @@ describe('workbench voice transcription', () => {
       }
     });
 
-    const relayControl = vi.fn(async ({ payload }: { payload: Record<string, unknown> }) => {
-      if (payload.transcription_protocol) return { payload: 'speech_transcriber_ws' };
-      return { payload: { Code: '0' } };
-    });
+    const relayControl = vi.fn(async () => ({ payload: { Code: '0' } }));
 
     const creditBilling: WorkbenchVoiceBillingClient = {
       relayControl,
@@ -459,10 +490,32 @@ describe('workbench voice transcription', () => {
       cancel: vi.fn(),
     };
 
-    const text = await transcribeWorkbenchVoicePcm({
-      pcm: Buffer.alloc(3200, 1),
-      sampleRate: 16_000,
-      channels: 1,
+    const pcm = Buffer.alloc(3200, 1);
+    const deliveries: AudioStreamDelivery[] = [
+      {
+        done: false,
+        chunks: [
+          {
+            source: 'microphone',
+            sequence: 0,
+            sample_offset: 0,
+            frames: 1600,
+            format: {
+              encoding: 'pcm_s16le',
+              sample_rate: 16_000,
+              channels: 1,
+              bits_per_sample: 16,
+              layout: 'interleaved',
+            },
+            data_base64: pcm.toString('base64'),
+          },
+        ],
+      },
+      { done: true, chunks: [] },
+    ];
+
+    const text = await transcribeWorkbenchVoiceStream({
+      reader: { next: async () => deliveries.shift() ?? { done: true, chunks: [] } },
       locale: 'zh-CN',
       pluginVersion: '1.0.0',
       creditBilling,
@@ -512,9 +565,7 @@ describe('workbench voice transcription', () => {
     });
 
     const creditBilling: WorkbenchVoiceBillingClient = {
-      relayControl: vi.fn(async ({ payload }: { payload: Record<string, unknown> }) =>
-        payload.transcription_protocol ? { payload: 'speech_transcriber_ws' } : { payload: { Code: '0' } },
-      ),
+      relayControl: vi.fn(async () => ({ payload: { Code: '0' } })),
       prepare: vi.fn(async () => ({
         billable: true as const,
         call_id: '00000000-0000-4000-8000-000000000004',
@@ -567,59 +618,5 @@ describe('workbench voice transcription', () => {
     });
 
     await expect(failure).rejects.toThrow(expected);
-  });
-
-  it('resamples live stream chunks for request_response fallback', async () => {
-    const onCharge = vi.fn();
-    const creditBilling: WorkbenchVoiceBillingClient = {
-      relayControl: vi.fn(async () => ({ payload: 'request_response' })),
-      prepare: vi.fn(async () => ({
-        billable: true as const,
-        call_id: '00000000-0000-4000-8000-000000000005',
-        amount: 1,
-        charged_amount: null,
-        price_revision: 1,
-        state: 'prepared' as const,
-      })),
-      relay: vi.fn(async () => ({
-        payload: { choices: [{ message: { content: '切换到深色模式' } }] },
-        billing: { state: 'settled' as const, call_id: '00000000-0000-4000-8000-000000000005', charged_amount: 1 },
-      })),
-      cancel: vi.fn(),
-    };
-
-    const deliveries: AudioStreamDelivery[] = [
-      {
-        done: false,
-        chunks: [
-          {
-            source: 'microphone',
-            sequence: 0,
-            sample_offset: 0,
-            frames: 960,
-            format: {
-              encoding: 'pcm_f32le',
-              sample_rate: 48_000,
-              channels: 1,
-              bits_per_sample: 32,
-              layout: 'interleaved',
-            },
-            data_base64: Buffer.from(new Float32Array(960).fill(0.1).buffer).toString('base64'),
-          },
-        ],
-      },
-      { done: true, chunks: [] },
-    ];
-
-    const text = await transcribeWorkbenchVoiceStream({
-      reader: { next: async () => deliveries.shift() ?? { done: true, chunks: [] } },
-      locale: 'zh-CN',
-      pluginVersion: '1.0.0',
-      creditBilling,
-      onCharge,
-    });
-
-    expect(text).toBe('切换到深色模式');
-    expect(onCharge).toHaveBeenCalledWith(HOSTED_TRANSCRIPTION_PLUGIN_ID, 1);
   });
 });

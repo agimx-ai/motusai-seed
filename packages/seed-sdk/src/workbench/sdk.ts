@@ -52,6 +52,7 @@ import {
   type WorkbenchPreviewHostEvent,
   type WorkbenchVoiceResult,
   type WorkbenchVoiceState,
+  type WorkbenchVoiceTranscriptHostEvent,
 } from './contracts.js';
 
 const EMPTY_ROWS: readonly never[] = Object.freeze([]);
@@ -65,6 +66,7 @@ let activeTransport: WorkbenchBridgeTransport | null = null;
 let edgeAuthBreaker: { message: string; openedAt: number } | null = null;
 const inFlightReadItems = new Map<string, Promise<ItemsQueryResult<unknown>>>();
 const sandboxVisibilityListeners = new Set<(visible: boolean) => void>();
+const voiceTranscriptListeners = new Set<(event: WorkbenchVoiceTranscriptHostEvent) => void>();
 const pendingLocalInvalidations = new Map<
   string,
   { event: WorkbenchDataInvalidationEvent; timer: ReturnType<typeof setTimeout> }
@@ -292,6 +294,25 @@ function ensureSandboxMessageListener(): void {
 
     if (channel === 'seed-workbench:preview-event' && !data.bridgeToken) {
       handlePreviewHostEvent(data as unknown as WorkbenchPreviewHostEvent);
+      return;
+    }
+
+    if (channel === 'seed-workbench:voice-transcript' && !data.bridgeToken && typeof data.sessionId === 'string') {
+      const voiceEvent: WorkbenchVoiceTranscriptHostEvent = {
+        channel: 'seed-workbench:voice-transcript',
+        sessionId: data.sessionId,
+        text: typeof data.text === 'string' ? data.text : '',
+        confirmedText: typeof data.confirmedText === 'string' ? data.confirmedText : '',
+        ...(typeof data.delta === 'string' ? { delta: data.delta } : {}),
+        interimText: typeof data.interimText === 'string' ? data.interimText : '',
+      };
+      for (const listener of voiceTranscriptListeners) {
+        try {
+          listener(voiceEvent);
+        } catch {
+          // Ignore individual voice listener errors.
+        }
+      }
       return;
     }
 
@@ -1766,20 +1787,34 @@ async function blobToBase64Payload(blob: Blob): Promise<string> {
 }
 
 /**
- * Lightweight live microphone dictation hook for Workbench micro-apps.
+ * Lightweight live streaming microphone dictation hook for Workbench micro-apps.
+ * Streams real-time `transcript`, `confirmedText`, and `interimText` updates during capture,
+ * and finalizes the result when `stop()` is called.
  * Routes automatically through Cloud credits (personal) or organization Edge (enterprise).
  */
 export function useVoiceInput() {
   const [state, setState] = useState<WorkbenchVoiceState>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState('');
+  const [confirmedText, setConfirmedText] = useState('');
+  const [interimText, setInterimText] = useState('');
   const [lastResult, setLastResult] = useState<WorkbenchVoiceResult | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
+    ensureSandboxMessageListener();
+    const handleTranscript = (event: WorkbenchVoiceTranscriptHostEvent) => {
+      if (!mountedRef.current || event.sessionId !== sessionIdRef.current) return;
+      setTranscript(event.text);
+      setConfirmedText(event.confirmedText);
+      setInterimText(event.interimText);
+    };
+    voiceTranscriptListeners.add(handleTranscript);
     return () => {
       mountedRef.current = false;
+      voiceTranscriptListeners.delete(handleTranscript);
       const sid = sessionIdRef.current;
       if (sid) {
         sessionIdRef.current = null;
@@ -1792,6 +1827,9 @@ export function useVoiceInput() {
     if (mountedRef.current) {
       setState('starting');
       setError(null);
+      setTranscript('');
+      setConfirmedText('');
+      setInterimText('');
     }
     try {
       const started = await invokeWorkbenchBridge<{ sessionId: string }>({ type: 'voice.start' });
@@ -1816,7 +1854,6 @@ export function useVoiceInput() {
   const stop = useCallback(async (): Promise<WorkbenchVoiceResult | null> => {
     const sid = sessionIdRef.current;
     if (!sid) return null;
-    sessionIdRef.current = null;
     if (mountedRef.current) {
       setState('transcribing');
       setError(null);
@@ -1826,13 +1863,23 @@ export function useVoiceInput() {
         type: 'voice.stop',
         sessionId: sid,
       });
+      if (sessionIdRef.current === sid) {
+        sessionIdRef.current = null;
+      }
       if (mountedRef.current) {
         setLastResult(result);
+        setTranscript(result.text);
+        setConfirmedText(result.text);
+        setInterimText('');
         setState('idle');
       }
       return result;
     } catch (cause) {
+      if (sessionIdRef.current === sid) {
+        sessionIdRef.current = null;
+      }
       if (mountedRef.current) {
+        setInterimText('');
         setState('idle');
         setError(cause instanceof Error ? cause.message : String(cause));
       }
@@ -1846,6 +1893,9 @@ export function useVoiceInput() {
     if (mountedRef.current) {
       setState('idle');
       setError(null);
+      setTranscript('');
+      setConfirmedText('');
+      setInterimText('');
     }
     if (sid) {
       await invokeWorkbenchBridge({ type: 'voice.cancel', sessionId: sid }).catch(() => undefined);
@@ -1856,6 +1906,9 @@ export function useVoiceInput() {
     state,
     isRecording: state === 'recording',
     isTranscribing: state === 'transcribing',
+    transcript,
+    confirmedText,
+    interimText,
     error,
     lastResult,
     start,

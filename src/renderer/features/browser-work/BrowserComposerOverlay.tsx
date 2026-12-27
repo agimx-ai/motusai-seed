@@ -2,7 +2,6 @@ import { useChat } from '@ai-sdk/react';
 import type { DynamicToolUIPart } from 'ai';
 import {
   ArrowUp,
-  Check,
   Loader2,
   Mic,
   Paperclip,
@@ -44,7 +43,6 @@ import {
 } from '../../hooks/use-keyboard-shortcuts';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 import { useTheme } from '../../hooks/use-theme';
-import { LiveVoiceWave } from '../home/HomePersonalInline';
 import {
   ChainOfThought,
   Conversation,
@@ -54,11 +52,7 @@ import {
   type ChainOfThoughtStep,
 } from '../workbench/ai-elements';
 import { PluginToolDisplayNamesProvider } from '../workbench/ai-elements/tool-presentation';
-import {
-  appendVoiceTranscript,
-  formatVoiceDuration,
-  useWorkbenchVoice,
-} from '../workbench/use-workbench-voice';
+import { useTextareaVoiceDictation } from '../workbench/use-workbench-voice';
 import { WorkbenchAttachmentTray } from '../workbench/WorkbenchAttachmentTray';
 import { WorkbenchVoiceBeam } from '../workbench/WorkbenchVoiceBeam';
 import {
@@ -160,17 +154,14 @@ function BrowserComposerOverlayInner({
   const prevRunningRef = useRef(false);
   const lastMainExpandedRef = useRef<boolean | null>(null);
 
-  const voice = useWorkbenchVoice({
-    onTranscript: (text) => {
-      setInputText(appendVoiceTranscript(inputTextRef.current, text));
-      requestAnimationFrame(() => {
-        textareaRef.current?.focus();
-      });
-    },
+  const { voice, markManualEdit } = useTextareaVoiceDictation({
+    textareaRef,
+    valueRef: inputTextRef,
+    onValueChange: setInputText,
   });
   const isVoiceListening = voice.state === 'starting' || voice.state === 'listening';
   const isVoiceTranscribing = voice.state === 'transcribing';
-  const isVoiceMode = isVoiceListening || isVoiceTranscribing;
+  const isVoiceActive = isVoiceListening || isVoiceTranscribing;
 
   const setComposerExpanded = useCallback((next: boolean) => {
     setLocalExpanded(next);
@@ -297,7 +288,7 @@ function BrowserComposerOverlayInner({
   // Reuse Home Personal Agent's exact CSS beam (`home-composer-beam.css`):
   // active strictly while actively working (voice uses only WorkbenchVoiceBeam with no duplicate CSS spin).
   const beamId = resolvedTheme === 'dark' ? 'home-composer-dark' : 'home-composer-light';
-  const beamActive = showRunningCapsule && !isPaused && !isVoiceMode;
+  const beamActive = showRunningCapsule && !isPaused && !isVoiceActive;
   const showHealBanner =
     Boolean(healProposal) &&
     !isRecordingActive &&
@@ -322,8 +313,7 @@ function BrowserComposerOverlayInner({
     !isRecordingActive &&
     !showHandoverCapsule &&
     !showRunningCapsule &&
-    !awaitingUserAction &&
-    !isVoiceMode;
+    !awaitingUserAction;
   const hasExplicitNewline = inputText.includes('\n');
   const isMultilineInput = hasExplicitNewline || wrappedMultiline;
   const isStackedComposer = isInputBarVisible && (isMultilineInput || hasAttachmentRow);
@@ -339,7 +329,7 @@ function BrowserComposerOverlayInner({
       dragOver ||
       showRunningCapsule ||
       showHandoverCapsule ||
-      isVoiceMode);
+      isVoiceActive);
   const floatingGlassStyle = useMemo(
     () =>
       getLiquidGlassFloatingStyle(resolvedTheme, floatingGlassVariant, {
@@ -522,7 +512,7 @@ function BrowserComposerOverlayInner({
     surfaceMode,
     isExpandedCard,
     isStackedComposer,
-    isVoiceMode,
+    isVoiceActive,
     inputText,
     annotations.length,
     attachments.length,
@@ -575,7 +565,11 @@ function BrowserComposerOverlayInner({
       if (e.key === 'Escape') {
         if (isVoiceListening) {
           e.preventDefault();
-          void voice.cancel();
+          if (voice.state === 'listening') {
+            void voice.stop();
+          } else {
+            void voice.cancel();
+          }
           return;
         }
         if (showReplyCard) {
@@ -666,14 +660,24 @@ function BrowserComposerOverlayInner({
   );
 
   const handleSubmit = async () => {
-    const trimmed = inputText.trim();
+    if (isRunning) return;
+    if (voice.state === 'listening') {
+      await voice.stop();
+    } else if (voice.state === 'starting') {
+      await voice.cancel();
+    } else if (voice.state === 'transcribing') {
+      return;
+    }
+    const trimmed = inputTextRef.current.trim();
     const annotationsCount = annotations.length;
     const currentAttachments = attachments;
-    if ((!trimmed && annotationsCount === 0 && currentAttachments.length === 0) || isRunning) return;
+    if (!trimmed && annotationsCount === 0 && currentAttachments.length === 0) return;
 
     suppressAutoExpandRef.current = false;
     clearError();
     setAttachmentNotice('');
+    markManualEdit();
+    inputTextRef.current = '';
     setInputText('');
     setWrappedMultiline(false);
     setAttachments([]);
@@ -1101,169 +1105,152 @@ function BrowserComposerOverlayInner({
             </Tooltip>
           </div>
         ) : !awaitingUserAction ? (
-          isVoiceMode ? (
+          <div
+            data-composer-layout={isStackedComposer ? 'stacked' : 'inline'}
+            className={`relative z-[2] grid grid-cols-[auto_1fr_auto] items-center gap-x-1 p-[7px] ${
+              isStackedComposer ? 'gap-y-1.5' : 'min-h-[46px]'
+            } ${showReplyCard && !hasAttachmentRow ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
+          >
             <div
-              className={`relative z-[2] flex min-h-[46px] items-center gap-2 py-[7px] pr-[7px] pl-4 ${
-                showReplyCard ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''
+              className={`flex items-center ${
+                isStackedComposer ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'
               }`}
             >
-              {isVoiceListening && <LiveVoiceWave levelRef={voice.levelRef} active={isVoiceListening} />}
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-                {isVoiceTranscribing
-                  ? '正在识别语音…'
-                  : voice.state === 'starting'
-                    ? '正在打开麦克风…'
-                    : '正在聆听，说完点右侧确认…'}
-              </span>
-              <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground">
-                {formatVoiceDuration(voice.durationSec)}
-              </span>
-              <Tooltip content="取消语音输入 (Esc)" side="top">
+              <Tooltip content="添加文件或图片" side="top">
                 <button
                   type="button"
-                  aria-label="取消语音输入"
-                  onClick={() => void voice.cancel()}
+                  aria-label="上传本地文件或图片"
+                  onClick={() => fileInputRef.current?.click()}
                   className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
                 >
-                  <X size={14} strokeWidth={2} />
+                  <Paperclip size={15} strokeWidth={1.85} />
                 </button>
               </Tooltip>
-              <Tooltip content="完成语音输入" side="top">
+            </div>
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={inputText}
+              placeholder={
+                showReplyCard
+                  ? '继续追问或交代下一步'
+                  : annotations.length > 0
+                    ? '结合批注告诉小黑怎么处理'
+                    : attachments.length > 0
+                      ? '告诉小黑怎么处理这些文件'
+                      : '告诉小黑要做什么'
+              }
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              onChange={(e) => {
+                markManualEdit();
+                setInputText(e.target.value);
+              }}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData?.files ?? []);
+                if (files.length > 0) {
+                  e.preventDefault();
+                  void handleFilesSelected(files);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleSubmit();
+                }
+              }}
+              className={`min-w-0 resize-none bg-transparent text-[13.5px] leading-[20px] text-foreground outline-none placeholder:text-muted-foreground/75 ${
+                isStackedComposer
+                  ? `col-span-3 row-start-1 w-full px-[9px] [scrollbar-width:thin] ${
+                      hasAttachmentRow ? 'pt-1 pb-0.5' : 'pt-2 pb-1'
+                    }`
+                  : 'col-start-2 row-start-1 h-[32px] min-h-[32px] overflow-hidden px-1.5 py-[6px]'
+              }`}
+            />
+
+            <div
+              className={`flex items-center gap-1 ${
+                isStackedComposer ? 'col-start-3 row-start-2 justify-self-end' : 'col-start-3 row-start-1'
+              }`}
+            >
+              <Tooltip content={optionsPopoverOpen ? '' : '模型与操作权限'} side="top">
+                <button
+                  ref={optionsBtnRef}
+                  type="button"
+                  aria-label="模型与操作权限"
+                  aria-haspopup="menu"
+                  aria-expanded={optionsPopoverOpen}
+                  onClick={handleToggleOptionsPopover}
+                  className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                    optionsPopoverOpen
+                      ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
+                      : 'text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]'
+                  }`}
+                >
+                  <SlidersHorizontal size={14.5} strokeWidth={1.85} />
+                  {isFullAccess && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
+                    />
+                  )}
+                </button>
+              </Tooltip>
+
+              <Tooltip content={isVoiceActive ? '停止语音输入' : '语音输入'} side="top">
+                <button
+                  type="button"
+                  disabled={isVoiceTranscribing}
+                  aria-pressed={isVoiceListening}
+                  aria-label={isVoiceActive ? '停止语音输入' : '语音输入'}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    if (voice.state === 'idle') {
+                      const el = textareaRef.current;
+                      if (el && document.activeElement !== el) {
+                        el.focus();
+                        el.setSelectionRange(el.value.length, el.value.length);
+                      }
+                    }
+                    voice.toggle();
+                  }}
+                  className={`inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:opacity-45 ${
+                    isVoiceListening
+                      ? 'bg-rose-500/12 text-rose-600 hover:bg-rose-500/20 dark:bg-rose-500/20 dark:text-rose-400 dark:hover:bg-rose-500/28'
+                      : 'text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]'
+                  }`}
+                >
+                  {voice.state === 'starting' || isVoiceTranscribing ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : voice.state === 'listening' ? (
+                    <Square size={10} className="fill-current" strokeWidth={0} />
+                  ) : (
+                    <Mic size={15} strokeWidth={1.85} />
+                  )}
+                </button>
+              </Tooltip>
+
+              <Tooltip content="发送给小黑" side="top">
                 <span className="inline-flex shrink-0">
                   <button
                     type="button"
-                    aria-label="完成语音输入"
-                    disabled={isVoiceTranscribing || voice.state === 'starting'}
-                    onClick={() => void voice.stop()}
-                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-88 disabled:cursor-not-allowed disabled:opacity-45"
+                    aria-label="发送给小黑"
+                    disabled={
+                      !inputText.trim() &&
+                      !voice.interimText.trim() &&
+                      annotations.length === 0 &&
+                      attachments.length === 0
+                    }
+                    onClick={() => void handleSubmit()}
+                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
                   >
-                    {isVoiceTranscribing || voice.state === 'starting' ? (
-                      <Loader2 size={13.5} className="animate-spin" />
-                    ) : (
-                      <Check size={14} strokeWidth={2.3} />
-                    )}
+                    <ArrowUp size={15} strokeWidth={2.2} />
                   </button>
                 </span>
               </Tooltip>
             </div>
-          ) : (
-            <div
-              data-composer-layout={isStackedComposer ? 'stacked' : 'inline'}
-              className={`relative z-[2] grid grid-cols-[auto_1fr_auto] items-center gap-x-1 p-[7px] ${
-                isStackedComposer ? 'gap-y-1.5' : 'min-h-[46px]'
-              } ${showReplyCard && !hasAttachmentRow ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
-            >
-              <div
-                className={`flex items-center ${
-                  isStackedComposer ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'
-                }`}
-              >
-                <Tooltip content="添加文件或图片" side="top">
-                  <button
-                    type="button"
-                    aria-label="上传本地文件或图片"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
-                  >
-                    <Paperclip size={15} strokeWidth={1.85} />
-                  </button>
-                </Tooltip>
-              </div>
-
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={inputText}
-                placeholder={
-                  showReplyCard
-                    ? '继续追问或交代下一步'
-                    : annotations.length > 0
-                      ? '结合批注告诉小黑怎么处理'
-                      : attachments.length > 0
-                        ? '告诉小黑怎么处理这些文件'
-                        : '告诉小黑要做什么'
-                }
-                onFocus={() => setInputFocused(true)}
-                onBlur={() => setInputFocused(false)}
-                onChange={(e) => setInputText(e.target.value)}
-                onPaste={(e) => {
-                  const files = Array.from(e.clipboardData?.files ?? []);
-                  if (files.length > 0) {
-                    e.preventDefault();
-                    void handleFilesSelected(files);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void handleSubmit();
-                  }
-                }}
-                className={`min-w-0 resize-none bg-transparent text-[13.5px] leading-[20px] text-foreground outline-none placeholder:text-muted-foreground/75 ${
-                  isStackedComposer
-                    ? `col-span-3 row-start-1 w-full px-[9px] [scrollbar-width:thin] ${
-                        hasAttachmentRow ? 'pt-1 pb-0.5' : 'pt-2 pb-1'
-                      }`
-                    : 'col-start-2 row-start-1 h-[32px] min-h-[32px] overflow-hidden px-1.5 py-[6px]'
-                }`}
-              />
-
-              <div
-                className={`flex items-center gap-1 ${
-                  isStackedComposer ? 'col-start-3 row-start-2 justify-self-end' : 'col-start-3 row-start-1'
-                }`}
-              >
-                <Tooltip content={optionsPopoverOpen ? '' : '模型与操作权限'} side="top">
-                  <button
-                    ref={optionsBtnRef}
-                    type="button"
-                    aria-label="模型与操作权限"
-                    aria-haspopup="menu"
-                    aria-expanded={optionsPopoverOpen}
-                    onClick={handleToggleOptionsPopover}
-                    className={`relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors ${
-                      optionsPopoverOpen
-                        ? 'bg-black/[0.07] text-foreground dark:bg-white/[0.12]'
-                        : 'text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]'
-                    }`}
-                  >
-                    <SlidersHorizontal size={14.5} strokeWidth={1.85} />
-                    {isFullAccess && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
-                      />
-                    )}
-                  </button>
-                </Tooltip>
-
-                <Tooltip content="语音输入" side="top">
-                  <button
-                    type="button"
-                    aria-label="语音输入"
-                    onClick={() => void voice.start()}
-                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
-                  >
-                    <Mic size={15} strokeWidth={1.85} />
-                  </button>
-                </Tooltip>
-
-                <Tooltip content="发送给小黑" side="top">
-                  <span className="inline-flex shrink-0">
-                    <button
-                      type="button"
-                      aria-label="发送给小黑"
-                      disabled={!inputText.trim() && annotations.length === 0 && attachments.length === 0}
-                      onClick={() => void handleSubmit()}
-                      className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
-                    >
-                      <ArrowUp size={15} strokeWidth={2.2} />
-                    </button>
-                  </span>
-                </Tooltip>
-              </div>
-            </div>
-          )
+          </div>
         ) : null}
     </div>
   );
@@ -1287,7 +1274,7 @@ function BrowserComposerOverlayInner({
           {inputText}
         </span>
       )}
-      {isVoiceMode ? (
+      {isVoiceActive ? (
         <WorkbenchVoiceBeam
           active={isVoiceListening}
           processing={isVoiceTranscribing}

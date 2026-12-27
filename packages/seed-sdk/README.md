@@ -2321,23 +2321,50 @@ Seed 已将录音转写内置为 `builtin.recording`（能力 ID：`recording`�
 
 #### 实时麦克风听写：`useVoiceInput`
 
+录音过程中会自动通过流式事件实时更新 `voice.transcript`（完整实时文本）、`voice.confirmedText`（已定稿句子）与 `voice.interimText`（识别中的半句），输入框无需隐藏或切换模态，可直接实时流式出字：
+
 ```tsx
+import { useRef, useState } from 'react';
 import { useVoiceInput } from '@workbench/sdk';
 
-export function VoiceField({ onAppend }: { onAppend: (text: string) => void }) {
+export function VoiceField() {
+  const [value, setValue] = useState('');
+  const baseDraftRef = useRef('');
   const voice = useVoiceInput();
+
+  const displayValue =
+    voice.isRecording || voice.isTranscribing
+      ? [baseDraftRef.current, voice.transcript].filter(Boolean).join(baseDraftRef.current ? ' ' : '')
+      : value;
+
   const toggle = async () => {
     if (voice.isRecording) {
       const res = await voice.stop();
-      if (res?.text) onAppend(res.text);
+      const merged = [baseDraftRef.current, res?.text?.trim() ?? voice.transcript]
+        .filter(Boolean)
+        .join(baseDraftRef.current ? ' ' : '');
+      setValue(merged);
+      baseDraftRef.current = merged;
     } else {
+      baseDraftRef.current = value.trimEnd();
       await voice.start();
     }
   };
+
   return (
-    <button onClick={() => void toggle()} disabled={voice.isTranscribing}>
-      {voice.isRecording ? '停止并转写' : voice.isTranscribing ? '转写中…' : '语音输入'}
-    </button>
+    <div className="space-y-2">
+      <textarea
+        value={displayValue}
+        onChange={(e) => {
+          setValue(e.target.value);
+          baseDraftRef.current = e.target.value;
+        }}
+        placeholder="直接输入或点击右侧麦克风实时语音听写…"
+      />
+      <button onClick={() => void toggle()} disabled={voice.isTranscribing}>
+        {voice.isRecording ? '停止语音输入' : voice.isTranscribing ? '正在收尾…' : '语音输入'}
+      </button>
+    </div>
   );
 }
 ```

@@ -861,10 +861,13 @@ export function WorkbenchSandboxFrame({
                 break;
               }
               case 'voice.stop': {
-                if (activeVoiceSessionIdRef.current === req.sessionId) {
-                  activeVoiceSessionIdRef.current = null;
+                try {
+                  result = await window.motusSeed.workbenchVoiceStop(req.sessionId);
+                } finally {
+                  if (activeVoiceSessionIdRef.current === req.sessionId) {
+                    activeVoiceSessionIdRef.current = null;
+                  }
                 }
-                result = await window.motusSeed.workbenchVoiceStop(req.sessionId);
                 break;
               }
               case 'voice.cancel': {
@@ -1093,6 +1096,18 @@ export function WorkbenchSandboxFrame({
   useEffect(() => {
     if (typeof window.motusSeed?.subscribe !== 'function') return;
     return window.motusSeed.subscribe((event) => {
+      if (event.type === 'workbench.voice_transcript') {
+        if (!activeVoiceSessionIdRef.current || event.sessionId !== activeVoiceSessionIdRef.current) return;
+        postToSandbox({
+          channel: 'seed-workbench:voice-transcript',
+          sessionId: event.sessionId,
+          text: event.text,
+          confirmedText: event.confirmedText,
+          ...(event.delta ? { delta: event.delta } : {}),
+          interimText: event.interimText,
+        });
+        return;
+      }
       if (event.type === 'workbench.copilot_action_request') {
         if (event.appId !== latestAppId.current) return;
         const win = iframeRef.current?.contentWindow;

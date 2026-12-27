@@ -114,9 +114,12 @@ describe('WorkbenchNewHero voice input', () => {
 
     fireEvent.click(voiceBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '完成语音输入' }));
+    const stopBtn = await screen.findByRole('button', { name: '停止语音输入' });
+    expect(stopBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('textbox')).toBeTruthy();
+
+    fireEvent.click(stopBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('hero-voice-1'));
 
     const textbox = await screen.findByRole('textbox');
@@ -146,7 +149,7 @@ describe('WorkbenchNewHero voice input', () => {
     );
 
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('正在聆听…')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '停止语音输入' })).toBeTruthy();
   });
 
   it('hides the theme strip when no workbench theme plugins are installed and defaults to follow-app', async () => {

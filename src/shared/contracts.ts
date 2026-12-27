@@ -762,6 +762,14 @@ export type SeedEvent =
       runId: string;
     }
   | { type: 'workbench.voice_level'; sessionId: string; level: number }
+  | {
+      type: 'workbench.voice_transcript';
+      sessionId: string;
+      text: string;
+      confirmedText: string;
+      delta?: string;
+      interimText: string;
+    }
   | MeetingEvent;
 
 export type PluginDataResetResult = {

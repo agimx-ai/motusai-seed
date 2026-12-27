@@ -599,7 +599,12 @@ describe('Runtime Cloud relay', () => {
         plugin_version: '1.0.0',
         capability_id: 'hosted_transcription',
         method: 'complete',
-        payload: { transcription_protocol: true },
+        payload: {
+          action: 'CreateTask',
+          type: 'realtime',
+          operation: 'stop',
+          body: { Input: { TaskId: 't1' } },
+        },
       }),
     ).resolves.toEqual({ payload: { via: 'ai_transcription_control' } });
     const prepared = await adapter.prepare({

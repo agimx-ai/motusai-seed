@@ -1240,11 +1240,7 @@
     "voice": {
       "input": "Voice input",
       "comment": "Voice comment",
-      "finish": "Finish voice input",
-      "cancel": "Cancel voice input",
-      "starting": "Opening microphone…",
-      "listening": "Listening…",
-      "transcribing": "Transcribing…",
+      "stop": "Stop voice input",
       "unsupported": "Voice input is not supported in this environment",
       "noSpeech": "No clear speech detected. Please try again"
     },

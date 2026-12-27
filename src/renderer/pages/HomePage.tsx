@@ -1272,6 +1272,8 @@ export function HomePage({
                   resolvedTheme={resolvedTheme}
                   reducedMotion={reducedMotion}
                   voiceState={voice.state}
+                  voiceConfirmedText={voice.confirmedText}
+                  voiceInterimText={voice.interimText}
                   levelRef={voice.levelRef}
                   statusText={
                     mode === 'thinking'

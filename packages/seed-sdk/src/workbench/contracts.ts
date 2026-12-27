@@ -807,6 +807,15 @@ export type WorkbenchVoiceResult = {
   durationMs: number;
 };
 
+export type WorkbenchVoiceTranscriptHostEvent = {
+  channel: 'seed-workbench:voice-transcript';
+  sessionId: string;
+  text: string;
+  confirmedText: string;
+  delta?: string;
+  interimText: string;
+};
+
 export type WorkbenchAudioTranscriptSegment = {
   speaker: string;
   speaker_index: number;

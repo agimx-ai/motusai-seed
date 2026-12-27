@@ -17,6 +17,5 @@
   "busy": "语音转写通道繁忙，请稍后重试",
   "taskFailed": "语音转写服务返回异常，请稍后重试",
   "taskFailedWithDetail": "语音转写服务返回异常：{{detail}}",
-  "parseFailed": "无法解析语音转写结果",
-  "audioTooLong": "语音输入过长，请分段后重试"
+  "parseFailed": "无法解析语音转写结果"
 }

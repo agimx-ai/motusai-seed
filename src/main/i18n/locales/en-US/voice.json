@@ -17,6 +17,5 @@
   "busy": "Voice transcription channel is busy. Please try again later",
   "taskFailed": "Voice transcription service returned an error. Please try again",
   "taskFailedWithDetail": "Voice transcription error: {{detail}}",
-  "parseFailed": "Could not parse voice transcription result",
-  "audioTooLong": "Voice recording is too long. Please split it and try again"
+  "parseFailed": "Could not parse voice transcription result"
 }

@@ -2069,10 +2069,11 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     });
   });
 
-  it('bridges voice.start, voice.stop, and voice.cancel and cancels active session on unmount', async () => {
+  it('bridges voice.start, live voice transcripts, voice.stop, and voice.cancel and cancels active session on unmount', async () => {
     const workbenchVoiceStart = vi.fn().mockResolvedValue({ sessionId: 'voice-1' });
     const workbenchVoiceStop = vi.fn().mockResolvedValue({ text: 'hello voice', durationMs: 1200 });
     const workbenchVoiceCancel = vi.fn().mockResolvedValue({ ok: true });
+    let subscribedHandler: ((event: Record<string, unknown>) => void) | null = null;
     Object.defineProperty(window, 'motusSeed', {
       configurable: true,
       value: {
@@ -2081,6 +2082,12 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
         workbenchVoiceStart,
         workbenchVoiceStop,
         workbenchVoiceCancel,
+        subscribe: vi.fn((fn: (event: Record<string, unknown>) => void) => {
+          subscribedHandler = fn;
+          return () => {
+            if (subscribedHandler === fn) subscribedHandler = null;
+          };
+        }),
       },
     });
     Object.defineProperty(window, 'motusWindow', {
@@ -2130,6 +2137,27 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
         SANDBOX_TARGET_ORIGIN,
       );
     });
+
+    act(() => {
+      subscribedHandler?.({
+        type: 'workbench.voice_transcript',
+        sessionId: 'voice-1',
+        text: 'hello',
+        confirmedText: '',
+        interimText: 'hello',
+      });
+    });
+
+    expect(postMessage).toHaveBeenCalledWith(
+      {
+        channel: 'seed-workbench:voice-transcript',
+        sessionId: 'voice-1',
+        text: 'hello',
+        confirmedText: '',
+        interimText: 'hello',
+      },
+      SANDBOX_TARGET_ORIGIN,
+    );
 
     act(() => {
       window.dispatchEvent(

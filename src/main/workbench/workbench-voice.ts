@@ -18,7 +18,6 @@ export const HOSTED_TRANSCRIPTION_METHOD = 'complete';
 
 const TINGWU_SAMPLE_RATE = 16_000;
 const TINGWU_PACKET_BYTES = (TINGWU_SAMPLE_RATE * 2) / 10; // 100ms 16-bit mono PCM
-const MAX_REQUEST_RESPONSE_PCM_BYTES = 25 * 1024 * 1024;
 const WS_CONNECT_TIMEOUT_MS = 15_000;
 const WS_COMPLETE_TIMEOUT_MS = 20_000;
 const WS_HIGH_WATER_BYTES = 256 * 1024;
@@ -32,7 +31,12 @@ export type WorkbenchVoiceStreamReader = {
   next(): Promise<AudioStreamDelivery>;
 };
 
-type TranscriptionProtocol = 'speech_transcriber_ws' | 'request_response';
+export type WorkbenchVoiceTranscriptUpdate = {
+  text: string;
+  confirmedText: string;
+  delta?: string;
+  interimText: string;
+};
 
 type TingwuRelayResult = {
   Code?: unknown;
@@ -228,32 +232,6 @@ async function sendSocketPacketWithBackpressure(
   socket.send(packet, { binary: true });
 }
 
-async function resolveTranscriptionProtocol(
-  creditBilling: WorkbenchVoiceBillingClient,
-  pluginVersion: string,
-): Promise<TranscriptionProtocol> {
-  try {
-    const response = await creditBilling.relayControl({
-      plugin_id: HOSTED_TRANSCRIPTION_PLUGIN_ID,
-      plugin_version: pluginVersion,
-      capability_id: HOSTED_TRANSCRIPTION_CAPABILITY_ID,
-      method: HOSTED_TRANSCRIPTION_METHOD,
-      payload: { transcription_protocol: true },
-    });
-    const protocol = (response as { payload?: unknown } | undefined)?.payload;
-    if (protocol === 'speech_transcriber_ws' || protocol === 'request_response') {
-      return protocol;
-    }
-    return 'request_response';
-  } catch (error) {
-    const failure = error as { code?: string } | null;
-    if (failure?.code === 'credit_relay_control_unsupported') {
-      return 'request_response';
-    }
-    throw error;
-  }
-}
-
 async function prepareAndRelayTranscription(options: {
   creditBilling: WorkbenchVoiceBillingClient;
   pluginVersion: string;
@@ -300,13 +278,14 @@ async function openAndPumpTingwuWs(options: {
   messages: WorkbenchVoiceMessages;
   signal?: AbortSignal;
   onCharge?: (pluginId: string, amount: number) => void;
+  onTranscript?: (update: WorkbenchVoiceTranscriptUpdate) => void;
   pumpAudio: (ctx: {
     sendPcm16Chunk: (pcm16: Buffer) => Promise<void>;
     abort: AbortSignal;
     lifetimeSignal: AbortSignal;
   }) => Promise<number>;
 }): Promise<string> {
-  const { sampleRate, locale, pluginVersion, creditBilling, messages, signal, onCharge, pumpAudio } = options;
+  const { sampleRate, locale, pluginVersion, creditBilling, messages, signal, onCharge, onTranscript, pumpAudio } = options;
   if (signal?.aborted) {
     throw unwrapVoiceAbortError(signal.reason, signal, signal, messages);
   }
@@ -480,15 +459,34 @@ async function openAndPumpTingwuWs(options: {
         const text = event.payload?.result;
         if (typeof text !== 'string') return;
         if (name === 'TranscriptionResultChanged') {
-          lastIntermediate = text.trim();
+          const nextIntermediate = text.trim();
+          if (nextIntermediate !== lastIntermediate) {
+            lastIntermediate = nextIntermediate;
+            onTranscript?.({
+              text: appendSentence(transcript, lastIntermediate),
+              confirmedText: transcript,
+              interimText: lastIntermediate,
+            });
+          }
         } else if (name === 'SentenceEnd') {
           const index = event.payload?.index;
           if (index !== undefined) {
             if (sentences.has(index)) return;
             sentences.add(index);
           }
+          const prevTranscript = transcript;
           transcript = appendSentence(transcript, text);
+          const delta = transcript.slice(prevTranscript.length);
+          const hadIntermediate = lastIntermediate.length > 0;
           lastIntermediate = '';
+          if (delta || hadIntermediate) {
+            onTranscript?.({
+              text: transcript,
+              confirmedText: transcript,
+              ...(delta ? { delta } : {}),
+              interimText: '',
+            });
+          }
         }
       } catch {
         if (!lifetime.signal.aborted) {
@@ -553,7 +551,7 @@ async function openAndPumpTingwuWs(options: {
     );
     sendCommand('StopTranscription', {});
     await completed;
-    return (transcript || lastIntermediate).trim();
+    return appendSentence(transcript, lastIntermediate).trim();
   } catch (error) {
     throw unwrapVoiceAbortError(error, lifetime.signal, signal, messages);
   } finally {
@@ -563,99 +561,6 @@ async function openAndPumpTingwuWs(options: {
   }
 }
 
-async function relayRequestResponseWav(options: {
-  wav: Buffer;
-  locale: string;
-  pluginVersion: string;
-  creditBilling: WorkbenchVoiceBillingClient;
-  messages: WorkbenchVoiceMessages;
-  signal?: AbortSignal;
-  onCharge?: (pluginId: string, amount: number) => void;
-}): Promise<string> {
-  const { wav, locale, pluginVersion, creditBilling, messages, signal, onCharge } = options;
-  const dummyLifetime = new AbortController();
-  const payload: Record<string, unknown> = {
-    messages: [
-      {
-        role: 'user',
-        content: [
-          {
-            type: 'input_audio',
-            input_audio: { data: `data:audio/wav;base64,${wav.toString('base64')}` },
-          },
-        ],
-      },
-    ],
-    asr_options: {
-      language: locale === 'en-US' ? 'en' : 'auto',
-    },
-  };
-
-  const result = await prepareAndRelayTranscription({
-    creditBilling,
-    pluginVersion,
-    payload,
-    messages,
-    onCharge,
-  });
-  if (signal?.aborted) {
-    throw unwrapVoiceAbortError(signal.reason, dummyLifetime.signal, signal, messages);
-  }
-  const content = (result.payload as { choices?: Array<{ message?: { content?: unknown } }> } | undefined)?.choices?.[0]
-    ?.message?.content;
-  return typeof content === 'string' ? content.trim() : '';
-}
-
-async function pumpReaderToRequestResponse(options: {
-  reader: WorkbenchVoiceStreamReader;
-  locale: string;
-  pluginVersion: string;
-  creditBilling: WorkbenchVoiceBillingClient;
-  messages: WorkbenchVoiceMessages;
-  signal?: AbortSignal;
-  onCharge?: (pluginId: string, amount: number) => void;
-}): Promise<string> {
-  const { reader, locale, pluginVersion, creditBilling, messages, signal, onCharge } = options;
-  const dummyLifetime = new AbortController();
-  const resampler = new Pcm16MonoResampler();
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-
-  while (true) {
-    const delivery = signal
-      ? await raceWithAbort(reader.next(), signal, dummyLifetime.signal, signal, messages)
-      : await reader.next();
-    for (const chunk of delivery.chunks) {
-      const pcm = resampler.push(Buffer.from(chunk.data_base64, 'base64'), chunk.format);
-      if (!pcm.length) continue;
-      if (totalBytes + pcm.length > MAX_REQUEST_RESPONSE_PCM_BYTES) {
-        throw new Error(messages.audioTooLong);
-      }
-      chunks.push(pcm);
-      totalBytes += pcm.length;
-    }
-    if (delivery.done) break;
-  }
-
-  const tail = resampler.finish();
-  if (tail.length && totalBytes + tail.length <= MAX_REQUEST_RESPONSE_PCM_BYTES) {
-    chunks.push(tail);
-    totalBytes += tail.length;
-  }
-  if (!totalBytes) return '';
-
-  const wav = encodePcm16Wav(Buffer.concat(chunks, totalBytes), TINGWU_SAMPLE_RATE, 1);
-  return await relayRequestResponseWav({
-    wav,
-    locale,
-    pluginVersion,
-    creditBilling,
-    messages,
-    signal,
-    onCharge,
-  });
-}
-
 export async function transcribeWorkbenchVoiceStream(options: {
   reader: WorkbenchVoiceStreamReader;
   locale: string;
@@ -663,20 +568,12 @@ export async function transcribeWorkbenchVoiceStream(options: {
   creditBilling: WorkbenchVoiceBillingClient;
   signal?: AbortSignal;
   onCharge?: (pluginId: string, amount: number) => void;
+  onTranscript?: (update: WorkbenchVoiceTranscriptUpdate) => void;
 }): Promise<string> {
-  const { reader, locale, pluginVersion, creditBilling, signal, onCharge } = options;
+  const { reader, locale, pluginVersion, creditBilling, signal, onCharge, onTranscript } = options;
   const messages = workbenchVoiceMessages(locale);
   if (signal?.aborted) {
     throw unwrapVoiceAbortError(signal.reason, signal, signal, messages);
-  }
-
-  const protocol = await resolveTranscriptionProtocol(creditBilling, pluginVersion);
-  if (signal?.aborted) {
-    throw unwrapVoiceAbortError(signal.reason, signal, signal, messages);
-  }
-
-  if (protocol === 'request_response') {
-    return await pumpReaderToRequestResponse({ ...options, messages });
   }
 
   return await openAndPumpTingwuWs({
@@ -687,6 +584,7 @@ export async function transcribeWorkbenchVoiceStream(options: {
     messages,
     signal,
     onCharge,
+    onTranscript,
     pumpAudio: async ({ sendPcm16Chunk, abort, lifetimeSignal }) => {
       const resampler = new Pcm16MonoResampler();
       let totalBytes = 0;
@@ -707,55 +605,5 @@ export async function transcribeWorkbenchVoiceStream(options: {
       }
       return totalBytes;
     },
-  });
-}
-
-export async function transcribeWorkbenchVoicePcm(options: {
-  pcm: Buffer;
-  sampleRate: number;
-  channels: number;
-  locale: string;
-  pluginVersion: string;
-  creditBilling: WorkbenchVoiceBillingClient;
-  signal?: AbortSignal;
-  onCharge?: (pluginId: string, amount: number) => void;
-}): Promise<string> {
-  const { pcm, sampleRate, channels, locale, pluginVersion, creditBilling, signal, onCharge } = options;
-  if (!pcm.length) return '';
-  const messages = workbenchVoiceMessages(locale);
-  if (signal?.aborted) {
-    throw unwrapVoiceAbortError(signal.reason, signal, signal, messages);
-  }
-
-  const protocol = await resolveTranscriptionProtocol(creditBilling, pluginVersion);
-  if (signal?.aborted) {
-    throw unwrapVoiceAbortError(signal.reason, signal, signal, messages);
-  }
-
-  if (protocol === 'speech_transcriber_ws') {
-    return await openAndPumpTingwuWs({
-      sampleRate,
-      locale,
-      pluginVersion,
-      creditBilling,
-      messages,
-      signal,
-      onCharge,
-      pumpAudio: async ({ sendPcm16Chunk }) => {
-        await sendPcm16Chunk(pcm);
-        return pcm.length;
-      },
-    });
-  }
-
-  const wav = encodePcm16Wav(pcm, sampleRate, channels);
-  return await relayRequestResponseWav({
-    wav,
-    locale,
-    pluginVersion,
-    creditBilling,
-    messages,
-    signal,
-    onCharge,
   });
 }

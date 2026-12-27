@@ -357,6 +357,8 @@ export function HomeComposerBeamPill({
   resolvedTheme,
   reducedMotion,
   voiceState,
+  voiceConfirmedText = '',
+  voiceInterimText = '',
   levelRef,
   statusText,
   inputValue,
@@ -371,6 +373,8 @@ export function HomeComposerBeamPill({
   resolvedTheme: 'light' | 'dark';
   reducedMotion: boolean;
   voiceState: WorkbenchVoiceState;
+  voiceConfirmedText?: string;
+  voiceInterimText?: string;
   levelRef: RefObject<number>;
   statusText: string;
   inputValue: string;
@@ -384,6 +388,14 @@ export function HomeComposerBeamPill({
   const beamId = resolvedTheme === 'dark' ? 'home-composer-dark' : 'home-composer-light';
   const isListening = mode === 'voice' && (voiceState === 'starting' || voiceState === 'listening');
   const isTranscribing = mode === 'voice' && voiceState === 'transcribing';
+  const hasLiveTranscript = mode === 'voice' && Boolean(voiceConfirmedText || voiceInterimText);
+  const transcriptScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = transcriptScrollRef.current;
+    if (!el || !hasLiveTranscript) return;
+    el.scrollTop = el.scrollHeight;
+  }, [hasLiveTranscript, voiceConfirmedText, voiceInterimText]);
   // Align with PromptComposer: typing stays calm (no beam), voice uses only WorkbenchVoiceBeam (no duplicate CSS spin),
   // and CSS border beam activates only while actively thinking/working.
   const showCssBeam = mode === 'thinking';
@@ -443,9 +455,24 @@ export function HomeComposerBeamPill({
         <div className="relative z-[2] flex min-h-[46px] items-center gap-3 px-4 py-2">
           {isListening && <LiveVoiceWave levelRef={levelRef} active={isListening} />}
 
-          <span className="min-w-0 flex-1 truncate text-[13.5px] text-foreground">
-            {statusText}
-          </span>
+          {hasLiveTranscript ? (
+            <div
+              ref={transcriptScrollRef}
+              data-slot="home-voice-live-transcript"
+              aria-live="polite"
+              className="max-h-[66px] min-w-0 flex-1 overflow-y-auto text-[13.5px] leading-[1.45] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {voiceConfirmedText && <span className="text-foreground">{voiceConfirmedText}</span>}
+              {voiceConfirmedText && voiceInterimText && /[A-Za-z0-9.,!?:;)]$/.test(voiceConfirmedText) && /^[A-Za-z0-9]/.test(voiceInterimText) ? ' ' : ''}
+              {voiceInterimText && (
+                <span className="text-muted-foreground/75">{voiceInterimText}</span>
+              )}
+            </div>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-[13.5px] text-foreground">
+              {statusText}
+            </span>
+          )}
 
           <button
             type="button"

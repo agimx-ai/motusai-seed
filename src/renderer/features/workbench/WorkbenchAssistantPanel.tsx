@@ -184,10 +184,6 @@ import {
   type WorkbenchUIMessage,
 } from './workbench-chat-transport';
 import {
-  appendVoiceTranscript,
-  useWorkbenchVoice,
-} from './use-workbench-voice';
-import {
   assistantScopeKey,
   clearComposerDraft,
   clearQueuedMessages,
@@ -757,17 +753,8 @@ export function WorkbenchAssistantPanel({
   const busy = scaffolding || status === 'submitted' || status === 'streaming';
   const statusRef = useRef(status);
   statusRef.current = status;
-  const voice = useWorkbenchVoice({
-    onTranscript: (text) => {
-      setInput((prev) => appendVoiceTranscript(prev, text));
-      requestAnimationFrame(() => {
-        editorRef.current?.focus('end');
-      });
-    },
-  });
-  const isVoiceListening = voice.state === 'starting' || voice.state === 'listening';
-  const isVoiceTranscribing = voice.state === 'transcribing';
-  const isVoiceMode = isVoiceListening || isVoiceTranscribing;
+  const [copilotVoiceTriggerSeq, setCopilotVoiceTriggerSeq] = useState(0);
+  const pendingCopilotVoiceOpenRef = useRef(false);
   const visibleModels = useMemo(
     () => (isCopilot ? models.filter((m) => m.provider !== DUAL_MODEL_VIRTUAL_PROVIDER) : models),
     [isCopilot, models],
@@ -1265,9 +1252,6 @@ export function WorkbenchAssistantPanel({
         return copy;
       });
     }
-    if (isCopilot) {
-      void voice.cancel();
-    }
     void loadSessionHistory(appId, profile);
   }, [appId, isCopilot, loadSessionHistory, profile]);
 
@@ -1313,25 +1297,18 @@ export function WorkbenchAssistantPanel({
     lastVoiceTriggerRef.current = voiceTriggerSeq;
     if (!isCopilot || busy || !appId) return;
     if (!open) {
+      pendingCopilotVoiceOpenRef.current = true;
       onOpenChange(true);
-      void voice.start();
       return;
     }
-    voice.toggle();
-  }, [appId, busy, isCopilot, onOpenChange, open, voice, voiceTriggerSeq]);
+    setCopilotVoiceTriggerSeq((seq) => seq + 1);
+  }, [appId, busy, isCopilot, onOpenChange, open, voiceTriggerSeq]);
 
   useEffect(() => {
-    if (!isCopilot || !isVoiceListening) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        void voice.cancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isCopilot, isVoiceListening, voice]);
+    if (!isCopilot || !open || !pendingCopilotVoiceOpenRef.current) return;
+    pendingCopilotVoiceOpenRef.current = false;
+    setCopilotVoiceTriggerSeq((seq) => seq + 1);
+  }, [isCopilot, open]);
 
   useEffect(() => {
     if (hydratedScopeKey === scopeKey) return;
@@ -2292,7 +2269,6 @@ export function WorkbenchAssistantPanel({
     !pendingQuestion &&
     !pendingCapabilityApproval &&
     !mentionOpen &&
-    !isVoiceMode &&
     canvasSelections.length === 0
       ? nextStepSuggestion
       : '';
@@ -3521,9 +3497,10 @@ export function WorkbenchAssistantPanel({
                   }
                   disabled={scaffolding}
                   resolvedTheme={resolvedTheme}
-                  voiceController={voice}
                   voiceDisabled={!appId || scaffolding}
                   voiceShortcutLabel={voiceShortcutLabel}
+                  voiceTriggerSeq={copilotVoiceTriggerSeq}
+                  voiceResetKey={`${appId}:${profile}`}
                   onSubmit={handleFormSubmit}
                   onPaste={handlePaste}
                   dragActive={dragActive}

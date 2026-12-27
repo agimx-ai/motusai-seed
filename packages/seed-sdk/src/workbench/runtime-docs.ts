@@ -111,7 +111,7 @@ import { MemberPicker } from '@workbench/ui';
 <MemberPicker multiple department="制造中心" value={ccIds} onValueChange={(ids) => setCcIds(ids)} />
 \`\`\`
 - **录音与语音转写（\`useVoiceInput\` / \`useAudioTranscription\` / \`recording\` 能力）**：
-  - 实时麦克风听写用 \`useVoiceInput()\`（返回 \`start\`、\`stop\`、\`cancel\`、\`state\`、\`isRecording\`、\`isTranscribing\`、\`lastResult\`、\`error\`，组件卸载时自动取消未结束会话）。
+  - 实时麦克风听写用 \`useVoiceInput()\`（返回 \`start\`、\`stop\`、\`cancel\`、\`state\`、\`isRecording\`、\`isTranscribing\`、\`transcript\`、\`confirmedText\`、\`interimText\`、\`lastResult\`、\`error\`；录音期间实时流式更新 \`transcript\` / \`confirmedText\` / \`interimText\`，组件卸载时自动取消未结束会话）。
   - 音频文件或 Base64 转写用 \`useAudioTranscription()\`（底层调用内置 \`recording.transcribe_audio\`，支持 \`File\` / \`Blob\` / \`audioBase64\`，单次上限 25 MiB，可选 \`saveToMeeting: true\` 写入面聊记录）。
   - 控制或查询面聊录音用 \`useSeedCapability().invoke('recording', method, args)\`，支持 \`status\`、\`start\`、\`pause\`、\`resume\`、\`stop\`、\`cancel\`、\`switch_source\`、\`list\`、\`get\`、\`transcribe_audio\`（个人账号自动走 Cloud 积分，企业账号自动走 Edge 并按人民币计费）。最小写法骨架：
 
@@ -122,7 +122,7 @@ const voice = useVoiceInput();
 const { transcribeFile, busy } = useAudioTranscription();
 const seedCap = useSeedCapability();
 
-// 1. 实时听写：voice.start() -> const res = await voice.stop(); // { text, durationMs }
+// 1. 实时听写：await voice.start(); 录音中读取 voice.transcript / voice.confirmedText / voice.interimText 实时出字，结束时 const res = await voice.stop();
 // 2. 文件转写：const out = await transcribeFile(file, { language: 'auto', saveToMeeting: true });
 // 3. 面聊控制：await seedCap.invoke('recording', 'status', {});
 \`\`\`
@@ -950,11 +950,17 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     segments: WorkbenchAudioTranscriptSegment[];
     meeting_id?: string;
   };
-  /** Lightweight live microphone dictation hook (auto-routes Cloud credits or Edge). */
+  /** Lightweight live streaming microphone dictation hook (auto-routes Cloud credits or Edge). */
   export function useVoiceInput(): {
     state: WorkbenchVoiceState;
     isRecording: boolean;
     isTranscribing: boolean;
+    /** Full live transcript updated in real time (confirmedText + interimText). */
+    transcript: string;
+    /** Finalized sentences accumulated so far during the current voice session. */
+    confirmedText: string;
+    /** Mutable in-progress phrase currently being recognized. */
+    interimText: string;
     error: string | null;
     lastResult: WorkbenchVoiceResult | null;
     start: () => Promise<string>;

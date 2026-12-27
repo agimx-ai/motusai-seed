@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
@@ -29,16 +30,29 @@ function setupMockVoiceBridge() {
   const workbenchVoiceStart = vi.fn(async () => ({ sessionId: 'voice-composer-1' }));
   const workbenchVoiceStop = vi.fn(async () => ({ text: '增加销售趋势图', durationMs: 1800 }));
   const workbenchVoiceCancel = vi.fn(async () => ({ ok: true as const }));
+  const listeners = new Set<(event: Record<string, unknown>) => void>();
   Object.defineProperty(window, 'motusSeed', {
     configurable: true,
     value: {
-      subscribe: vi.fn(() => () => {}),
+      subscribe: vi.fn((fn: (event: Record<string, unknown>) => void) => {
+        listeners.add(fn);
+        return () => {
+          listeners.delete(fn);
+        };
+      }),
       workbenchVoiceStart,
       workbenchVoiceStop,
       workbenchVoiceCancel,
     },
   });
-  return { workbenchVoiceStart, workbenchVoiceStop, workbenchVoiceCancel };
+  return {
+    workbenchVoiceStart,
+    workbenchVoiceStop,
+    workbenchVoiceCancel,
+    emit: (event: Record<string, unknown>) => {
+      for (const listener of listeners) listener(event);
+    },
+  };
 }
 
 describe('PromptComposer global component', () => {
@@ -97,72 +111,92 @@ describe('PromptComposer global component', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it('supports built-in voice dictation, cancel button, Escape key, voiceTriggerSeq, and voiceEnabled=false', async () => {
+  it('supports inline streaming voice dictation without modal replacement, Escape stop, voiceTriggerSeq, and submit-while-listening', async () => {
     const bridge = setupMockVoiceBridge();
-    const onChange = vi.fn();
+    const onSubmit = vi.fn((event: React.SubmitEvent<HTMLFormElement>) => event.preventDefault());
 
-    const { container, rerender } = render(
-      <PromptComposer
-        value="现有需求"
-        onChange={onChange}
-        placeholder="Ask anything"
-        onSubmit={(event) => event.preventDefault()}
-        voiceTriggerSeq={0}
-      />,
-    );
+    function Harness({ voiceTriggerSeq = 0, voiceEnabled = true }: { voiceTriggerSeq?: number; voiceEnabled?: boolean }) {
+      const [val, setVal] = React.useState('现有需求');
+      return (
+        <PromptComposer
+          value={val}
+          onChange={setVal}
+          placeholder="Ask anything"
+          onSubmit={onSubmit}
+          voiceTriggerSeq={voiceTriggerSeq}
+          voiceEnabled={voiceEnabled}
+        />
+      );
+    }
+
+    const { container, rerender } = render(<Harness voiceTriggerSeq={0} />);
 
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('正在聆听…')).toBeTruthy();
 
-    const voiceStatusSlot = container.querySelector('[data-slot="prompt-composer-voice"]');
-    expect(voiceStatusSlot).toBeTruthy();
-    expect(voiceStatusSlot?.className).toContain('items-start');
-    expect(voiceStatusSlot?.className).toContain('px-1.5');
-    expect(voiceStatusSlot?.className).not.toContain('items-center');
+    // Editor stays visible and editable (no modal replacement bar or X/Check buttons)
+    const textbox = screen.getByRole('textbox');
+    expect(textbox).toBeTruthy();
+    expect(container.querySelector('[data-slot="prompt-composer-voice"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: '取消语音输入' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '完成语音输入' })).toBeNull();
 
-    const cancelBtn = screen.getByRole('button', { name: '取消语音输入' });
-    const confirmBtn = screen.getByRole('button', { name: '完成语音输入' });
-    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stopBtn = await screen.findByRole('button', { name: '停止语音输入' });
+    expect(stopBtn.getAttribute('aria-pressed')).toBe('true');
 
-    fireEvent.click(confirmBtn);
+    // Live interim transcript streams inline as real text at the end of draft so caret trails the latest char
+    act(() => {
+      bridge.emit({
+        type: 'workbench.voice_transcript',
+        sessionId: 'voice-composer-1',
+        text: '增加销售',
+        confirmedText: '',
+        interimText: '增加销售',
+      });
+    });
+    expect(container.querySelector('[data-slot="voice-interim"]')?.textContent).toBe('增加销售');
+    expect(textbox.textContent).toBe('现有需求增加销售');
+
+    // Finalized sentence replaces interim range cleanly without duplicating on stop
+    act(() => {
+      bridge.emit({
+        type: 'workbench.voice_transcript',
+        sessionId: 'voice-composer-1',
+        text: '增加销售趋势图',
+        confirmedText: '增加销售趋势图',
+        delta: '增加销售趋势图',
+        interimText: '',
+      });
+    });
+    expect(container.querySelector('[data-slot="voice-interim"]')).toBeNull();
+    expect(textbox.textContent).toBe('现有需求增加销售趋势图');
+
+    fireEvent.click(stopBtn);
     await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledWith('voice-composer-1'));
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith('现有需求 增加销售趋势图'));
+    expect(textbox.textContent).toBe('现有需求增加销售趋势图');
 
-    rerender(
-      <PromptComposer
-        value="现有需求"
-        onChange={onChange}
-        placeholder="Ask anything"
-        onSubmit={(event) => event.preventDefault()}
-        voiceTriggerSeq={1}
-      />,
-    );
+    // Trigger via shortcut sequence, then stop gracefully via Escape (preserving text)
+    rerender(<Harness voiceTriggerSeq={1} />);
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('正在聆听…')).toBeTruthy();
+    await screen.findByRole('button', { name: '停止语音输入' });
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledWith('voice-composer-1'));
-    expect(screen.queryByText('正在聆听…')).toBeNull();
+    await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('button', { name: '停止语音输入' })).toBeNull();
 
+    // Clicking Send while listening stops voice first and submits cleanly
     fireEvent.click(screen.getByRole('button', { name: '语音输入' }));
     await waitFor(() => expect(bridge.workbenchVoiceStart).toHaveBeenCalledTimes(3));
-    fireEvent.click(screen.getByRole('button', { name: '取消语音输入' }));
-    await waitFor(() => expect(bridge.workbenchVoiceCancel).toHaveBeenCalledTimes(2));
+    await screen.findByRole('button', { name: '停止语音输入' });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(bridge.workbenchVoiceStop).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
 
-    rerender(
-      <PromptComposer
-        value="现有需求"
-        onChange={onChange}
-        placeholder="Ask anything"
-        onSubmit={(event) => event.preventDefault()}
-        voiceEnabled={false}
-      />,
-    );
+    rerender(<Harness voiceTriggerSeq={1} voiceEnabled={false} />);
     expect(screen.queryByRole('button', { name: '语音输入' })).toBeNull();
   });
 
-  it('renders English voice labels and button order when locale is en-US', async () => {
+  it('renders English voice labels when locale is en-US', async () => {
     setupMockVoiceBridge();
     const i18n = i18next.createInstance();
     await i18n.init({ lng: 'en-US', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
@@ -179,11 +213,9 @@ describe('PromptComposer global component', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Voice input' }));
-    expect(await screen.findByText('Listening…')).toBeTruthy();
-
-    const cancelBtn = screen.getByRole('button', { name: 'Cancel voice input' });
-    const confirmBtn = screen.getByRole('button', { name: 'Finish voice input' });
-    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stopBtn = await screen.findByRole('button', { name: 'Stop voice input' });
+    expect(stopBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('textbox')).toBeTruthy();
   });
 
   it('renders stop icon button when streaming and allows abort click', () => {

@@ -10616,6 +10616,14 @@ export class SeedRuntime {
       creditBilling: this.createTranscriptionBillingAdapter(),
       signal: controller.signal,
       onCharge: (pluginId, amount) => this.recordRelayCharge(pluginId, amount),
+      onTranscript: (update) => {
+        if (controller.signal.aborted) return;
+        this.emit({
+          type: 'workbench.voice_transcript',
+          sessionId,
+          ...update,
+        });
+      },
     });
     // Prevent UnhandledPromiseRejection if the remote stream fails while the user is still speaking;
     // workbenchVoiceStop() awaits `transcription` directly to surface the failure to the UI.

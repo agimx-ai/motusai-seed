@@ -47,6 +47,22 @@ describe('Workbench voice input & audio transcription SDK', () => {
       expect(transport).toHaveBeenCalledWith({ type: 'voice.start' });
       expect(host.textContent).toBe('recording');
 
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: {
+              channel: 'seed-workbench:voice-transcript',
+              sessionId: 'vs-1',
+              text: '测试语音',
+              confirmedText: '',
+              interimText: '测试语音',
+            },
+          }),
+        );
+      });
+      expect(api.transcript).toBe('测试语音');
+      expect(api.interimText).toBe('测试语音');
+
       let stopped: { text: string; durationMs: number } | null = null;
       await act(async () => {
         stopped = await api.stop();
@@ -54,6 +70,8 @@ describe('Workbench voice input & audio transcription SDK', () => {
       expect(transport).toHaveBeenCalledWith({ type: 'voice.stop', sessionId: 'vs-1' });
       expect(stopped).toEqual({ text: '测试语音内容', durationMs: 1800 });
       expect(api.lastResult).toEqual({ text: '测试语音内容', durationMs: 1800 });
+      expect(api.transcript).toBe('测试语音内容');
+      expect(api.interimText).toBe('');
       expect(host.textContent).toBe('idle');
 
       await act(async () => {
