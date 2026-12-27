@@ -443,7 +443,7 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
     );
 
     const saveBtn = await screen.findByTestId('browser-save-exploration-playbook');
-    expect(saveBtn.textContent).toContain('一键存为 0 Token 剧本');
+    expect(saveBtn.textContent).toContain('存为常用剧本');
 
     fireEvent.click(saveBtn);
     await waitFor(() => {
@@ -486,7 +486,7 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
       });
     }
 
-    await screen.findByText(/已存为 0 Token 剧本/);
-    expect(screen.getByRole('button', { name: '立即回放' })).toBeTruthy();
+    await screen.findByText(/已存为代劳剧本/);
+    expect(screen.getByRole('button', { name: '再跑一次' })).toBeTruthy();
   });
 });

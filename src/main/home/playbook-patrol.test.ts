@@ -78,7 +78,7 @@ describe('playbook-patrol (M-4)', () => {
       rowsWritten: 2,
       previousFingerprint: null,
     });
-    expect(first.text).toContain('0 Token 后台静默抓取');
+    expect(first.text).toContain('已完成自动更新');
     expect(first.text).toContain('AFU 发货速览');
     expect(first.workbench_id).toBe('afu-overview');
     expect(first.deep_link).toEqual({ target: 'workbench', appId: 'afu-overview' });

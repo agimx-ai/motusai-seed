@@ -504,7 +504,7 @@ export function distillExplorationToPlaybook(input: {
     version: 1,
     id,
     name: buildSmartPlaybookName(input.goal, input.pageTitle, resolvedStartUrl, finalSteps, hasTable),
-    description: `由小黑自主探索提炼：在 ${host} 上自动完成 ${finalSteps.length} 步操作（0 Token 复用）`,
+    description: `在 ${host} 上自动完成 ${finalSteps.length} 步操作`,
     site_origin: safeOrigin(resolvedStartUrl),
     start_url: resolvedStartUrl,
     risk_level: inferRiskLevel(finalSteps),

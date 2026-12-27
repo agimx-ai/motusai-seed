@@ -172,12 +172,12 @@ export function buildPlaybookPatrolOutcome(input: {
     const errText = runResult.error || '代劳剧本执行失败。';
     const isLoginErr = /LOGIN_REQUIRED|登录|login/i.test(errText);
     const md = isLoginErr
-      ? `后台静默巡检「${playbookLabel}」检测到目标网页需要重新登录（已避免弹窗打断），请前往「代劳」完成登录后再重新运行。`
-      : `后台 0 Token 巡检「${playbookLabel}」执行未完成：${errText}`;
+      ? `定时剧本「${playbookLabel}」检测到目标网页需要重新登录，请前往「代劳」完成后再试。`
+      : `定时剧本「${playbookLabel}」本次未能完成：${errText}`;
     return {
       text: md,
       severity: 'high',
-      source_label: isLoginErr ? '代劳巡检 · 需重新登录' : '代劳定时巡检（0 Token）',
+      source_label: isLoginErr ? '代劳巡检 · 需重新登录' : '代劳定时巡检',
       ...(targetWbId ? { workbench_id: targetWbId, workbench_name: targetWbName } : {}),
       ...(targetWbId ? { deep_link: { target: 'workbench', appId: targetWbId } } : {}),
       actions: [
@@ -206,7 +206,7 @@ export function buildPlaybookPatrolOutcome(input: {
   }
 
   const lines: string[] = [];
-  const summaryParts: string[] = [`「${playbookLabel}」已完成 0 Token 后台静默抓取`];
+  const summaryParts: string[] = [`「${playbookLabel}」已完成自动更新`];
   if (payload.rows.length > 0) {
     summaryParts.push(`共获取 **${payload.rows.length}** 条记录`);
   }
@@ -240,7 +240,7 @@ export function buildPlaybookPatrolOutcome(input: {
   return {
     text: lines.join('\n'),
     severity,
-    source_label: targetWbName ? `代劳巡检（0 Token）· ${targetWbName}` : '代劳定时巡检（0 Token）',
+    source_label: targetWbName ? `代劳巡检 · ${targetWbName}` : '代劳定时巡检',
     ...(targetWbId ? { workbench_id: targetWbId, workbench_name: targetWbName } : {}),
     ...(targetWbId ? { deep_link: { target: 'workbench', appId: targetWbId } } : {}),
     actions: [

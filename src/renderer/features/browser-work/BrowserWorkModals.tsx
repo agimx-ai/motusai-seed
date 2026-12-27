@@ -225,7 +225,7 @@ function SavePlaybookDialog({
               <div className="mb-2 text-xs font-medium text-muted-foreground">
                 {hasAnySnapshot
                   ? `录制步骤（共 ${draftPlaybook.steps.length} 步）`
-                  : `已提纯自动化步骤（共 ${draftPlaybook.steps.length} 步）`}
+                  : `操作步骤（共 ${draftPlaybook.steps.length} 步）`}
               </div>
               <div className="space-y-2">
                 {zoomedStep && (

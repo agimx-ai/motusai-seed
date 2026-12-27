@@ -453,7 +453,7 @@ export function AutomationsDrawer({
           run_at: payload.run_at,
           ...(playbookConfig ? { playbook_config: playbookConfig } : {}),
         });
-        toast.success(taskMode === 'playbook' ? '已创建 0 Token 代劳定时巡检' : '已创建个人定时任务');
+        toast.success(taskMode === 'playbook' ? '已创建定时剧本巡检' : '已创建个人定时任务');
       }
       closeForm();
       await loadData();
@@ -889,7 +889,7 @@ export function AutomationsDrawer({
                           : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >
-                      AI 巡检
+                      小黑巡检
                     </button>
                     <button
                       type="button"
@@ -905,7 +905,7 @@ export function AutomationsDrawer({
                           : 'text-muted-foreground hover:text-foreground'
                       }`}
                     >
-                      代劳剧本 · 0 Token
+                      代劳剧本
                     </button>
                   </div>
                 </div>
@@ -1062,7 +1062,7 @@ export function AutomationsDrawer({
                   <div className="space-y-2 rounded-lg bg-black/[0.025] p-2.5 dark:bg-white/[0.04]">
                     {availablePlaybooks.length === 0 ? (
                       <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
-                        暂无可用代劳剧本。请先前往「代劳」使用「带我做一遍」或让小黑自主探索后「一键存为 0 Token 剧本」。
+                        暂无可用代劳剧本。先去「代劳」带小黑做一遍，或让小黑跑完后点「存为常用剧本」，即可在这里按计划自动运行。
                       </p>
                     ) : (
                       <>
@@ -1086,7 +1086,7 @@ export function AutomationsDrawer({
                             }}
                           >
                             <SelectTrigger size="xs" aria-label="选择代劳剧本" className={`w-full ${SCHEDULE_FIELD_CLASS}`}>
-                              <SelectValue placeholder="选择一个 0 Token 代劳剧本" />
+                              <SelectValue placeholder="选择一个代劳剧本" />
                             </SelectTrigger>
                             <SelectContent>
                               {availablePlaybooks.map((pb) => (
@@ -1295,7 +1295,7 @@ export function AutomationsDrawer({
                           {task.playbook_config?.playbook_id && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                               <Globe size={9.5} />
-                              <span>0 Token 剧本</span>
+                              <span>代劳剧本</span>
                             </span>
                           )}
                           {pill && (

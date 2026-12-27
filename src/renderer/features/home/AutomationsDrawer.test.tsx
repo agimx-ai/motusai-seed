@@ -403,11 +403,11 @@ describe('AutomationsDrawer UI', () => {
 
     await waitFor(() => {
       expect(screen.getByText('AFU 发货 0-Token 巡检')).toBeTruthy();
-      expect(screen.getByText('0 Token 剧本')).toBeTruthy();
+      expect(screen.getByText('代劳剧本')).toBeTruthy();
     });
 
     fireEvent.click(screen.getByText('新建'));
-    fireEvent.click(screen.getByRole('button', { name: '代劳剧本 · 0 Token' }));
+    fireEvent.click(screen.getByRole('button', { name: '代劳剧本' }));
 
     fireEvent.change(screen.getByPlaceholderText(/任务名称/), {
       target: { value: '每日同步 AFU 发货' },

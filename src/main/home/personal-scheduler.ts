@@ -230,9 +230,9 @@ function normalizePlaybookConfig(
 function defaultPlaybookPrompt(config: PersonalAutomationPlaybookConfig): string {
   const label = config.playbook_name || config.playbook_id;
   if (config.target_workbench_name || config.target_workbench_id) {
-    return `后台静默 0 Token 运行代劳剧本「${label}」，并同步更新工作台「${config.target_workbench_name || config.target_workbench_id}」。`;
+    return `按计划自动运行「${label}」，同步更新工作台「${config.target_workbench_name || config.target_workbench_id}」。`;
   }
-  return `后台静默 0 Token 运行代劳剧本「${label}」巡检最新网页数据。`;
+  return `按计划自动运行「${label}」检查最新数据。`;
 }
 
 function validateSchedule(kind: PersonalAutomationKind, cronExpr: string | null, runAt: string | null): Date | null {

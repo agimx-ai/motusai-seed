@@ -982,15 +982,11 @@ function BrowserComposerOverlayInner({
                   <span className="min-w-0 flex-1 truncate text-foreground/90">
                     {savedExplorationPlaybook ? (
                       <>
-                        已存为 0 Token 剧本
+                        已存为代劳剧本
                         <span className="ml-1 font-medium">「{savedExplorationPlaybook.name}」</span>
                       </>
                     ) : (
-                      <>
-                        已提炼 {latestExplorationDraft.playbook.steps.length} 步网页路径，下次可
-                        <span className="mx-0.5 font-medium text-emerald-700 dark:text-emerald-300">0 Token</span>
-                        直接回放
-                      </>
+                      <>记住这次操作（{latestExplorationDraft.playbook.steps.length} 步），下次点一下就能直接跑</>
                     )}
                   </span>
                 </div>
@@ -1005,7 +1001,7 @@ function BrowserComposerOverlayInner({
                     className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-emerald-700 shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.14] dark:text-emerald-300 dark:hover:bg-white/[0.20]"
                   >
                     <Play size={10} className="fill-current" />
-                    <span>立即回放</span>
+                    <span>再跑一次</span>
                   </button>
                 ) : (
                   <button
@@ -1024,7 +1020,7 @@ function BrowserComposerOverlayInner({
                     className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     {openingDraftSave && <Loader2 size={11} className="animate-spin" />}
-                    <span>一键存为 0 Token 剧本</span>
+                    <span>存为常用剧本</span>
                   </button>
                 )}
               </div>
