@@ -1347,21 +1347,26 @@ export function buildWorkbenchBuildTools(
       name: 'workbench_verify',
       label: 'Verify & Compile Workbench App',
       description:
-        'Run meta validation, security/cache_policy static checks, TypeScript typecheck, esbuild bundling, and Tailwind CSS build on staging before publishing.',
+        'Run meta validation, security/cache_policy/authoring guardrail static checks (no raw <select>/<table>, no unreferenced foreign wb_* tables, include_total check, valid non-hollow actions), TypeScript typecheck, esbuild bundling, and Tailwind CSS build on staging before publishing.',
       parameters: Type.Object({
         appId: scopedAppIdParam,
         runTypecheck: Type.Optional(Type.Boolean()),
       }),
-      execute: async (_id, params, signal) =>
-        callTool(
+      execute: async (_id, params, signal) => {
+        const allowedForeignCollections = Array.from(
+          new Set((referencedWorkbenches ?? []).flatMap((ref) => ref.managedCollectionKeys ?? [])),
+        );
+        return callTool(
           {
             type: 'app.verify',
             appId: resolveScopedAppId(boundAppId, params.appId),
             target: 'staging',
             runTypecheck: params.runTypecheck ?? true,
+            ...(allowedForeignCollections.length > 0 ? { allowedForeignCollections } : {}),
           },
           signal,
-        ),
+        );
+      },
     }),
     defineTool({
       name: 'workbench_publish',
@@ -1373,11 +1378,20 @@ export function buildWorkbenchBuildTools(
         commitMessage: Type.Optional(Type.String()),
         userIntent: Type.Optional(Type.String()),
       }),
-      execute: async (_id, params, signal) =>
-        callTool(
-          { ...params, type: 'app.publish', appId: resolveScopedAppId(boundAppId, params.appId) },
+      execute: async (_id, params, signal) => {
+        const allowedForeignCollections = Array.from(
+          new Set((referencedWorkbenches ?? []).flatMap((ref) => ref.managedCollectionKeys ?? [])),
+        );
+        return callTool(
+          {
+            ...params,
+            type: 'app.publish',
+            appId: resolveScopedAppId(boundAppId, params.appId),
+            ...(allowedForeignCollections.length > 0 ? { allowedForeignCollections } : {}),
+          },
           signal,
-        ),
+        );
+      },
     }),
     defineTool({
       name: 'workbench_git_log',

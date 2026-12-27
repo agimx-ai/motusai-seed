@@ -539,4 +539,87 @@ describe('BrowserSubagentPool.createPlaybookTools', () => {
     );
     expect((runRes.content[0] as { text: string }).text).toContain('"row_count": 5');
   });
+
+  it('supports cross-workbench bundled playbooks (workbench:<slug> & workbench:<appId>:<slug>) and browser_save_playbook (H-2)', async () => {
+    const pool = new BrowserSubagentPool();
+    const yamlA = `version: 1\nname: AFU 发货采集 A\nsite_origin: https://afu.test\nstart_url: https://afu.test/a\nrisk_level: read\nsteps:\n  - id: s1\n    action: navigate\n    url: https://afu.test/a\n    intent: 打开 A\n`;
+    const yamlB = `version: 1\nname: AFU 发货采集 B\nsite_origin: https://afu.test\nstart_url: https://afu.test/b\nrisk_level: read\nsteps:\n  - id: s1\n    action: navigate\n    url: https://afu.test/b\n    intent: 打开 B\n`;
+
+    const invokeDynamicTool = vi.fn(async (req) => {
+      // Simulate real Electron worker billed envelope `{ result, billing }` to ensure full unwrapping
+      const wrap = (result: unknown) => ({
+        result,
+        billing: { version: 1, complete: true, charges: [] },
+      });
+      if (req.method === 'list_playbooks') return wrap({ playbooks: [{ id: 'pb_existing', name: '已有个人剧本' }] });
+      if (req.method === 'run_playbook') {
+        return wrap({
+          ok: true,
+          playbook_id: req.arguments.playbook_id,
+          playbook_name: 'AFU 发货采集 B',
+          outputs: { rows: { columns: ['单号'], row_count: 2, rows: [{ 单号: 'S-1' }, { 单号: 'S-2' }] } },
+        });
+      }
+      if (req.method === 'save_playbook') {
+        return wrap({
+          ok: true,
+          playbook: { id: 'pb_saved_1', name: 'AFU 发货采集 A', step_count: 1 },
+          yaml: req.arguments.yaml,
+        });
+      }
+      return wrap({});
+    });
+
+    const tools = pool.createPlaybookTools({
+      cwd: '/tmp',
+      dataPath: '/tmp',
+      invokeDynamicTool,
+      getConfig: () => ({
+        model_profiles: [],
+        default_model_profile_id: '',
+        dual_model_routing: { enabled: false, planner_model_profile_id: '', executor_model_profile_id: '' },
+        system_prompt: '',
+      }),
+      modelRuntime: {} as never,
+      fallbackModel: fakeModel('gemini-2.5-flash'),
+      fallbackProfileId: 'p1',
+      loadWorkbenchPlaybooks: async () => [
+        { slug: 'afu-shipment', path: 'playbooks/afu-shipment.yaml', yaml: yamlA, appId: 'app-a', workbenchName: '工作台 A' },
+        { slug: 'afu-shipment', path: 'playbooks/afu-shipment.yaml', yaml: yamlB, appId: 'app-b', workbenchName: '工作台 B' },
+      ],
+    });
+
+    const listTool = tools.find((t) => t.name === 'browser_list_playbooks')!;
+    const runTool = tools.find((t) => t.name === 'browser_run_playbook')!;
+    const saveTool = tools.find((t) => t.name === 'browser_save_playbook')!;
+    expect(saveTool).toBeTruthy();
+
+    const listRes = await listTool.execute('h2-1', {}, undefined, undefined, {} as never);
+    const listText = (listRes.content[0] as { text: string }).text;
+    expect(listText).toContain('workbench:app-a:afu-shipment');
+    expect(listText).toContain('workbench:app-b:afu-shipment');
+
+    await runTool.execute(
+      'h2-2',
+      { playbook_id: 'workbench:app-b:afu-shipment' },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invokeDynamicTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'run_playbook',
+        arguments: expect.objectContaining({ yaml: yamlB }),
+      }),
+    );
+
+    const saveRes = await saveTool.execute('h2-3', { yaml: yamlA }, undefined, undefined, {} as never);
+    expect(invokeDynamicTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'save_playbook',
+        arguments: { yaml: yamlA },
+      }),
+    );
+    expect((saveRes.content[0] as { text: string }).text).toContain('pb_saved_1');
+  });
 });

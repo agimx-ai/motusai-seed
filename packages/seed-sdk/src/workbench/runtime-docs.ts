@@ -200,28 +200,30 @@ export default defineEdgeExtension({
   - **强制指定接收人**：\`ctx.notify.wecom\` 与 \`ctx.notify.dingtalk\` **严禁留空接收人**（必须显式传 \`userIds\` 或 \`touser\` / \`userid_list\`；仅在用户明确要求全员群发时才传 \`'@all'\`）；若支持 \`dry_run\` 参数，必须在调用 \`ctx.notify\` **之前**短路返回，且禁止把失败的群机器人 Webhook 静默回退到无接收人的应用通知。
   - **优先传 Edge \`userIds\`（免手填企微/钉钉 ID）**：服务端会自动把 Edge 员工 ID 解析为对应的企微/钉钉账号。用户说「发给我 / 每月定时发给我」时，直接在云函数里传 \`userIds: [ctx.user.id]\`（定时任务 \`schedules\` 会自动以工作台创建人身份运行，\`ctx.user.id\` 即“我”）；需要发给指定同事或多人时，前端使用 \`<MemberPicker multiple />\`（可默认预填 \`useCurrentUser().user?.id\`）保存 Edge 员工 ID 数组并传给 \`userIds\`，**无需让员工手工查找企微英文 userid**。
   - **企微直接发导出文件（Excel / CSV / PDF）**：\`ctx.notify.wecom\` 原生支持 \`file: { filename, data_base64, mime_type }\` 或 \`file: { fileId }\`（上限 20 MB），可配合 \`ctx.excel.build(...)\` 一步生成并直发给 \`userIds: [ctx.user.id]\`，无需搭建企微群机器人 Webhook 或申请出网白名单。
-- **端侧能力（\`useSeedCapability\`）**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。调用内置 \`browser\` 能力时必须严格遵守 \`_runtime/seed-capabilities.d.ts\` 强类型契约：
-  - \`list_playbooks\`：入参为空对象 \`{}\`，返回 \`{ playbooks }\`；
-  - \`run_playbook\`：入参**仅允许** \`{ playbook_id?, yaml?, params?, tab_id? }\`（严禁传未声明的额外字段如 \`trigger_source\`，会触发 \`additionalProperties: false\` 报错）；返回值为 \`{ ok, error?, outputs, downloads, final_url, final_title, ... }\`——**表格数据位于 \`res.outputs[outputKey]?.rows\`（注意：不是 \`res.rows\`！）**，且调用方必须检查 \`res.ok\` 与捕获异常，禁止吞掉失败后上报成功；
-  - \`navigate\`：支持 \`{ action?: 'goto' | 'reload' | 'wait', url?, tab_id?, wait_for_selector?, wait_for_text?, timeout_ms?, required? }\`（同源与跨域 \`<iframe>\` 自动穿透，同 URL 重复导航安全刷新）。最小写法骨架：
+- **端侧能力与代劳剧本采数（\`useBrowserPlaybook\` / \`useSeedCapability\`）**：
+  - **首选官方 Hook \`useBrowserPlaybook(playbookId, options)\`（3 行完成 0-Token RPA 取数 + 表头映射 + Edge 落库，自动防吞错）**：只需传入随包剧本 ID（\`'workbench:<slug>'\`）或个人剧本 ID，即可自动按严格入参执行 \`browser.run_playbook\`、检查 \`res.ok\` 并向上抛错（绝不吞错伪造成功）、提取 \`res.outputs[outputKey]?.rows\`、按 \`columnMap\`/\`mapRow\` 映射字段，并可选通过 \`syncToCollection\` + \`upsertOn\` 直接写入 Edge 托管表并自动刷新 \`useItems\`（需在 \`meta.json\` \`capabilities\` 声明 \`"browser"\`）：
 
 \`\`\`tsx
-import { useItemMutation, useSeedCapability, type SeedBrowserTableOutput } from '@workbench/sdk';
+import { useBrowserPlaybook, toast } from '@workbench/sdk';
 
-const { invoke, busy } = useSeedCapability();
-const ordersMut = useItemMutation<Record<string, unknown>>('orders');
-
-async function handleSync(month: string) {
-  const res = await invoke('browser', 'run_playbook', {
-    playbook_id: 'workbench:sync-erp-orders',
-    params: { month },
-  });
-  if (!res.ok) throw new Error(res.error || '代劳剧本执行未完成');
-  const table = res.outputs.orders_table as SeedBrowserTableOutput | undefined;
-  const rows = table?.rows ?? [];
-  if (rows.length > 0) await ordersMut.upsertMany(rows, { upsertOn: ['order_no'] });
-}
+const syncOrders = useBrowserPlaybook('workbench:sync-erp-orders', {
+  columnMap: { 订单号: 'order_no', 客户名称: 'customer', 数量: 'qty' },
+  syncToCollection: 'orders',
+  upsertOn: ['order_no'],
+});
+// 按钮或 useWorkbenchAction 内直接调用：const res = await syncOrders.run({ month });
+// 失败会直接抛出 Error 并写入 syncOrders.error，不会吞错误报成功
 \`\`\`
+  - **底层通用调用 \`useSeedCapability\`**：仅用于本机自动化/本地文件采集，调用内置 \`browser\` 能力时必须严格遵守 \`_runtime/seed-capabilities.d.ts\` 强类型契约：
+    - \`list_playbooks\`：入参为空对象 \`{}\`，返回 \`{ playbooks }\`；
+    - \`run_playbook\`：入参**仅允许** \`{ playbook_id?, yaml?, params?, tab_id? }\`（严禁传未声明的额外字段如 \`trigger_source\`）；返回值表格位于 \`res.outputs[outputKey]?.rows\`（不是 \`res.rows\`），且必须检查 \`res.ok\`；
+    - \`save_playbook\`：入参 \`{ yaml, id? }\`，保存通过白名单校验的标准 YAML 到本机个人代劳剧本库；
+    - \`navigate\`：支持 \`{ action?: 'goto' | 'reload' | 'wait', url?, tab_id?, wait_for_selector?, wait_for_text?, timeout_ms?, required? }\`（同源与跨域 \`<iframe>\` 自动穿透，同 URL 重复导航安全刷新）。
+- **静态护栏提醒（\`workbench_verify\` 强制检查）**：
+  1. 严禁在前端 TSX 中手写裸 \`<select>\` 或 \`<table>\`，统一使用 \`@workbench/ui\` 的 \`<Select>\` / \`<Combobox>\` 与 \`<DataTable>\`；
+  2. 本工作台私有表统一使用短名（如 \`'orders'\`），严禁未引用他人工作台却硬编码他人 \`wb_<other8>.*\` 集合键；
+  3. 凡从 \`useItems\` 解构 \`total\` 用于 KPI/统计时，必须在查询对象中显式传 \`include_total: true\`（否则 Edge 默认不计算总数导致展示 \`—\`）；
+  4. \`useWorkbenchAction\` 必须声明合法 \`parameters\` 对象 Schema，且宣称“同步/抓取/刷新/导入”的动作必须执行真实异步调用，禁止用 \`setTab(...)\` 空壳敷衍。
 - **随包代劳自动化剧本（\`playbooks/<slug>.yaml\`）**：当微应用需要从无 API 外部网页后台采集或同步数据时，可将脱敏后的标准 YAML 剧本写入源码目录 \`playbooks/<slug>.yaml\`（**严禁**前端 TSX 直接 \`import\` 该目录，也严禁写入任何账号密码或 Cookie；遇登录步骤必须写 \`action: handover_login\` 或 \`on_login_required: handover\`；对 Vue/React 等 SPA 异步渲染页面可在 \`extract\` 前加 \`action: wait_for\` + \`wait_for_selector\` / \`wait_for_text\` / \`timeout_ms\`，同源与跨域 \`<iframe>\` 表格及控件均自动穿透）。\`workbench_verify\` 会自动校验 YAML 安全边界，且该文件会随 Git 提交、\`.seedapp\` 导出导入、云端分享与 Fork 自动流转。搭配 \`useWorkbenchCopilot\` 引导业务助手一键运行 \`workbench:<slug>\` 的标准写法：
 
 \`\`\`yaml
@@ -836,6 +838,7 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
   export type SeedBrowserCapabilityMethods = import('./seed-capabilities').SeedBrowserCapabilityMethods;
   export type SeedBrowserPlaybookRunResult = import('./seed-capabilities').SeedBrowserPlaybookRunResult;
   export type SeedBrowserPlaybookSummary = import('./seed-capabilities').SeedBrowserPlaybookSummary;
+  export type SeedBrowserPlaybookDownload = import('./seed-capabilities').SeedBrowserPlaybookDownload;
   export type SeedBrowserTableOutput = import('./seed-capabilities').SeedBrowserTableOutput;
   export interface SeedCapabilityInvokeFn {
     <M extends keyof SeedBrowserCapabilityMethods>(
@@ -852,6 +855,53 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
   export function useSeedCapability(): {
     invoke: SeedCapabilityInvokeFn;
     busy: boolean;
+  };
+  export type UseBrowserPlaybookOptions<TRow extends Record<string, unknown> = Record<string, string>> = {
+    outputKey?: string;
+    defaultParams?: Record<string, unknown>;
+    tabId?: string;
+    columnMap?: Record<string, string>;
+    mapRow?: (row: Record<string, string>, index: number) => TRow;
+    syncToCollection?: string;
+    upsertOn?: string[];
+    yaml?: string;
+  };
+  export type BrowserPlaybookHookRunResult<TRow extends Record<string, unknown> = Record<string, string>> = {
+    ok: true;
+    playbookId: string;
+    playbookName: string;
+    runMode: 'deterministic' | 'healed';
+    outputKey: string | null;
+    columns: string[];
+    rows: TRow[];
+    rawRows: Array<Record<string, string>>;
+    rowCount: number;
+    syncedCount: number;
+    outputs: SeedBrowserPlaybookRunResult['outputs'];
+    downloads: SeedBrowserPlaybookDownload[];
+    finalUrl: string;
+    finalTitle: string;
+    durationMs: number;
+    ranAt: string;
+    raw: SeedBrowserPlaybookRunResult;
+  };
+  /** Official high-level hook for Delegate Browser playbooks with strict args, error propagation, column mapping, and optional Edge collection sync. */
+  export function useBrowserPlaybook<TRow extends Record<string, unknown> = Record<string, string>>(
+    playbookId?: string,
+    options?: UseBrowserPlaybookOptions<TRow>,
+  ): {
+    run: (
+      params?: Record<string, unknown>,
+      override?: { playbookId?: string; yaml?: string; outputKey?: string; tabId?: string },
+    ) => Promise<BrowserPlaybookHookRunResult<TRow>>;
+    running: boolean;
+    busy: boolean;
+    rows: TRow[];
+    columns: string[];
+    lastResult: BrowserPlaybookHookRunResult<TRow> | null;
+    lastRunAt: string | null;
+    error: string | null;
+    reset: () => void;
   };
   export function useWorkbenchAI(): {
     generateObject: <T = unknown>(input: {

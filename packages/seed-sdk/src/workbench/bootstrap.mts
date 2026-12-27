@@ -124,6 +124,17 @@ export type SeedBrowserRunPlaybookArgs = {
   tab_id?: string;
 };
 
+export type SeedBrowserSavePlaybookArgs = {
+  yaml: string;
+  id?: string;
+};
+
+export type SeedBrowserSavePlaybookResult = {
+  ok: boolean;
+  playbook: SeedBrowserPlaybookSummary;
+  yaml: string;
+};
+
 export type SeedBrowserCapabilityMethods = {
   tabs: {
     args: { action: 'list' | 'new' | 'switch' | 'close'; tab_id?: string; url?: string; background?: boolean };
@@ -156,6 +167,10 @@ export type SeedBrowserCapabilityMethods = {
   run_playbook: {
     args: SeedBrowserRunPlaybookArgs;
     result: SeedBrowserPlaybookRunResult;
+  };
+  save_playbook: {
+    args: SeedBrowserSavePlaybookArgs;
+    result: SeedBrowserSavePlaybookResult;
   };
 };
 

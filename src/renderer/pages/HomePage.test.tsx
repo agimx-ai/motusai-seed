@@ -555,6 +555,111 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     });
   });
 
+  it('renders structured stage progress bar and browser substatus during multi-step research and clears it on completion (R-1)', async () => {
+    const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
+    const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;
+
+    let resolveSecondPoll!: (value: unknown) => void;
+    const secondPollPromise = new Promise((resolve) => {
+      resolveSecondPoll = resolve;
+    });
+
+    mockRun.mockResolvedValue({ run_id: 'run-r1', session_id: 'sess-r1' });
+    mockPoll
+      .mockResolvedValueOnce({
+        next_cursor: 5,
+        run: { status: 'running' },
+        events: [
+          { type: 'assistant.started', payload: {} },
+          {
+            type: 'assistant.message',
+            payload: {
+              text: '我并行查一下 5069-L320ER 的规格和端子附件，再直接核对官网文档。',
+              stop_reason: 'toolUse',
+            },
+          },
+          {
+            type: 'tool.started',
+            payload: {
+              tool_call_id: 'ws-1',
+              tool_name: 'web_search',
+              input: { query: '5069-L320ER 5069-TD002' },
+            },
+          },
+          {
+            type: 'tool.completed',
+            payload: { tool_call_id: 'ws-1', is_error: false },
+          },
+          {
+            type: 'tool.started',
+            payload: {
+              tool_call_id: 'bt-1',
+              tool_name: 'browser_task',
+              input: { url: 'https://www.rockwellautomation.com/5069-L320ER' },
+            },
+          },
+          {
+            type: 'browser_subagent.progress',
+            payload: { phase: 'step', label: '正在核验 5069-ECR 随箱清单' },
+          },
+        ],
+      })
+      .mockImplementationOnce(() => secondPollPromise);
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="dark"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { code: 'Space' });
+      fireEvent.keyUp(window, { code: 'Space' });
+    });
+    const input = await screen.findByPlaceholderText('想问什么或交代什么，直接说（Esc 取消）…');
+    fireEvent.change(input, { target: { value: '帮我核对 5069-L320ER 选型' } });
+    fireEvent.submit(input.closest('form')!);
+
+    const progress = await screen.findByTestId('home-research-progress');
+    expect(progress.textContent).toContain('检索网络资料');
+    expect(progress.textContent).toContain('5069-L320ER 5069-TD002');
+    expect(progress.textContent).toContain('实查网页规格');
+    expect(progress.textContent).toContain('正在核验 5069-ECR 随箱清单');
+    expect(screen.getByTestId('home-progress-count').textContent).toContain('1/2 步');
+    expect(progress.querySelector('[role="progressbar"]')).toBeTruthy();
+
+    await act(async () => {
+      resolveSecondPoll({
+        next_cursor: 8,
+        run: { status: 'completed' },
+        events: [
+          { type: 'tool.completed', payload: { tool_call_id: 'bt-1', is_error: false } },
+          { type: 'assistant.started', payload: {} },
+          {
+            type: 'assistant.message',
+            payload: { text: '已核实：`5069-L320ER` 随箱附带 `5069-ECR`。', stop_reason: 'stop' },
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/随箱附带/)).toBeTruthy();
+    });
+    expect(screen.queryByTestId('home-research-progress')).toBeNull();
+    expect(screen.queryByTestId('home-ambient-presence')).toBeNull();
+  });
+
   it('enqueues first clause to MiMo TTS live during streaming assistant.delta on voice prompts before run completes', async () => {
     const mockRun = window.motusSeed.homePersonalRun as ReturnType<typeof vi.fn>;
     const mockPoll = window.motusSeed.homePersonalPoll as ReturnType<typeof vi.fn>;

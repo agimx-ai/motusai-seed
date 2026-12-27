@@ -31,6 +31,12 @@ export type VerifyWorkbenchAppOptions = {
   allowLocalSqlite?: boolean;
   rejectBlockingDialogs?: boolean;
   rejectManagedCollectionsInMetaDatasets?: boolean;
+  /** Enforce M-3 authoring guardrails on staging builds (no raw <select>/<table>, no unreferenced foreign wb_* tables, require include_total when destructuring total from useItems, valid non-hollow useWorkbenchAction). */
+  enforceAuthoringGuardrails?: boolean;
+  /** Current workbench's own `wb_<short8>.` prefix (if bound to Cloud/Edge) so own keys warn toward short names rather than triggering foreign-table errors. */
+  ownWorkbenchPrefix?: string;
+  /** Explicitly referenced/authorized foreign `wb_<other>.<table>` keys allowed in this build. */
+  allowedForeignCollections?: string[];
   baseUtilityClasses?: ReadonlySet<string>;
   nodeModulesDir?: string;
   fallbackDtsPath?: string;
@@ -261,6 +267,358 @@ const FORBIDDEN_PATTERNS: Array<{ pattern: RegExp; message: string }> = [
   { pattern: /\bwindow\.motusSeed\b/, message: 'Direct access to host IPC (window.motusSeed) is forbidden.' },
   { pattern: /\beval\s*\(|new\s+Function\s*\(/, message: 'eval() and new Function() are forbidden in workbench apps.' },
 ];
+
+const FOREIGN_WB_COLLECTION_LITERAL_RE = /(['"`])(wb_[a-z0-9]{4,24}\.[a-z][a-z0-9_]{0,63})\1/gi;
+const RAW_HTML_SELECT_OR_TABLE_RE = /(?:^|[^\w$])<(select|table)(?=[\s/>])/g;
+const USE_ITEMS_DESTRUCTURE_RE = /\b(?:const|let|var)\s*\{([^}]+)\}\s*=\s*useItems\b/g;
+const ACTION_DATA_SYNC_INTENT_RE =
+  /(?:sync|refresh|playbook|collect|scrape|fetch|import|crawl|pull|同步|抓取|采集|刷新|导入|拉取|运行剧本)/i;
+const ACTION_TAB_SWITCH_ONLY_RE = /\bset(?:Active)?(?:Tab|View|Page|Panel|Section|Step|Mode)\s*\(/;
+const ACTION_REAL_WORK_RE =
+  /(?:\bawait\b|\.(?:run|invoke|refetch|upsertMany|upsert|create|update|remove|mutate|readItems|query)\s*\(|\bfetch\s*\(|\bpreviewAsset\s*\(|\b(?:handle|run|sync|refresh|trigger|execute|fetch|load|collect|import|save)[A-Z]\w*\s*\()/;
+
+/**
+ * Replaces JS/TS line and block comments with spaces while preserving newlines
+ * and keeping string/template literals intact so line offsets stay exact.
+ */
+function stripCommentsPreserveLines(source: string): string {
+  let out = '';
+  let i = 0;
+  let quote: string | null = null;
+  while (i < source.length) {
+    const ch = source[i]!;
+    const next = source[i + 1] ?? '';
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < source.length && source[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < source.length) {
+        if (source[i] === '*' && source[i + 1] === '/') {
+          out += '  ';
+          i += 2;
+          break;
+        }
+        out += source[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function offsetToLine(source: string, offset: number): number {
+  let line = 1;
+  for (let i = 0; i < offset && i < source.length; i++) {
+    if (source[i] === '\n') line += 1;
+  }
+  return line;
+}
+
+/**
+ * Extracts a balanced delimited slice (e.g. `(...)` or `{...}`) starting at `openIndex`.
+ */
+function extractBalancedBlock(source: string, openIndex: number, openChar: string, closeChar: string): string | null {
+  if (source[openIndex] !== openChar) return null;
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openIndex; i < source.length; i++) {
+    const ch = source[i]!;
+    if (quote) {
+      if (ch === '\\' && i + 1 < source.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex, i + 1);
+    }
+  }
+  return null;
+}
+
+function splitTopLevelArgs(argListInner: string): string[] {
+  const parts: string[] = [];
+  let depthParen = 0;
+  let depthBrace = 0;
+  let depthBracket = 0;
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < argListInner.length; i++) {
+    const ch = argListInner[i]!;
+    if (quote) {
+      if (ch === '\\' && i + 1 < argListInner.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depthParen += 1;
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1);
+    else if (ch === '{') depthBrace += 1;
+    else if (ch === '}') depthBrace = Math.max(0, depthBrace - 1);
+    else if (ch === '[') depthBracket += 1;
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1);
+    else if (ch === ',' && depthParen === 0 && depthBrace === 0 && depthBracket === 0) {
+      parts.push(argListInner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = argListInner.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function collectAuthoringGuardrailIssues(
+  relPath: string,
+  content: string,
+  isFunctionFile: boolean,
+  ext: string,
+  options: {
+    ownWorkbenchPrefix?: string;
+    allowedForeignSet: ReadonlySet<string>;
+  },
+): WorkbenchVerifyIssue[] {
+  const issues: WorkbenchVerifyIssue[] = [];
+  const stripped = stripCommentsPreserveLines(content);
+
+  // Guardrail 1: Forbid raw HTML <select> and <table> in frontend JSX/TSX
+  if (!isFunctionFile && (ext === '.tsx' || ext === '.jsx')) {
+    RAW_HTML_SELECT_OR_TABLE_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    const seenTag = new Set<string>();
+    while ((m = RAW_HTML_SELECT_OR_TABLE_RE.exec(stripped)) !== null) {
+      const tag = m[1]!;
+      if (seenTag.has(tag)) continue;
+      seenTag.add(tag);
+      const line = offsetToLine(stripped, m.index);
+      issues.push({
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        line,
+        message:
+          tag === 'select'
+            ? 'Raw HTML <select> is forbidden in workbench apps; use <Select> or <Combobox> from "@workbench/ui" so light/dark themes and keyboard accessibility stay consistent.'
+            : 'Raw HTML <table> is forbidden in workbench apps; use <DataTable> (or <Table>) from "@workbench/ui" for consistent styling, pagination, and responsive scrolling.',
+      });
+    }
+  }
+
+  // Guardrail 2: Block hardcoded foreign workbench collections (`wb_<other>.<table>`)
+  const ownPrefixLower = options.ownWorkbenchPrefix?.trim().toLowerCase() || '';
+  FOREIGN_WB_COLLECTION_LITERAL_RE.lastIndex = 0;
+  let wbMatch: RegExpExecArray | null;
+  const seenWbKey = new Set<string>();
+  while ((wbMatch = FOREIGN_WB_COLLECTION_LITERAL_RE.exec(stripped)) !== null) {
+    const rawKey = wbMatch[2]!;
+    const keyLower = rawKey.toLowerCase();
+    if (seenWbKey.has(keyLower)) continue;
+    seenWbKey.add(keyLower);
+    const line = offsetToLine(stripped, wbMatch.index);
+    if (ownPrefixLower && keyLower.startsWith(ownPrefixLower)) {
+      const shortName = rawKey.slice(rawKey.indexOf('.') + 1);
+      issues.push({
+        stage: 'security',
+        severity: 'warning',
+        file: relPath,
+        line,
+        message: `Prefer short collection name "${shortName}" instead of hardcoding current workbench prefix "${rawKey}" so forks and .seedapp exports remain portable.`,
+      });
+      continue;
+    }
+    if (options.allowedForeignSet.has(keyLower)) {
+      continue;
+    }
+    const shortName = rawKey.slice(rawKey.indexOf('.') + 1);
+    issues.push({
+      stage: 'security',
+      severity: 'error',
+      file: relPath,
+      line,
+      message: `Hardcoded foreign workbench collection "${rawKey}" is not referenced by this workbench. Create a private collection via workbench_sync_collection and query it by short name ("${shortName}"), or explicitly reference the source workbench before sharing its table.`,
+    });
+  }
+
+  // Guardrail 3: Check `include_total: true` when destructuring `total` from `useItems(...)`
+  if (!isFunctionFile) {
+    USE_ITEMS_DESTRUCTURE_RE.lastIndex = 0;
+    let itemsMatch: RegExpExecArray | null;
+    while ((itemsMatch = USE_ITEMS_DESTRUCTURE_RE.exec(stripped)) !== null) {
+      const destructured = itemsMatch[1] ?? '';
+      if (!/\btotal\b/.test(destructured)) continue;
+      let cursor = itemsMatch.index + itemsMatch[0].length;
+      while (cursor < stripped.length && /\s/.test(stripped[cursor]!)) cursor += 1;
+      // Skip optional TypeScript generic type parameter `<...>`
+      if (stripped[cursor] === '<') {
+        let angleDepth = 0;
+        for (; cursor < stripped.length; cursor++) {
+          const ch = stripped[cursor]!;
+          if (ch === '<') angleDepth += 1;
+          else if (ch === '>') {
+            angleDepth -= 1;
+            if (angleDepth === 0) {
+              cursor += 1;
+              break;
+            }
+          }
+        }
+        while (cursor < stripped.length && /\s/.test(stripped[cursor]!)) cursor += 1;
+      }
+      if (stripped[cursor] !== '(') continue;
+      const callBlock = extractBalancedBlock(stripped, cursor, '(', ')');
+      if (!callBlock) continue;
+      const args = splitTopLevelArgs(callBlock.slice(1, -1));
+      const queryArg = args[1]?.trim() ?? '';
+      const missingTotalFlag =
+        !queryArg ||
+        queryArg === 'undefined' ||
+        (queryArg.startsWith('{') && !/\binclude_total\s*:\s*true\b/.test(queryArg)) ||
+        (!queryArg.startsWith('{') && !/\binclude_total\s*:\s*true\b/.test(stripped));
+      if (missingTotalFlag) {
+        issues.push({
+          stage: 'security',
+          severity: 'error',
+          file: relPath,
+          line: offsetToLine(stripped, itemsMatch.index),
+          message:
+            'useItems destructures "total" without passing "include_total: true" in its query argument. Edge omits total by default (causing KPI cards to display "—"); add "include_total: true" to the query object.',
+        });
+      }
+    }
+  }
+
+  // Guardrail 4: Validate `useWorkbenchAction` parameters schema and block hollow tab-switch sync stubs
+  if (!isFunctionFile) {
+    const actionRe = /\buseWorkbenchAction\s*(?:<[^>]*>\s*)?\(/g;
+    let actionMatch: RegExpExecArray | null;
+    while ((actionMatch = actionRe.exec(stripped)) !== null) {
+      const parenIdx = actionMatch.index + actionMatch[0].length - 1;
+      const callBlock = extractBalancedBlock(stripped, parenIdx, '(', ')');
+      if (!callBlock) continue;
+      const inner = callBlock.slice(1, -1).trim();
+      if (!inner.startsWith('{')) continue;
+      const line = offsetToLine(stripped, actionMatch.index);
+
+      const nameMatch = /\bname\s*:\s*(['"`])([^'"`]*)\1/.exec(inner);
+      const descMatch = /\bdescription\s*:\s*(['"`])([^'"`]*)\1/.exec(inner);
+      const actionName = nameMatch?.[2]?.trim() || 'unnamed_action';
+      const actionDesc = descMatch?.[2]?.trim() || '';
+
+      if (nameMatch && !actionName) {
+        issues.push({
+          stage: 'security',
+          severity: 'error',
+          file: relPath,
+          line,
+          message: 'useWorkbenchAction "name" must be a non-empty string identifier.',
+        });
+      }
+      if (descMatch && !actionDesc) {
+        issues.push({
+          stage: 'security',
+          severity: 'error',
+          file: relPath,
+          line,
+          message: `useWorkbenchAction("${actionName}") must provide a non-empty human-readable "description".`,
+        });
+      }
+
+      // Check `parameters` JSON Schema shape when provided inline
+      const paramsPropMatch = /\bparameters\s*:\s*/.exec(inner);
+      if (paramsPropMatch) {
+        const valStart = paramsPropMatch.index + paramsPropMatch[0].length;
+        const firstChar = inner[valStart] ?? '';
+        if (firstChar === '[') {
+          issues.push({
+            stage: 'security',
+            severity: 'error',
+            file: relPath,
+            line,
+            message: `useWorkbenchAction("${actionName}") "parameters" must be a JSON Schema object ({ type: 'object', properties: { ... } }), not an array.`,
+          });
+        } else if (firstChar === '{') {
+          const paramsObj = extractBalancedBlock(inner, valStart, '{', '}');
+          if (
+            paramsObj &&
+            !/\btype\s*:\s*['"]object['"]/.test(paramsObj) &&
+            !/\bproperties\s*:/.test(paramsObj) &&
+            paramsObj.replace(/\s+/g, '') !== '{}'
+          ) {
+            issues.push({
+              stage: 'security',
+              severity: 'error',
+              file: relPath,
+              line,
+              message: `useWorkbenchAction("${actionName}") "parameters" must declare a valid JSON Schema object with type: 'object' and properties (e.g. { type: 'object', properties: { month: { type: 'string' } } }).`,
+            });
+          }
+        }
+      }
+
+      // Detect hollow sync/automation action whose handler only switches UI tabs
+      if (ACTION_DATA_SYNC_INTENT_RE.test(`${actionName} ${actionDesc}`)) {
+        const handlerProp = /\bhandler\s*:\s*/.exec(inner);
+        const handlerSlice = handlerProp ? inner.slice(handlerProp.index) : '';
+        if (
+          handlerSlice &&
+          ACTION_TAB_SWITCH_ONLY_RE.test(handlerSlice) &&
+          !ACTION_REAL_WORK_RE.test(handlerSlice)
+        ) {
+          issues.push({
+            stage: 'security',
+            severity: 'error',
+            file: relPath,
+            line,
+            message: `useWorkbenchAction("${actionName}") advertises data sync/collection but its handler only switches UI tabs without running a real playbook, function, or mutation. Call useBrowserPlaybook().run(), useFunction().run(), or a real async handler instead.`,
+          });
+        }
+      }
+    }
+  }
+
+  return issues;
+}
 
 async function collectFiles(dir: string, baseDir = dir): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -665,6 +1023,11 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
       .filter((dataset) => dataset.cache_policy.kind === 'no_store')
       .map((dataset) => dataset.dataset_id),
   );
+  const allowedForeignSet = new Set(
+    (options.allowedForeignCollections ?? [])
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
+  );
 
   for (const relPath of allFiles) {
     if (/\.sqlite(?:-wal|-shm)?$/i.test(relPath)) {
@@ -709,6 +1072,14 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
         file: relPath,
         message: 'Browser blocking dialogs (window.prompt/alert/confirm) are not supported in Workbench sandbox; use @workbench/ui Dialog, AlertDialog, or toast.',
       });
+    }
+    if (options.enforceAuthoringGuardrails) {
+      issues.push(
+        ...collectAuthoringGuardrailIssues(relPath, content, isFunctionFile, ext, {
+          ownWorkbenchPrefix: options.ownWorkbenchPrefix,
+          allowedForeignSet,
+        }),
+      );
     }
     for (const imp of extractImports(content)) {
       const allowed = isFunctionFile

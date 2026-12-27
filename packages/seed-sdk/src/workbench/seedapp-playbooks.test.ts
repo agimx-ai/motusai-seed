@@ -276,4 +276,128 @@ export default function App() {
     expect(tsMessages).toContain('TS2769');
     expect(tsMessages).toContain('TS2339');
   });
+
+  it('typechecks useBrowserPlaybook cleanly and enforces M-3 static authoring guardrails', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'seedapp-m3-'));
+    dirs.push(root);
+    const wbRoot = join(root, 'wb-root');
+    const badDir = join(root, 'bad-guardrails');
+    const goodDir = join(root, 'good-guardrails');
+    mkdirSync(badDir, { recursive: true });
+    mkdirSync(goodDir, { recursive: true });
+
+    await bootstrapWorkbench({ rootDir: wbRoot });
+
+    const metaWithBrowser = JSON.stringify(
+      {
+        ...JSON.parse(VALID_META),
+        capabilities: ['browser'],
+      },
+      null,
+      2,
+    );
+
+    // 1. Bad app triggers all 4 M-3 guardrails
+    writeFileSync(join(badDir, 'meta.json'), metaWithBrowser, 'utf8');
+    writeFileSync(
+      join(badDir, 'App.tsx'),
+      `import { useState } from 'react';
+import { useItems, useWorkbenchAction } from '@workbench/sdk';
+import { WorkbenchPage } from '@workbench/ui';
+
+export default function App() {
+  const [tab, setTab] = useState('overview');
+  const { rows, total } = useItems('wb_7af8dea8.shipments', { page: 1, page_size: 20 });
+
+  useWorkbenchAction({
+    name: 'sync_shipments',
+    description: '同步最新发货数据',
+    parameters: ['month'] as unknown as Record<string, unknown>,
+    handler: () => {
+      setTab('kit');
+      return { ok: true };
+    },
+  });
+
+  return (
+    <WorkbenchPage>
+      <div>Total: {total ?? '—'} ({tab})</div>
+      <select><option value="all">全部</option></select>
+      <table><tbody>{rows.map((_, i) => <tr key={i}><td>row</td></tr>)}</tbody></table>
+    </WorkbenchPage>
+  );
+}
+`,
+      'utf8',
+    );
+
+    const badVerify = await verifyWorkbenchApp({
+      workbenchRoot: wbRoot,
+      appId: 'erp-sync-board',
+      sourceDir: badDir,
+      runTypecheck: false,
+      enforceAuthoringGuardrails: true,
+      ownWorkbenchPrefix: 'wb_own12345.',
+    });
+    expect(badVerify.result.ok).toBe(false);
+    const msgs = badVerify.result.issues.map((i) => i.message).join('\n');
+    expect(msgs).toContain('Raw HTML <select>');
+    expect(msgs).toContain('Raw HTML <table>');
+    expect(msgs).toContain('Hardcoded foreign workbench collection "wb_7af8dea8.shipments"');
+    expect(msgs).toContain('include_total: true');
+    expect(msgs).toContain('not an array');
+    expect(msgs).toContain('only switches UI tabs');
+
+    // 2. Clean app using useBrowserPlaybook + @workbench/ui + include_total: true + allowed foreign table passes full typecheck
+    writeFileSync(join(goodDir, 'meta.json'), metaWithBrowser, 'utf8');
+    writeFileSync(
+      join(goodDir, 'App.tsx'),
+      `import { useBrowserPlaybook, useItems, useWorkbenchAction } from '@workbench/sdk';
+import { DataTable, WorkbenchPage } from '@workbench/ui';
+
+export default function App() {
+  const { rows, total } = useItems<Record<string, unknown>>('wb_7af8dea8.shipments', {
+    page: 1,
+    page_size: 20,
+    include_total: true,
+  });
+  const syncer = useBrowserPlaybook('workbench:sync-erp', {
+    columnMap: { 发货单号: 'shipment_no' },
+    syncToCollection: 'shipments',
+    upsertOn: ['shipment_no'],
+  });
+
+  useWorkbenchAction({
+    name: 'sync_shipments',
+    description: '运行代劳剧本同步发货数据',
+    parameters: { type: 'object', properties: { month: { type: 'string' } } },
+    handler: async (args) => {
+      const res = await syncer.run(args);
+      return { ok: true, summary: \`已同步 \${res.rowCount} 条\` };
+    },
+  });
+
+  return (
+    <WorkbenchPage>
+      <div>Total: {total ?? 0}</div>
+      <DataTable data={rows} columns={[{ accessorKey: 'shipment_no', header: '发货单号' }]} />
+    </WorkbenchPage>
+  );
+}
+`,
+      'utf8',
+    );
+
+    const goodVerify = await verifyWorkbenchApp({
+      workbenchRoot: wbRoot,
+      appId: 'erp-sync-board',
+      sourceDir: goodDir,
+      runTypecheck: true,
+      enforceAuthoringGuardrails: true,
+      ownWorkbenchPrefix: 'wb_own12345.',
+      allowedForeignCollections: ['wb_7af8dea8.shipments'],
+    });
+    expect(goodVerify.result.issues).toEqual([]);
+    expect(goodVerify.result.ok).toBe(true);
+  });
 });

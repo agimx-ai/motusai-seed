@@ -409,6 +409,52 @@ async function runVerifyWorkbenchApp(options: Omit<VerifyWorkbenchAppOptions, 'b
   });
 }
 
+const VERIFY_FOREIGN_WB_KEY_RE = /(['"`])(wb_[a-z0-9]{4,24}\.[a-z][a-z0-9_]{0,63})\1/gi;
+
+async function resolveVerifyCollectionGuard(
+  rootDir: string,
+  appId: string,
+  publishedDir: string,
+  explicitAllowed?: string[],
+): Promise<{ ownWorkbenchPrefix?: string; allowedForeignCollections: string[] }> {
+  let ownWorkbenchPrefix: string | undefined;
+  try {
+    const manifest = await readWorkbenchManifest(rootDir);
+    const appEntry = manifest.apps.find((item) => item.id === appId);
+    const cloudWorkbenchId = appEntry?.cloud?.workbenchId?.trim();
+    if (cloudWorkbenchId) {
+      const short8 = cloudWorkbenchId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
+      if (short8) ownWorkbenchPrefix = `wb_${short8}.`;
+    }
+  } catch {
+    // Non-fatal: manifest may not yet have a cloud binding
+  }
+
+  const allowed = new Set<string>(
+    (explicitAllowed ?? []).map((item) => item.trim().toLowerCase()).filter(Boolean),
+  );
+  if (fs.existsSync(publishedDir)) {
+    try {
+      const publishedFiles = await readTextFiles(publishedDir);
+      for (const [relPath, text] of Object.entries(publishedFiles)) {
+        if (!/\.(?:[cm]?[tj]sx?)$/i.test(relPath)) continue;
+        VERIFY_FOREIGN_WB_KEY_RE.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = VERIFY_FOREIGN_WB_KEY_RE.exec(text)) !== null) {
+          allowed.add(match[2]!.toLowerCase());
+        }
+      }
+    } catch {
+      // Ignore unreadable published files
+    }
+  }
+
+  return {
+    ...(ownWorkbenchPrefix ? { ownWorkbenchPrefix } : {}),
+    allowedForeignCollections: [...allowed],
+  };
+}
+
 const MANAGED_COLLECTION_KEY_RE = /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9_]+)\.[a-z][a-z0-9_]{0,63}$/i;
 
 function assertAppId(appId: string): string {
@@ -2521,8 +2567,13 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
     case 'app.verify': {
       const appId = assertAppId(operation.appId);
       const stagingDir = join(rootDir, '.staging', appId);
+      const publishedDir = join(rootDir, 'apps', appId);
       const targetDir =
-        operation.target === 'published' || !fs.existsSync(stagingDir) ? join(rootDir, 'apps', appId) : stagingDir;
+        operation.target === 'published' || !fs.existsSync(stagingDir) ? publishedDir : stagingDir;
+      const isStaging = targetDir === stagingDir;
+      const verifyGuard = isStaging
+        ? await resolveVerifyCollectionGuard(rootDir, appId, publishedDir, operation.allowedForeignCollections)
+        : null;
       const verified = await runVerifyWorkbenchApp({
         workbenchRoot: rootDir,
         appId,
@@ -2530,16 +2581,26 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         catalog: currentCatalog,
         runTypecheck: operation.runTypecheck ?? true,
         tscBinaryPath: startConfig.tscBinaryPath,
-        allowLocalSqlite: targetDir === join(rootDir, 'apps', appId),
-        rejectBlockingDialogs: targetDir === stagingDir,
-        rejectManagedCollectionsInMetaDatasets: targetDir === stagingDir,
+        allowLocalSqlite: targetDir === publishedDir,
+        rejectBlockingDialogs: isStaging,
+        rejectManagedCollectionsInMetaDatasets: isStaging,
+        enforceAuthoringGuardrails: isStaging,
+        ...(verifyGuard?.ownWorkbenchPrefix ? { ownWorkbenchPrefix: verifyGuard.ownWorkbenchPrefix } : {}),
+        ...(verifyGuard?.allowedForeignCollections.length
+          ? { allowedForeignCollections: verifyGuard.allowedForeignCollections }
+          : {}),
       });
       return verified.result;
     }
     case 'app.publish': {
       const appId = assertAppId(operation.appId);
       const stagingDir = join(rootDir, '.staging', appId);
-      const sourceDir = fs.existsSync(stagingDir) ? stagingDir : join(rootDir, 'apps', appId);
+      const publishedDir = join(rootDir, 'apps', appId);
+      const sourceDir = fs.existsSync(stagingDir) ? stagingDir : publishedDir;
+      const isStaging = sourceDir === stagingDir;
+      const verifyGuard = isStaging
+        ? await resolveVerifyCollectionGuard(rootDir, appId, publishedDir, operation.allowedForeignCollections)
+        : null;
       const verified = await runVerifyWorkbenchApp({
         workbenchRoot: rootDir,
         appId,
@@ -2547,9 +2608,14 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
         catalog: currentCatalog,
         runTypecheck: true,
         tscBinaryPath: startConfig.tscBinaryPath,
-        allowLocalSqlite: sourceDir === join(rootDir, 'apps', appId),
-        rejectBlockingDialogs: sourceDir === stagingDir,
-        rejectManagedCollectionsInMetaDatasets: sourceDir === stagingDir,
+        allowLocalSqlite: sourceDir === publishedDir,
+        rejectBlockingDialogs: isStaging,
+        rejectManagedCollectionsInMetaDatasets: isStaging,
+        enforceAuthoringGuardrails: isStaging,
+        ...(verifyGuard?.ownWorkbenchPrefix ? { ownWorkbenchPrefix: verifyGuard.ownWorkbenchPrefix } : {}),
+        ...(verifyGuard?.allowedForeignCollections.length
+          ? { allowedForeignCollections: verifyGuard.allowedForeignCollections }
+          : {}),
       });
       if (!verified.result.ok || !verified.artifacts) {
         return { verify: verified.result, published: false } satisfies WorkbenchVerifyPublishResponse;

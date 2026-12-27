@@ -11,7 +11,10 @@ export type PersonalToolStep = {
   id: string;
   name: string;
   label: string;
+  detail?: string;
   status: 'running' | 'done' | 'error';
+  startedAt?: number;
+  completedAt?: number;
 };
 
 export type PersonalTurn = {
@@ -19,12 +22,121 @@ export type PersonalTurn = {
   prompt: string;
   displayPrompt?: string;
   attachedNames?: string[];
+  startedAt?: number;
   /** Transient natural narration spoken by the Agent itself while checking tools in the background */
   liveNote?: string;
+  /** Live sub-status emitted by isolated Browser Subagent while verifying official pages */
+  browserSubstatus?: string;
   reply: string;
   steps: PersonalToolStep[];
   error?: string;
 };
+
+function trimDetail(raw: unknown, maxLen = 34): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+}
+
+function hostFromUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    return new URL(raw.trim()).hostname.replace(/^www\./i, '');
+  } catch {
+    return trimDetail(raw, 30);
+  }
+}
+
+export function describeHomeToolStep(
+  toolName: string,
+  rawInput: unknown,
+): { label: string; detail?: string } {
+  const input =
+    rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)
+      ? (rawInput as Record<string, unknown>)
+      : {};
+  const lower = toolName.toLowerCase();
+
+  if (lower === 'tool_search') {
+    return { label: '准备所需工具' };
+  }
+  if (lower === 'get_current_time') {
+    return { label: '校准当前时间' };
+  }
+  if (lower === 'search_memories' || lower === 'personal_recall_history') {
+    return { label: '检索相关记忆', detail: trimDetail(input.query, 26) };
+  }
+  if (lower === 'personal_home_briefing') {
+    return { label: '同步今日概况' };
+  }
+  if (lower === 'personal_list_workbenches') {
+    return { label: '查看工作台列表' };
+  }
+  if (lower === 'personal_consult_workbench') {
+    return { label: '核查工作台数据', detail: trimDetail(input.question, 28) };
+  }
+  if (lower === 'personal_query_workbench') {
+    return { label: '查询工作台明细', detail: trimDetail(input.collection ?? input.dataset_id ?? input.search, 26) };
+  }
+  if (lower === 'personal_open_workbench') {
+    return { label: '打开目标工作台' };
+  }
+  if (lower === 'workbench_build_delegate') {
+    const isEdit = input.mode === 'edit';
+    return {
+      label: isEdit ? '改建工作台' : '新建工作台',
+      detail: trimDetail(input.name ?? input.app_id, 26),
+    };
+  }
+  if (lower === 'browser_task') {
+    return {
+      label: '实查网页规格',
+      detail: hostFromUrl(input.url) ?? trimDetail(input.goal, 28),
+    };
+  }
+  if (lower === 'browser_run_playbook') {
+    const pbId = typeof input.playbook_id === 'string' ? input.playbook_id.replace(/^workbench:/, '') : undefined;
+    return { label: '运行代劳剧本', detail: trimDetail(pbId, 26) };
+  }
+  if (lower === 'browser_save_playbook') {
+    return { label: '沉淀代劳剧本' };
+  }
+  if (lower === 'browser_list_playbooks') {
+    return { label: '查找代劳剧本' };
+  }
+  if (lower === 'personal_open_browser_work') {
+    return { label: '打开代劳浏览器', detail: hostFromUrl(input.url) };
+  }
+  if (lower === 'personal_create_automation' || lower === 'personal_update_automation') {
+    return { label: '设置提醒与节奏', detail: trimDetail(input.title, 26) };
+  }
+  if (lower === 'personal_list_automations') {
+    return { label: '查看提醒与节奏' };
+  }
+  if (lower === 'personal_list_meetings' || lower === 'personal_read_meeting') {
+    return { label: '翻阅面聊纪要' };
+  }
+  if (lower === 'personal_list_workmate_rooms' || lower === 'personal_read_workmate_room') {
+    return { label: '查看搭子消息', detail: trimDetail(input.q, 24) };
+  }
+  if (lower === 'personal_send_workmate_message') {
+    return { label: '发送搭子协同消息' };
+  }
+  if (lower.includes('web_search') || lower.endsWith('_search') || lower === 'seed_search') {
+    return {
+      label: '检索网络资料',
+      detail: trimDetail(input.query ?? input.q ?? input.keyword, 34),
+    };
+  }
+  if (lower.includes('web_read') || lower.includes('fetch_url') || lower.includes('read_url')) {
+    return { label: '阅读网页详情', detail: hostFromUrl(input.url) };
+  }
+  if (lower.includes('read_local_file') || lower.includes('list_local_file')) {
+    return { label: '查阅本地文档', detail: trimDetail(input.path, 28) };
+  }
+  return { label: '核查关联资料' };
+}
 
 export type HomePersonalPersistedMode = 'idle' | 'thinking' | 'reply';
 
@@ -234,6 +346,7 @@ async function pollScopeRun(runtime: ScopeRuntime, runId: string, turnId: string
             if (turn.id !== turnId) return turn;
             let reply = turn.reply;
             let liveNote = turn.liveNote;
+            let browserSubstatus = turn.browserSubstatus;
             const steps = [...turn.steps];
             let error = turn.error;
 
@@ -275,12 +388,15 @@ async function pollScopeRun(runtime: ScopeRuntime, runId: string, turnId: string
                   liveNote = reply.trim();
                   reply = '';
                 }
-                if (!steps.some((s) => s.id === toolId)) {
+                if (toolName !== 'ask_user' && !steps.some((s) => s.id === toolId)) {
+                  const desc = describeHomeToolStep(toolName, payload.input);
                   steps.push({
                     id: toolId,
                     name: toolName,
-                    label: toolName,
+                    label: desc.label,
+                    ...(desc.detail ? { detail: desc.detail } : {}),
                     status: 'running',
+                    startedAt: Date.now(),
                   });
                 }
               } else if (ev.type === 'tool.completed') {
@@ -288,7 +404,23 @@ async function pollScopeRun(runtime: ScopeRuntime, runId: string, turnId: string
                 const isError = payload.is_error === true;
                 const idx = steps.findIndex((s) => s.id === toolId);
                 if (idx >= 0) {
-                  steps[idx] = { ...steps[idx]!, status: isError ? 'error' : 'done' };
+                  const completedStep = steps[idx]!;
+                  steps[idx] = {
+                    ...completedStep,
+                    status: isError ? 'error' : 'done',
+                    completedAt: Date.now(),
+                  };
+                  if (completedStep.name === 'browser_task') {
+                    browserSubstatus = undefined;
+                  }
+                }
+              } else if (ev.type === 'browser_subagent.progress') {
+                const phase = typeof payload.phase === 'string' ? payload.phase : '';
+                const label = typeof payload.label === 'string' ? payload.label.trim() : '';
+                if (phase === 'completed' || phase === 'failed') {
+                  browserSubstatus = undefined;
+                } else if (label) {
+                  browserSubstatus = label;
                 }
               } else if (ev.type === 'run.failed' && typeof payload.error === 'string') {
                 error = payload.error;
@@ -299,6 +431,7 @@ async function pollScopeRun(runtime: ScopeRuntime, runId: string, turnId: string
               ...turn,
               reply,
               ...(liveNote ? { liveNote } : { liveNote: undefined }),
+              ...(browserSubstatus ? { browserSubstatus } : { browserSubstatus: undefined }),
               steps,
               ...(error ? { error } : {}),
             };
@@ -352,6 +485,7 @@ async function pollScopeRun(runtime: ScopeRuntime, runId: string, turnId: string
               ...turn,
               reply: finalReply,
               liveNote: undefined,
+              browserSubstatus: undefined,
               ...(finalError ? { error: finalError } : {}),
             };
             finalizedTurn = nextTurn;
@@ -493,6 +627,7 @@ export async function runHomePersonalPrompt(
     prompt: clean || fallbackDisplay,
     ...(cleanDisplay ? { displayPrompt: cleanDisplay } : {}),
     ...(names.length > 0 ? { attachedNames: names } : {}),
+    startedAt: Date.now(),
     reply: '',
     steps: [],
   };

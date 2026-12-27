@@ -2498,14 +2498,49 @@ export default class ErpCollectorService extends PluginService {
 - **完整便携流转**：随工作台 Git 提交、`.seedapp` 导出/导入（`inspectSeedAppArchive` 自动输出 `bundledPlaybooks` 摘要）、云端分享与 Fork 自动流转，绝不携带原作者 Cookie 或密码；
 - **统一调用方式**：工作台业务助手与构建助手均可通过 `browser_run_playbook({ playbook_id: "workbench:<slug>", params })` 直接执行随包剧本（同时仍支持用户本机「代劳」库中通过 `@代劳剧本` 引用的个人剧本）。
 
-#### 3. 工作台前端强类型调用内置 `browser` 能力（`useSeedCapability`）
+#### 3. 工作台前端调用内置 `browser` 能力（首选 `useBrowserPlaybook` 与强类型 `useSeedCapability`）
 
-工作台前端如需提供显式「立即同步」按钮，可通过 `useSeedCapability().invoke('browser', method, args)` 直接调用内置 `browser` 能力（需在 `meta.json` 的 `capabilities` 中声明 `"browser"`）。`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的 6 个方法（`tabs`、`navigate`、`snapshot`、`read`、`list_playbooks`、`run_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
+工作台前端如需提供显式「立即同步」按钮或在 `useWorkbenchAction` 中触发代劳剧本，需先在 `meta.json` 的 `capabilities` 中声明 `"browser"`。
+
+- **首选官方 Hook `useBrowserPlaybook(playbookId, options)`（3 行完成 0-Token RPA 取数 + 表头映射 + Edge 落库，自动防吞错）**：
+  - 严格按 `browser.run_playbook` Schema 构造入参（不附带任何未声明字段）；
+  - 当 `res.ok !== true` 或桥接报错时自动写入 `error` 并向上抛出异常（防止弱模型吞错后误报成功）；
+  - 自动定位 `res.outputs[outputKey]`（或首个表格输出），按 `columnMap` / `mapRow` 映射字段；
+  - 配置 `syncToCollection` 与 `upsertOn` 后自动调用 `upsertMany` 写入 Edge 托管表并刷新关联 `useItems`。
+
+```tsx
+import { useBrowserPlaybook, toast } from '@workbench/sdk';
+
+export function SyncOrdersButton({ month }: { month: string }) {
+  const syncOrders = useBrowserPlaybook('workbench:sync-erp-orders', {
+    columnMap: { 订单号: 'order_no', 客户名称: 'customer', 数量: 'qty' },
+    syncToCollection: 'orders',
+    upsertOn: ['order_no'],
+  });
+
+  const handleSync = async () => {
+    try {
+      const res = await syncOrders.run({ month });
+      toast.success(`已同步 ${res.syncedCount} 条订单`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '代劳剧本执行失败');
+    }
+  };
+
+  return (
+    <button onClick={() => void handleSync()} disabled={syncOrders.running}>
+      {syncOrders.running ? '正在采集…' : '立即同步 ERP 订单'}
+    </button>
+  );
+}
+```
+
+- **底层强类型调用 `useSeedCapability().invoke('browser', method, args)`**：`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的 7 个方法（`tabs`、`navigate`、`snapshot`、`read`、`list_playbooks`、`run_playbook`、`save_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
 
 ```tsx
 import { useItemMutation, useSeedCapability, toast, type SeedBrowserTableOutput } from '@workbench/sdk';
 
-export function SyncOrdersButton({ month }: { month: string }) {
+export function SyncOrdersLowLevel({ month }: { month: string }) {
   const { invoke, busy } = useSeedCapability();
   const ordersMut = useItemMutation<Record<string, unknown>>('orders');
 
@@ -2533,6 +2568,8 @@ export function SyncOrdersButton({ month }: { month: string }) {
   );
 }
 ```
+
+> 静态校验护栏：`verifyWorkbenchApp` 在启用 `enforceAuthoringGuardrails: true`（桌面端 `workbench_verify` / `workbench_publish` 暂存区构建默认开启）时会额外拦截 4 类常见缺陷：① 前端 TSX 手写裸 `<select>` 或 `<table>`；② 未显式引用他人工作台却硬编码他人 `wb_*.*` 集合键；③ 从 `useItems` 解构 `total` 却漏传 `include_total: true`；④ `useWorkbenchAction` 使用非法 `parameters` Schema 或把同步/抓取类动作写成仅切换页签的空壳实现。
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

@@ -10547,13 +10547,80 @@ export class SeedRuntime {
         code: 'workbench_capability_unavailable',
       });
     }
+    let effectiveArgs: Record<string, unknown> = input.args ? { ...input.args } : {};
+    if (
+      input.capability === 'browser' &&
+      input.method === 'run_playbook' &&
+      !(typeof effectiveArgs.yaml === 'string' && effectiveArgs.yaml.trim())
+    ) {
+      const requestedId = typeof effectiveArgs.playbook_id === 'string' ? effectiveArgs.playbook_id.trim() : '';
+      if (requestedId.startsWith('workbench:')) {
+        const rest = requestedId.slice('workbench:'.length);
+        const colonIdx = rest.indexOf(':');
+        const targetAppId = colonIdx > 0 ? rest.slice(0, colonIdx).trim() : input.appId;
+        const slug = (colonIdx > 0 ? rest.slice(colonIdx + 1) : rest).trim();
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(slug)) {
+          throw new Error(`无效的工作台随包剧本标识「${requestedId}」。`);
+        }
+        const tryReadPlaybook = async (candidateAppId: string): Promise<string | null> => {
+          for (const ext of ['yaml', 'yml']) {
+            try {
+              const res = (await this.workbenchCall({
+                type: 'app.read_file',
+                appId: candidateAppId,
+                path: `playbooks/${slug}.${ext}`,
+                source: 'auto',
+                startLine: 1,
+                endLine: 600,
+              })) as { content?: string; lines?: string[] };
+              const yamlText = Array.isArray(res?.lines)
+                ? res.lines.join('\n')
+                : typeof res?.content === 'string'
+                  ? res.content
+                  : '';
+              if (yamlText.trim()) {
+                return yamlText;
+              }
+            } catch {
+              // Try next extension or fallback app
+            }
+          }
+          return null;
+        };
+        let resolvedYaml = await tryReadPlaybook(targetAppId);
+        if (!resolvedYaml && colonIdx < 0) {
+          // Cross-workbench fallback when a workbench button references another local workbench's bundled slug
+          const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+            manifest?: { apps?: Array<{ id?: string }> };
+            apps?: Array<{ id?: string }>;
+          } | null;
+          const allApps = (snap?.manifest?.apps ?? snap?.apps ?? [])
+            .map((a) => (typeof a?.id === 'string' ? a.id.trim() : ''))
+            .filter((id) => Boolean(id) && id !== targetAppId)
+            .slice(0, 32);
+          for (const otherAppId of allApps) {
+            resolvedYaml = await tryReadPlaybook(otherAppId);
+            if (resolvedYaml) break;
+          }
+        }
+        if (!resolvedYaml) {
+          throw new Error(
+            `未找到工作台随包剧本「${requestedId}」（请确认 playbooks/${slug}.yaml 是否存在于工作台源码中）。`,
+          );
+        }
+        effectiveArgs = {
+          ...effectiveArgs,
+          yaml: resolvedYaml,
+        };
+      }
+    }
     return await this.connector.invokePluginCapability(
       `workbench:${input.appId}`,
       {
         provider_plugin_id: plugin.package_id,
         capability: input.capability,
         method: input.method,
-        arguments: input.args ?? {},
+        arguments: effectiveArgs,
         request_id: randomUUID(),
       },
       [`workbench:${input.appId}`],
@@ -11702,6 +11769,118 @@ export class SeedRuntime {
         },
       });
       return { ok: true, opened_app_id: appId, handed_off: Boolean(handoffPrompt) };
+    }
+    if (action === 'workbench.build_delegate') {
+      const mode = args.mode === 'edit' ? 'edit' : 'create';
+      const prompt = String(args.prompt ?? '').trim();
+      if (!prompt) throw new Error('Missing build prompt');
+      const openUi = args.open_ui === true;
+
+      const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+        manifest?: { apps?: Array<{ id: string; name: string }> };
+        apps?: Array<{ id: string; name: string }>;
+      } | null;
+      const existingApps = snap?.manifest?.apps ?? snap?.apps ?? [];
+      const existingIds = new Set(existingApps.map((a) => a.id));
+
+      let targetAppId = typeof args.app_id === 'string' ? args.app_id.trim().toLowerCase() : '';
+      let workbenchName = typeof args.name === 'string' ? args.name.trim().slice(0, 80) : '';
+
+      if (mode === 'edit') {
+        if (!targetAppId) throw new Error('mode="edit" 需要提供已有工作台的 app_id。');
+        const found = existingApps.find((a) => a.id === targetAppId);
+        if (!found) {
+          throw new Error(`未找到要改建的工作台「${targetAppId}」，请先调用 personal_list_workbenches 核对 app_id。`);
+        }
+        workbenchName = found.name || targetAppId;
+      } else {
+        if (!workbenchName) {
+          workbenchName = prompt.replace(/[\r\n]+/g, ' ').trim().slice(0, 18) || '新建工作台';
+        }
+        const rawSlug = targetAppId
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 44);
+        let candidateId =
+          rawSlug && /^[a-z][a-z0-9-]{1,47}$/.test(rawSlug)
+            ? rawSlug
+            : `app-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        if (existingIds.has(candidateId)) {
+          candidateId = `${candidateId.slice(0, 38)}-${Date.now().toString(36).slice(-4)}`;
+        }
+        targetAppId = candidateId;
+
+        const description = typeof args.description === 'string' ? args.description.trim().slice(0, 400) : '';
+        const rawIcon = typeof args.icon === 'string' ? args.icon.trim().toLowerCase() : '';
+        const icon = /^[a-z][a-z0-9-]{1,40}$/.test(rawIcon) ? rawIcon : undefined;
+        const datasets = Array.isArray(args.datasets)
+          ? args.datasets
+              .filter((d): d is string => typeof d === 'string' && Boolean(d.trim()))
+              .map((d) => d.trim())
+              .slice(0, 16)
+          : [];
+        const hasPlaybooks =
+          Array.isArray(args.playbook_ids) &&
+          args.playbook_ids.some((id) => typeof id === 'string' && Boolean(id.trim()));
+
+        await this.workbenchCall({
+          type: 'app.create',
+          id: targetAppId,
+          name: workbenchName,
+          description,
+          ...(icon ? { icon } : {}),
+          template: 'blank',
+          ...(datasets.length > 0 ? { datasets } : {}),
+          ...(hasPlaybooks ? { capabilities: ['browser'] } : {}),
+        });
+      }
+
+      const playbookIds = Array.isArray(args.playbook_ids)
+        ? args.playbook_ids
+            .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+            .map((id) => id.trim())
+            .slice(0, 4)
+        : [];
+      const attachments: import('../shared/contracts').WorkbenchBuildAttachment[] = playbookIds.map((pbId) => ({
+        kind: 'resource' as const,
+        refId: `browser-playbook:${pbId}`,
+        sourceKey: 'builtin.browser/browser/playbooks',
+        providerPluginId: 'builtin.browser',
+        providerName: '代劳浏览器',
+        tabLabel: '代劳剧本',
+        itemId: pbId,
+        label: pbId,
+      }));
+
+      const buildRun = await this.workbenchBuildSubmit({
+        appId: targetAppId,
+        profile: 'workbench-build',
+        text: prompt,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      });
+
+      this.emit({ type: 'home.changed' });
+      if (openUi) {
+        this.emit({
+          type: 'home.navigate',
+          target: {
+            destination: 'workbench',
+            appId: targetAppId,
+            profile: 'workbench-build',
+          },
+        });
+      }
+
+      return {
+        ok: true,
+        mode,
+        app_id: targetAppId,
+        workbench_name: workbenchName,
+        run_id: buildRun.run_id,
+        session_id: buildRun.session_id,
+        status: buildRun.status,
+        opened_ui: openUi,
+      };
     }
     if (action === 'browser_work.open') {
       if (!this.isFeatureEnabled('delegate')) {

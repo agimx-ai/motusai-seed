@@ -2045,7 +2045,26 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         if (currentUrl && currentUrl === targetUrl) {
           wc.reload();
         } else {
-          await wc.loadURL(targetUrl);
+          let loadTimer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              wc.loadURL(targetUrl),
+              new Promise<never>((_resolve, reject) => {
+                loadTimer = setTimeout(() => {
+                  if (!wc.isDestroyed()) {
+                    try {
+                      wc.stop();
+                    } catch {
+                      // Ignore stop error on destroyed webContents
+                    }
+                  }
+                  reject(new Error(`页面加载超时（22s）：${displayHostForUrl(targetUrl)} 响应缓慢或无法直连。`));
+                }, 22_000);
+              }),
+            ]);
+          } finally {
+            if (loadTimer) clearTimeout(loadTimer);
+          }
         }
       } catch (err) {
         if (!isNavAborted(err) || wc.isDestroyed()) {
@@ -3861,6 +3880,35 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         ...(typeof args.tab_id === 'string' ? { tabId: args.tab_id } : {}),
         ...(callerPluginId ? { callerPluginId } : {}),
       });
+    }
+
+    if (method === 'save_playbook') {
+      const rawYaml = typeof args.yaml === 'string' ? args.yaml.trim() : '';
+      if (!rawYaml) {
+        throw new Error('save_playbook 需要提供有效的 YAML 剧本内容。');
+      }
+      const existingId = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
+      const saved = this.savePlaybook({
+        yaml: rawYaml,
+        ...(existingId ? { playbook: { id: existingId } as BrowserPlaybook } : {}),
+        includeSnapshots: false,
+      });
+      const summary = this.listPlaybooks().find((item) => item.id === saved.playbook.id) ?? {
+        id: saved.playbook.id,
+        name: saved.playbook.name,
+        description: saved.playbook.description,
+        site_origin: saved.playbook.site_origin,
+        start_url: saved.playbook.start_url,
+        risk_level: saved.playbook.risk_level,
+        inputs: saved.playbook.inputs,
+        outputs: saved.playbook.outputs,
+        step_count: saved.playbook.steps.length,
+        created_at: saved.playbook.created_at,
+        updated_at: saved.playbook.updated_at,
+        ...(saved.playbook.last_run_at ? { last_run_at: saved.playbook.last_run_at } : {}),
+        run_count: saved.playbook.run_count,
+      };
+      return { ok: true, playbook: summary, yaml: saved.yaml };
     }
 
     if (method === 'propose_playbook_heal') {

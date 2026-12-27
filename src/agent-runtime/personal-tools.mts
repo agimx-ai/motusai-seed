@@ -9,6 +9,7 @@ export type PersonalHostAction =
   | 'workbench.query'
   | 'workbench.consult'
   | 'workbench.open'
+  | 'workbench.build_delegate'
   | 'browser_work.open'
   | 'workmate.rooms'
   | 'workmate.room_detail'
@@ -189,6 +190,70 @@ export function buildPersonalAgentTools(
       }),
       execute: async (_id, params, signal) => {
         const res = await invokePersonal('workbench.open', params as Record<string, unknown>, signal);
+        return formatJsonResult(res);
+      },
+    }),
+
+    defineTool({
+      name: 'workbench_build_delegate',
+      label: '委派工作台构建器新建或改建工作台',
+      description:
+        '直接从首页路由至工作台构建器（workbench-build）：支持新建微应用工作台（mode="create"）或对已有工作台进行功能升级/改建（mode="edit"）。会自动初始化目标工作台并立即启动真实的构建会话（可附带数据字段说明、绑定企业数据集或代劳剧本 ID）。当用户的核心需求只是建/改工作台时可设 open_ui=true 直接跳转实时构建画布；若本轮同时还要创建提醒或执行多任务编排，可设 open_ui=false 在后台启动构建以免打断首页收口。',
+      parameters: Type.Object({
+        mode: Type.Union([Type.Literal('create'), Type.Literal('edit')], {
+          description: 'create 表示新建工作台，edit 表示改建/升级已有工作台。',
+        }),
+        prompt: Type.String({
+          minLength: 4,
+          maxLength: 6000,
+          description:
+            '交给工作台构建助手的详细需求规格（包括已核实的字段名、图表/表格交互要求、是否需建 Edge 托管表及要绑定的代劳剧本）。',
+        }),
+        app_id: Type.Optional(
+          Type.String({
+            description:
+              'mode="edit" 时必填（目标工作台 app_id）；mode="create" 时可选自定义小写短横线 ID（如 afu-shipment-overview），留空自动生成。',
+          }),
+        ),
+        name: Type.Optional(
+          Type.String({
+            maxLength: 80,
+            description: 'mode="create" 时的新工作台中文或英文名称（如「AFU 发货速览」）。',
+          }),
+        ),
+        description: Type.Optional(
+          Type.String({
+            maxLength: 400,
+            description: '可选：新工作台用途简介。',
+          }),
+        ),
+        icon: Type.Optional(
+          Type.String({
+            maxLength: 48,
+            description: '可选：Lucide kebab-case 图标名（如 package、bar-chart-3、clipboard-list）。',
+          }),
+        ),
+        datasets: Type.Optional(
+          Type.Array(Type.String(), {
+            maxItems: 16,
+            description: '可选：预绑定的企业只读数据集 ID 列表。',
+          }),
+        ),
+        playbook_ids: Type.Optional(
+          Type.Array(Type.String(), {
+            maxItems: 4,
+            description: '可选：要交给构建助手固化联动的本机代劳剧本 ID 列表（来自 browser_list_playbooks / browser_save_playbook）。',
+          }),
+        ),
+        open_ui: Type.Optional(
+          Type.Boolean({
+            description:
+              '是否在客户端中立即切换到该工作台构建视图观看实时构建（单一建台指令建议 true；多任务编排建议 false 保持首页完成收口）。默认 false。',
+          }),
+        ),
+      }),
+      execute: async (_id, params, signal) => {
+        const res = await invokePersonal('workbench.build_delegate', params as Record<string, unknown>, signal);
         return formatJsonResult(res);
       },
     }),

@@ -170,6 +170,8 @@ export type WorkbenchBundledPlaybookFile = {
   slug: string;
   path: string;
   yaml: string;
+  appId?: string;
+  workbenchName?: string;
 };
 
 export type BrowserSubagentPoolOptions = {
@@ -369,6 +371,19 @@ export function describeBrowserSubagentStep(
   return '处理网页任务';
 }
 
+function unwrapBilledToolResult<T = unknown>(raw: unknown): T {
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    'result' in raw &&
+    'billing' in raw
+  ) {
+    return (raw as { result: T }).result;
+  }
+  return raw as T;
+}
+
 function formatBrowserToolResult(raw: unknown): {
   content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
   structuredContent?: JsonValue;
@@ -448,18 +463,20 @@ export function buildAtomicBrowserTools(
         ...(approvalExtra?.displayArguments ? { displayArguments: approvalExtra.displayArguments } : {}),
       });
     }
-    const raw = await options.invokeDynamicTool({
-      provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
-      capability: 'browser',
-      method,
-      arguments: normalizedArgs,
-      request_id: randomUUID(),
-      cwd: options.cwd,
-      ...(options.authId ? { auth_id: options.authId } : {}),
-      ...(options.sessionId ? { session_id: options.sessionId } : {}),
-      ...(approval ? { approval } : {}),
-      signal,
-    });
+    const raw = unwrapBilledToolResult(
+      await options.invokeDynamicTool({
+        provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
+        capability: 'browser',
+        method,
+        arguments: normalizedArgs,
+        request_id: randomUUID(),
+        cwd: options.cwd,
+        ...(options.authId ? { auth_id: options.authId } : {}),
+        ...(options.sessionId ? { session_id: options.sessionId } : {}),
+        ...(approval ? { approval } : {}),
+        signal,
+      }),
+    );
     if (method === 'snapshot' && raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const elements = (raw as { elements?: unknown }).elements;
       if (Array.isArray(elements)) {
@@ -929,16 +946,47 @@ export class BrowserSubagentPool {
             }
           });
 
+          let timedOut = false;
+          const BROWSER_TASK_TIMEOUT_MS = 75_000;
           const onAbort = () => {
             void entry.session.abort().catch(() => undefined);
           };
           signal?.addEventListener('abort', onAbort, { once: true });
+          const attemptTimer = setTimeout(() => {
+            timedOut = true;
+            void entry.session.abort().catch(() => undefined);
+          }, BROWSER_TASK_TIMEOUT_MS);
 
           try {
             await entry.session.prompt(promptText);
+            if (timedOut) {
+              this.disposeEntry(entry.id);
+              const timeoutMsg = '目标网页查证超时（75s），请基于已获取的检索与网页信息直接回复用户。';
+              options.onProgress?.({
+                subagent_id: entry.id,
+                phase: 'failed',
+                label: timeoutMsg,
+                model: resolved.model.id,
+              });
+              if (finalReply) {
+                return { entry, resolved, stepCount, finalReply, lastStopReason: 'timeout', lastErrorMessage: timeoutMsg };
+              }
+              throw new Error(timeoutMsg);
+            }
             entry.lastUsedAt = Date.now();
             return { entry, resolved, stepCount, finalReply, lastStopReason, lastErrorMessage };
           } catch (error) {
+            if (timedOut) {
+              this.disposeEntry(entry.id);
+              const timeoutMsg = '目标网页查证超时（75s），请基于已获取的检索与网页信息直接回复用户。';
+              options.onProgress?.({
+                subagent_id: entry.id,
+                phase: 'failed',
+                label: timeoutMsg,
+                model: resolved.model.id,
+              });
+              throw new Error(timeoutMsg);
+            }
             const errMsg = error instanceof Error ? error.message : String(error);
             options.onProgress?.({
               subagent_id: entry.id,
@@ -948,6 +996,7 @@ export class BrowserSubagentPool {
             });
             throw error;
           } finally {
+            clearTimeout(attemptTimer);
             signal?.removeEventListener('abort', onAbort);
             unsubscribe();
           }
@@ -1022,6 +1071,9 @@ export class BrowserSubagentPool {
   createPlaybookTools(options: BrowserSubagentPoolOptions): ToolDefinition[] {
     type PlaybookMetaItem = {
       id: string;
+      slug?: string;
+      app_id?: string;
+      workbench_name?: string;
       source: 'personal' | 'workbench';
       file?: string;
       name: string;
@@ -1075,33 +1127,63 @@ export class BrowserSubagentPool {
       if (!options.loadWorkbenchPlaybooks) return [];
       try {
         const files = await options.loadWorkbenchPlaybooks();
-        return files.map((file) => ({
-          ...summarizeInlineYaml(file.yaml, `workbench:${file.slug}`),
-          id: `workbench:${file.slug}`,
-          source: 'workbench' as const,
-          file: file.path,
-        }));
+        const slugCounts = new Map<string, number>();
+        for (const file of files) {
+          slugCounts.set(file.slug, (slugCounts.get(file.slug) ?? 0) + 1);
+        }
+        return files.map((file) => {
+          const isCrossWorkbenchDuplicate = Boolean(file.appId && (slugCounts.get(file.slug) ?? 0) > 1);
+          const primaryId = isCrossWorkbenchDuplicate
+            ? `workbench:${file.appId}:${file.slug}`
+            : `workbench:${file.slug}`;
+          return {
+            ...summarizeInlineYaml(file.yaml, primaryId),
+            id: primaryId,
+            slug: file.slug,
+            ...(file.appId ? { app_id: file.appId } : {}),
+            ...(file.workbenchName ? { workbench_name: file.workbenchName } : {}),
+            source: 'workbench' as const,
+            file: file.path,
+          };
+        });
       } catch {
         return [];
       }
+    };
+
+    const findBundledMatch = (bundled: PlaybookMetaItem[], requestedId: string): PlaybookMetaItem | undefined => {
+      const exact = bundled.find((item) => item.id === requestedId);
+      if (exact) return exact;
+      if (requestedId.startsWith('workbench:')) {
+        const rest = requestedId.slice('workbench:'.length);
+        const colonIdx = rest.indexOf(':');
+        if (colonIdx > 0) {
+          const targetAppId = rest.slice(0, colonIdx);
+          const targetSlug = rest.slice(colonIdx + 1);
+          return bundled.find((item) => item.app_id === targetAppId && item.slug === targetSlug);
+        }
+        return bundled.find((item) => item.slug === rest);
+      }
+      return bundled.find((item) => item.slug === requestedId || item.id === `workbench:${requestedId}`);
     };
 
     const listPlaybooksTool = defineTool({
       name: 'browser_list_playbooks',
       label: '列出可用代劳剧本',
       description:
-        '列出所有可用的自动化网页 YAML 剧本：包括当前工作台源码随包携带的 `playbooks/<slug>.yaml`（ID 为 `workbench:<slug>`）以及用户本机「带我做一遍」录制的个人代劳剧本。',
+        '列出所有可用的自动化网页 YAML 剧本：包括工作台源码随包携带的 `playbooks/<slug>.yaml`（支持 `workbench:<slug>` 或 `workbench:<appId>:<slug>`，首页与代劳页会自动汇总全部工作台的随包剧本）以及用户本机「带我做一遍」录制的个人代劳剧本。',
       parameters: Type.Object({}),
       execute: async () => {
-        const [personalRes, bundled] = await Promise.all([
+        const [rawPersonalRes, bundled] = await Promise.all([
           options.invokeDynamicTool({
             provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
             capability: 'browser',
             method: 'list_playbooks',
             arguments: {},
-          }) as Promise<{ playbooks?: Array<Record<string, unknown>> }>,
+          }),
           loadBundledMeta(),
         ]);
+        const personalRes = unwrapBilledToolResult<{ playbooks?: Array<Record<string, unknown>> }>(rawPersonalRes);
         const personalList = (personalRes?.playbooks ?? []).map((item) => ({
           ...item,
           source: 'personal',
@@ -1160,22 +1242,20 @@ export class BrowserSubagentPool {
           meta = summarizeInlineYaml(inlineYaml, requestedId || 'inline-playbook');
         } else if (requestedId.startsWith('workbench:')) {
           const bundled = await loadBundledMeta();
-          const matched = bundled.find((item) => item.id === requestedId);
+          const matched = findBundledMatch(bundled, requestedId);
           if (!matched || !matched.yaml) {
+            const availableIds = bundled.map((b) => b.id).slice(0, 12).join('、');
             throw new Error(
-              `当前工作台源码中未找到随包剧本「${requestedId}」（请确认 playbooks/${requestedId.slice('workbench:'.length)}.yaml 是否存在）。`,
+              availableIds
+                ? `未找到工作台随包剧本「${requestedId}」。当前可用随包剧本：${availableIds}。`
+                : `未找到工作台随包剧本「${requestedId}」（请确认对应工作台下 playbooks/<slug>.yaml 是否存在）。`,
             );
           }
           meta = matched;
           inlineYaml = matched.yaml;
         } else {
           // Inspect personal playbook metadata first so write / external_impact playbooks go through unified approval
-          const catalog = (await options.invokeDynamicTool({
-            provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
-            capability: 'browser',
-            method: 'list_playbooks',
-            arguments: {},
-          })) as {
+          const catalog = unwrapBilledToolResult<{
             playbooks?: Array<{
               id: string;
               name: string;
@@ -1183,14 +1263,21 @@ export class BrowserSubagentPool {
               site_origin?: string;
               risk_level?: 'read' | 'write' | 'external_impact';
             }>;
-          };
+          }>(
+            await options.invokeDynamicTool({
+              provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
+              capability: 'browser',
+              method: 'list_playbooks',
+              arguments: {},
+            }),
+          );
           const found = (catalog?.playbooks ?? []).find((item) => item.id === requestedId);
           if (found) {
             meta = { ...found, source: 'personal' };
           } else {
             // Fallback: check if the caller passed a bare workbench playbook slug without `workbench:` prefix
             const bundled = await loadBundledMeta();
-            const slugMatch = bundled.find((item) => item.id === `workbench:${requestedId}`);
+            const slugMatch = findBundledMatch(bundled, requestedId);
             if (slugMatch?.yaml) {
               meta = slugMatch;
               inlineYaml = slugMatch.yaml;
@@ -1223,17 +1310,7 @@ export class BrowserSubagentPool {
           });
         }
 
-        const runResult = (await options.invokeDynamicTool({
-          provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
-          capability: 'browser',
-          method: 'run_playbook',
-          arguments: {
-            ...(inlineYaml ? { yaml: inlineYaml } : { playbook_id: requestedId }),
-            ...(requestedId ? { playbook_id: requestedId } : {}),
-            ...(params.params ? { params: params.params } : {}),
-            ...(options.defaultTabId ? { tab_id: options.defaultTabId } : {}),
-          },
-        })) as {
+        const runResult = unwrapBilledToolResult<{
           ok: boolean;
           playbook_id: string;
           playbook_name: string;
@@ -1247,7 +1324,19 @@ export class BrowserSubagentPool {
             intent: string;
             locator?: { role?: string; name?: string; text?: string; fallback_css?: string };
           };
-        };
+        }>(
+          await options.invokeDynamicTool({
+            provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
+            capability: 'browser',
+            method: 'run_playbook',
+            arguments: {
+              ...(inlineYaml ? { yaml: inlineYaml } : { playbook_id: requestedId }),
+              ...(requestedId ? { playbook_id: requestedId } : {}),
+              ...(params.params ? { params: params.params } : {}),
+              ...(options.defaultTabId ? { tab_id: options.defaultTabId } : {}),
+            },
+          }),
+        );
 
         // Semantic self-healing fallback when deterministic lane fails on a redesigned step
         if (!runResult?.ok && params.allow_ai_heal !== false) {
@@ -1258,7 +1347,8 @@ export class BrowserSubagentPool {
           const healOptions: BrowserSubagentPoolOptions = {
             ...options,
             invokeDynamicTool: async (req) => {
-              const res = await options.invokeDynamicTool(req);
+              const rawRes = await options.invokeDynamicTool(req);
+              const res = unwrapBilledToolResult(rawRes);
               if (
                 !capturedLocator &&
                 failedStep &&
@@ -1277,7 +1367,7 @@ export class BrowserSubagentPool {
                   capturedLocator = rec.resolved_locator;
                 }
               }
-              return res;
+              return rawRes;
             },
           };
           const healTool = this.createCoordinatorTaskTool(healOptions);
@@ -1309,22 +1399,24 @@ export class BrowserSubagentPool {
             capturedLocator
           ) {
             try {
-              const propRes = (await options.invokeDynamicTool({
-                provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
-                capability: 'browser',
-                method: 'propose_playbook_heal',
-                arguments: {
-                  playbook_id: requestedId,
-                  changes: [
-                    {
-                      step_id: failedStep.step_id,
-                      intent: failedStep.intent,
-                      reason: runResult?.error || '页面改版导致原定位失效',
-                      updated_locator: capturedLocator,
-                    },
-                  ],
-                },
-              })) as { proposed?: boolean } | null;
+              const propRes = unwrapBilledToolResult<{ proposed?: boolean } | null>(
+                await options.invokeDynamicTool({
+                  provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
+                  capability: 'browser',
+                  method: 'propose_playbook_heal',
+                  arguments: {
+                    playbook_id: requestedId,
+                    changes: [
+                      {
+                        step_id: failedStep.step_id,
+                        intent: failedStep.intent,
+                        reason: runResult?.error || '页面改版导致原定位失效',
+                        updated_locator: capturedLocator,
+                      },
+                    ],
+                  },
+                }),
+              );
               healUpdateProposed = Boolean(propRes?.proposed);
             } catch {
               // Non-fatal: healed run still succeeded
@@ -1372,6 +1464,45 @@ export class BrowserSubagentPool {
       },
     });
 
-    return [listPlaybooksTool, runPlaybookTool];
+    const savePlaybookTool = defineTool({
+      name: 'browser_save_playbook',
+      label: '保存为 0-Token 代劳剧本',
+      description:
+        '将经过脱敏的标准自动化 YAML 剧本（支持 navigate / click / fill / select / press_key / wait_for / extract / wait_download / handover_login，严禁写入明文密码或 Cookie，URL 仅限 http/https）保存到用户本机的个人「代劳」剧本库中，保存后首页、工作台与定时任务均可按返回的 playbook.id 以 0 Token 直接复用。',
+      parameters: Type.Object({
+        yaml: Type.String({
+          minLength: 20,
+          description: '标准代劳剧本 YAML 内容（须包含 version: 1、name、site_origin、start_url、steps 等字段）。',
+        }),
+        id: Type.Optional(
+          Type.String({
+            description: '可选：覆盖更新指定的已有个人剧本 ID；新建剧本时留空。',
+          }),
+        ),
+      }),
+      execute: async (_toolCallId, params) => {
+        const saved = unwrapBilledToolResult<{ ok?: boolean; playbook?: Record<string, unknown>; yaml?: string }>(
+          await options.invokeDynamicTool({
+            provider_plugin_id: BUILTIN_BROWSER_PLUGIN_ID,
+            capability: 'browser',
+            method: 'save_playbook',
+            arguments: {
+              yaml: params.yaml,
+              ...(params.id?.trim() ? { id: params.id.trim() } : {}),
+            },
+          }),
+        );
+        const summaryPayload = {
+          ok: saved?.ok !== false && Boolean(saved?.playbook),
+          playbook: saved?.playbook ?? null,
+        };
+        return {
+          content: [{ type: 'text', text: JSON.stringify(summaryPayload, null, 2) }],
+          details: summaryPayload,
+        };
+      },
+    });
+
+    return [listPlaybooksTool, runPlaybookTool, savePlaybookTool];
   }
 }

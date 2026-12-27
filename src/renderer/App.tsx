@@ -372,6 +372,43 @@ export default function App() {
   }), []);
 
   useEffect(() => {
+    if (!window.motusSeed) return;
+    return window.motusSeed.subscribe((event) => {
+      if (event.type === 'home.changed' || event.type === 'workbench.bundle_published') {
+        void workbenchSidebar.refresh();
+      } else if (event.type === 'home.navigate') {
+        const target = event.target;
+        if (target.destination === 'workbench') {
+          void workbenchSidebar.refresh().finally(() => {
+            dispatchHistory({ type: 'open', page: { view: 'workbench' } });
+            if (target.appId) {
+              const effectiveProfile =
+                target.profile ?? (target.handoffPrompt?.trim() ? ('workbench-copilot' as const) : undefined);
+              workbenchSidebar.dispatchAction({
+                type: 'select',
+                appId: target.appId,
+                ...(effectiveProfile ? { assistantProfile: effectiveProfile } : {}),
+                ...(target.handoffPrompt?.trim() ? { handoffPrompt: target.handoffPrompt.trim() } : {}),
+              });
+            }
+          });
+        } else if (target.destination === 'workmate') {
+          if (target.roomId) setWorkmateInitialRoomId(target.roomId);
+          dispatchHistory({ type: 'open', page: { view: 'workmate' } });
+        } else if (target.destination === 'meeting') {
+          if (target.meetingId) setMeetingInitialId(target.meetingId);
+          dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+        } else if (target.destination === 'browser-work') {
+          if (target.tabId) {
+            void window.motusSeed.browserWorkTabSwitch(target.tabId);
+          }
+          dispatchHistory({ type: 'open', page: { view: 'browser-work' } });
+        }
+      }
+    });
+  }, []);
+
+  useEffect(() => {
     setPluginNavigation(undefined);
   }, [view, pluginRoute, selectedPluginId, pluginSettingsTarget]);
   const currentNavigationEntry = navigationEntries.find((entry) => entry.key === pluginRoute?.key);
@@ -1055,15 +1092,16 @@ export default function App() {
                     autoOpenTyping={pendingHomeQuickAsk}
                     onAutoOpenTypingHandled={() => setPendingHomeQuickAsk(false)}
                     onReturnToPreviousView={canReturnFromPersonal ? returnFromPersonalAgent : undefined}
-                    onOpenWorkbench={(appId, handoffPrompt) => {
+                    onOpenWorkbench={(appId, handoffPrompt, profile) => {
                       dispatchHistory({ type: 'open', page: { view: 'workbench' } });
                       if (appId) {
+                        const effectiveProfile =
+                          profile ?? (handoffPrompt?.trim() ? ('workbench-copilot' as const) : undefined);
                         workbenchSidebar.dispatchAction({
                           type: 'select',
                           appId,
-                          ...(handoffPrompt?.trim()
-                            ? { assistantProfile: 'workbench-copilot' as const, handoffPrompt: handoffPrompt.trim() }
-                            : {}),
+                          ...(effectiveProfile ? { assistantProfile: effectiveProfile } : {}),
+                          ...(handoffPrompt?.trim() ? { handoffPrompt: handoffPrompt.trim() } : {}),
                         });
                       }
                     }}

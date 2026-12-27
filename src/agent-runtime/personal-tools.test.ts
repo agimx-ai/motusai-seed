@@ -21,6 +21,7 @@ describe('buildPersonalAgentTools', () => {
         'personal_query_workbench',
         'personal_consult_workbench',
         'personal_open_workbench',
+        'workbench_build_delegate',
         'personal_list_workmate_rooms',
         'personal_read_workmate_room',
         'personal_send_workmate_message',
@@ -114,6 +115,33 @@ describe('buildPersonalAgentTools', () => {
     expect(invokePersonal).toHaveBeenCalledWith(
       'workbench.open',
       { app_id: 'wb-1', handoff_prompt: '筛选出逾期订单并打开变更草稿' },
+      undefined,
+    );
+
+    // Building or modifying a workbench directly from Home routes via workbench.build_delegate
+    const buildTool = tools.find((t) => t.name === 'workbench_build_delegate')!;
+    await buildTool.execute(
+      'tc-6',
+      {
+        mode: 'create',
+        name: 'AFU 发货速览',
+        prompt: '基于 AFU OEM 发货字段构建看板并绑定代劳剧本',
+        playbook_ids: ['pb-afu-1'],
+        open_ui: false,
+      },
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(invokePersonal).toHaveBeenCalledWith(
+      'workbench.build_delegate',
+      {
+        mode: 'create',
+        name: 'AFU 发货速览',
+        prompt: '基于 AFU OEM 发货字段构建看板并绑定代劳剧本',
+        playbook_ids: ['pb-afu-1'],
+        open_ui: false,
+      },
       undefined,
     );
   });

@@ -128,7 +128,11 @@ export function HomePage({
   autoOpenTyping?: boolean;
   onAutoOpenTypingHandled?: () => void;
   onReturnToPreviousView?: () => void;
-  onOpenWorkbench: (appId?: string, handoffPrompt?: string) => void;
+  onOpenWorkbench: (
+    appId?: string,
+    handoffPrompt?: string,
+    profile?: 'workbench-build' | 'workbench-copilot',
+  ) => void;
   onOpenWorkmate: (roomId?: string) => void;
   onOpenMeeting: (meetingId?: string) => void;
   onOpenBrowserWork?: (tabId?: string) => void;
@@ -247,19 +251,9 @@ export function HomePage({
         void loadBriefing(true);
       } else if (event.type === 'browser_work.changed') {
         setBrowserHandover(onOpenBrowserWork ? (event.state.handover ?? null) : null);
-      } else if (event.type === 'home.navigate') {
-        if (event.target.destination === 'workbench') {
-          onOpenWorkbench(event.target.appId, event.target.handoffPrompt);
-        } else if (event.target.destination === 'workmate') {
-          onOpenWorkmate(event.target.roomId);
-        } else if (event.target.destination === 'meeting') {
-          onOpenMeeting(event.target.meetingId);
-        } else if (event.target.destination === 'browser-work') {
-          onOpenBrowserWork?.(event.target.tabId);
-        }
       }
     });
-  }, [loadBriefing, onOpenBrowserWork, onOpenMeeting, onOpenWorkbench, onOpenWorkmate]);
+  }, [loadBriefing, onOpenBrowserWork]);
 
   const speech = usePersonalSpeech();
   voiceReplyEnabledRef.current = speech.voiceReplyEnabled;

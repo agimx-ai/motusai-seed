@@ -227,7 +227,13 @@ export type WorkbenchRuntimeOperation =
     }
   | { type: 'packages.install'; appId: string; packages: string[] }
   | { type: 'packages.remove'; appId: string; packages: string[] }
-  | { type: 'app.verify'; appId: string; target?: 'staging' | 'published'; runTypecheck?: boolean }
+  | {
+      type: 'app.verify';
+      appId: string;
+      target?: 'staging' | 'published';
+      runTypecheck?: boolean;
+      allowedForeignCollections?: string[];
+    }
   | {
       type: 'app.publish';
       appId: string;
@@ -235,6 +241,7 @@ export type WorkbenchRuntimeOperation =
       sessionId?: string;
       userIntent?: string;
       allowDestructiveSchema?: boolean;
+      allowedForeignCollections?: string[];
     }
   | { type: 'app.bundle'; appId: string; source?: WorkbenchBundleSource }
   | { type: 'app.runtime_error'; appId: string; message: string; stack?: string }

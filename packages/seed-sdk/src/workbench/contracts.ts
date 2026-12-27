@@ -1286,6 +1286,17 @@ export type SeedBrowserRunPlaybookArgs = {
   tab_id?: string;
 };
 
+export type SeedBrowserSavePlaybookArgs = {
+  yaml: string;
+  id?: string;
+};
+
+export type SeedBrowserSavePlaybookResult = {
+  ok: boolean;
+  playbook: SeedBrowserPlaybookSummary;
+  yaml: string;
+};
+
 export type SeedBrowserCapabilityMethods = {
   tabs: {
     args: { action: 'list' | 'new' | 'switch' | 'close'; tab_id?: string; url?: string; background?: boolean };
@@ -1319,6 +1330,10 @@ export type SeedBrowserCapabilityMethods = {
     args: SeedBrowserRunPlaybookArgs;
     result: SeedBrowserPlaybookRunResult;
   };
+  save_playbook: {
+    args: SeedBrowserSavePlaybookArgs;
+    result: SeedBrowserSavePlaybookResult;
+  };
 };
 
 export interface SeedCapabilityInvokeFn {
@@ -1333,3 +1348,42 @@ export interface SeedCapabilityInvokeFn {
     args?: Record<string, unknown>,
   ): Promise<T>;
 }
+
+export type UseBrowserPlaybookOptions<TRow extends Record<string, unknown> = Record<string, string>> = {
+  /** Which key inside `res.outputs` holds the extracted table (defaults to the first table output found). */
+  outputKey?: string;
+  /** Default playbook input parameters merged with per-run `params`. */
+  defaultParams?: Record<string, unknown>;
+  /** Optional target Delegate browser tab ID. */
+  tabId?: string;
+  /** Optional column rename map (`{ '原始表头': 'field_key' }`) applied before `mapRow`. */
+  columnMap?: Record<string, string>;
+  /** Optional custom row transformer (applied after `columnMap`). */
+  mapRow?: (row: Record<string, string>, index: number) => TRow;
+  /** Optional Edge managed collection key; when set, extracted rows are automatically upserted and invalidated. */
+  syncToCollection?: string;
+  /** Optional deduplication key column(s) passed to `upsertMany` when `syncToCollection` is configured. */
+  upsertOn?: string[];
+  /** Optional inline YAML playbook (used when no saved or `workbench:<slug>` playbookId is provided). */
+  yaml?: string;
+};
+
+export type BrowserPlaybookHookRunResult<TRow extends Record<string, unknown> = Record<string, string>> = {
+  ok: true;
+  playbookId: string;
+  playbookName: string;
+  runMode: 'deterministic' | 'healed';
+  outputKey: string | null;
+  columns: string[];
+  rows: TRow[];
+  rawRows: Array<Record<string, string>>;
+  rowCount: number;
+  syncedCount: number;
+  outputs: SeedBrowserPlaybookRunResult['outputs'];
+  downloads: SeedBrowserPlaybookDownload[];
+  finalUrl: string;
+  finalTitle: string;
+  durationMs: number;
+  ranAt: string;
+  raw: SeedBrowserPlaybookRunResult;
+};

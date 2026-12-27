@@ -26,6 +26,7 @@ import {
   normalizeWorkbenchOrgDirectory,
   PREVIEW_ASSET_MAX_BLOB_BYTES,
   PREVIEW_ASSET_MAX_ITEMS,
+  type BrowserPlaybookHookRunResult,
   type CloudDataRecord,
   type DatasetAssetResult,
   type DatasetAssetWireResult,
@@ -37,7 +38,10 @@ import {
   type PreviewAssetMetaItem,
   type PreviewAssetOptions,
   type PreviewAssetWireItem,
+  type SeedBrowserPlaybookRunResult,
+  type SeedBrowserTableOutput,
   type SeedCapabilityInvokeFn,
+  type UseBrowserPlaybookOptions,
   type WorkbenchAudioTranscriptSegment,
   type WorkbenchAudioTranscriptionResult,
   type WorkbenchBadgeInput,
@@ -1246,6 +1250,219 @@ export function useSeedCapability(): {
     }
   }, []) as SeedCapabilityInvokeFn;
   return { invoke, busy };
+}
+
+function isBrowserTableOutput(value: unknown): value is SeedBrowserTableOutput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return Array.isArray(rec.rows) && Array.isArray(rec.columns);
+}
+
+function extractPlaybookTableOutput(
+  outputs: Record<string, unknown> | undefined,
+  preferredKey?: string,
+): { outputKey: string | null; columns: string[]; rawRows: Array<Record<string, string>> } {
+  if (!outputs || typeof outputs !== 'object') {
+    return { outputKey: null, columns: [], rawRows: [] };
+  }
+  const key = preferredKey?.trim();
+  if (key && Object.prototype.hasOwnProperty.call(outputs, key)) {
+    const candidate = outputs[key];
+    if (isBrowserTableOutput(candidate)) {
+      return {
+        outputKey: key,
+        columns: candidate.columns.map((c) => String(c)),
+        rawRows: candidate.rows.filter(
+          (r): r is Record<string, string> => Boolean(r && typeof r === 'object' && !Array.isArray(r)),
+        ),
+      };
+    }
+  }
+  for (const [entryKey, candidate] of Object.entries(outputs)) {
+    if (isBrowserTableOutput(candidate)) {
+      return {
+        outputKey: entryKey,
+        columns: candidate.columns.map((c) => String(c)),
+        rawRows: candidate.rows.filter(
+          (r): r is Record<string, string> => Boolean(r && typeof r === 'object' && !Array.isArray(r)),
+        ),
+      };
+    }
+  }
+  return { outputKey: key || null, columns: [], rawRows: [] };
+}
+
+function applyColumnMap(
+  rawRow: Record<string, string>,
+  columnMap?: Record<string, string>,
+): Record<string, string> {
+  if (!columnMap) return { ...rawRow };
+  const mapped: Record<string, string> = {};
+  for (const [rawKey, value] of Object.entries(rawRow)) {
+    const targetKey = columnMap[rawKey] ?? columnMap[rawKey.trim()] ?? rawKey;
+    mapped[targetKey] = value;
+  }
+  return mapped;
+}
+
+/**
+ * Official high-level hook for executing Delegate Browser YAML playbooks (`browser.run_playbook`)
+ * with strict schema arguments, non-swallowed error propagation, automatic `outputs[k].rows` extraction,
+ * header mapping (`columnMap` / `mapRow`), and optional Edge collection upsert + invalidation.
+ */
+export function useBrowserPlaybook<TRow extends Record<string, unknown> = Record<string, string>>(
+  playbookId?: string,
+  options: UseBrowserPlaybookOptions<TRow> = {},
+): {
+  run: (
+    params?: Record<string, unknown>,
+    override?: { playbookId?: string; yaml?: string; outputKey?: string; tabId?: string },
+  ) => Promise<BrowserPlaybookHookRunResult<TRow>>;
+  running: boolean;
+  busy: boolean;
+  rows: TRow[];
+  columns: string[];
+  lastResult: BrowserPlaybookHookRunResult<TRow> | null;
+  lastRunAt: string | null;
+  error: string | null;
+  reset: () => void;
+} {
+  const [running, setRunning] = useState(false);
+  const [rows, setRows] = useState<TRow[]>([]);
+  const [columns, setColumns] = useState<string[]>([]);
+  const [lastResult, setLastResult] = useState<BrowserPlaybookHookRunResult<TRow> | null>(null);
+  const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+
+  const reset = useCallback(() => {
+    setRows([]);
+    setColumns([]);
+    setLastResult(null);
+    setLastRunAt(null);
+    setError(null);
+  }, []);
+
+  const run = useCallback(
+    async (
+      params?: Record<string, unknown>,
+      override?: { playbookId?: string; yaml?: string; outputKey?: string; tabId?: string },
+    ): Promise<BrowserPlaybookHookRunResult<TRow>> => {
+      const opts = optionsRef.current;
+      const resolvedId = (override?.playbookId ?? playbookId ?? '').trim();
+      const resolvedYaml = (override?.yaml ?? opts.yaml ?? '').trim();
+      if (!resolvedId && !resolvedYaml) {
+        const msg = 'useBrowserPlaybook 需要提供 playbookId（例如 "workbench:<slug>"）或 yaml 内容。';
+        setError(msg);
+        throw new Error(msg);
+      }
+
+      const mergedParams: Record<string, unknown> = {
+        ...(opts.defaultParams ?? {}),
+        ...(params ?? {}),
+      };
+      const resolvedTabId = (override?.tabId ?? opts.tabId ?? '').trim();
+      const invokeArgs: Record<string, unknown> = {
+        ...(resolvedId ? { playbook_id: resolvedId } : {}),
+        ...(resolvedYaml ? { yaml: resolvedYaml } : {}),
+        ...(Object.keys(mergedParams).length > 0 ? { params: mergedParams } : {}),
+        ...(resolvedTabId ? { tab_id: resolvedTabId } : {}),
+      };
+
+      const startedAt = Date.now();
+      setRunning(true);
+      setError(null);
+      try {
+        const raw = await invokeWorkbenchBridge<SeedBrowserPlaybookRunResult>({
+          type: 'seed.invoke',
+          capability: 'browser',
+          method: 'run_playbook',
+          args: invokeArgs,
+        });
+        if (!raw || typeof raw !== 'object' || raw.ok !== true) {
+          const reason =
+            raw && typeof raw === 'object' && typeof raw.error === 'string' && raw.error.trim()
+              ? raw.error.trim()
+              : '代劳剧本执行未完成。';
+          throw new Error(reason);
+        }
+
+        const extracted = extractPlaybookTableOutput(
+          raw.outputs as Record<string, unknown> | undefined,
+          override?.outputKey ?? opts.outputKey,
+        );
+        const mappedRows = extracted.rawRows.map((rawRow, idx) => {
+          const renamed = applyColumnMap(rawRow, opts.columnMap);
+          return opts.mapRow ? opts.mapRow(renamed, idx) : (renamed as TRow);
+        });
+        const mappedColumns = opts.columnMap
+          ? extracted.columns.map((c) => opts.columnMap![c] ?? opts.columnMap![c.trim()] ?? c)
+          : extracted.columns;
+
+        let syncedCount = 0;
+        const targetCollection = opts.syncToCollection?.trim();
+        if (targetCollection && mappedRows.length > 0) {
+          await edge.upsertItems(
+            targetCollection,
+            mappedRows as Array<Record<string, unknown>>,
+            opts.upsertOn,
+          );
+          scheduleLocalInvalidation({ scope: 'collection', target: targetCollection });
+          syncedCount = mappedRows.length;
+        }
+
+        const ranAt = new Date().toISOString();
+        const result: BrowserPlaybookHookRunResult<TRow> = {
+          ok: true,
+          playbookId: raw.playbook_id || resolvedId,
+          playbookName: raw.playbook_name || resolvedId,
+          runMode: raw.run_mode === 'healed' ? 'healed' : 'deterministic',
+          outputKey: extracted.outputKey,
+          columns: mappedColumns,
+          rows: mappedRows,
+          rawRows: extracted.rawRows,
+          rowCount: mappedRows.length,
+          syncedCount,
+          outputs: raw.outputs ?? {},
+          downloads: Array.isArray(raw.downloads) ? raw.downloads : [],
+          finalUrl: raw.final_url ?? '',
+          finalTitle: raw.final_title ?? '',
+          durationMs: Math.max(0, Date.now() - startedAt),
+          ranAt,
+          raw,
+        };
+        setRows(mappedRows);
+        setColumns(mappedColumns);
+        setLastResult(result);
+        setLastRunAt(ranAt);
+        return result;
+      } catch (cause) {
+        const msg = cause instanceof Error ? cause.message : String(cause);
+        setError(msg);
+        throw cause instanceof Error ? cause : new Error(msg);
+      } finally {
+        setRunning(false);
+      }
+    },
+    [playbookId],
+  );
+
+  return useMemo(
+    () => ({
+      run,
+      running,
+      busy: running,
+      rows,
+      columns,
+      lastResult,
+      lastRunAt,
+      error,
+      reset,
+    }),
+    [run, running, rows, columns, lastResult, lastRunAt, error, reset],
+  );
 }
 
 export function useWorkbenchAI() {

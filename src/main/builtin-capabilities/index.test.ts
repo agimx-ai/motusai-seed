@@ -74,6 +74,7 @@ describe('builtin capabilities registry (files + terminal)', () => {
       'handover',
       'list_playbooks',
       'run_playbook',
+      'save_playbook',
       'propose_playbook_heal',
     ]);
     expect(browserCap?.methods.every((m) => m.annotations?.['browser.only'] === true)).toBe(true);

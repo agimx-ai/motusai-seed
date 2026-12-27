@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronRight,
   Paperclip,
   Square,
@@ -509,17 +510,153 @@ export function HomeComposerBeamPill({
   return <div className="flex w-full justify-center">{pillContent}</div>;
 }
 
-function AmbientPresenceLine({ note }: { note?: string }) {
+const QUIET_PROGRESS_TOOLS = new Set(['tool_search', 'get_current_time']);
+
+function formatElapsedClock(elapsedSec: number): string {
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = elapsedSec % 60;
+  return mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `${secs}s`;
+}
+
+function AmbientPresenceLine({
+  note,
+  steps = [],
+  startedAt,
+  browserSubstatus,
+}: {
+  note?: string;
+  steps?: PersonalToolStep[];
+  startedAt?: number;
+  browserSubstatus?: string;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!startedAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  const elapsedSec = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  const substantiveSteps = steps.filter((s) => !QUIET_PROGRESS_TOOLS.has(s.name));
+  const totalCount = substantiveSteps.length;
+  const doneCount = substantiveSteps.filter((s) => s.status !== 'running').length;
+  const runningSteps = substantiveSteps.filter((s) => s.status === 'running');
+
+  // Show sleek structured stage progress bar + step list once substantive tools start (never on silent tool_search warm-up alone)
+  const showStructuredProgress = totalCount > 0 && (totalCount >= 2 || elapsedSec >= 2 || Boolean(browserSubstatus));
+  const progressPct =
+    totalCount > 0
+      ? Math.max(
+          14,
+          Math.min(
+            92,
+            Math.round(((doneCount + runningSteps.length * 0.45) / Math.max(totalCount, 1)) * 100),
+          ),
+        )
+      : 18;
+
+  // Keep timeline compact: up to 4 most relevant recent substantive steps (active steps always visible)
+  const timelineSteps = (() => {
+    if (substantiveSteps.length <= 4) return substantiveSteps;
+    const recentDone = substantiveSteps
+      .filter((s) => s.status !== 'running')
+      .slice(-Math.max(1, 4 - runningSteps.length));
+    return [...recentDone, ...runningSteps].slice(-4);
+  })();
+
+  const activeHeadline =
+    note ||
+    (runningSteps.length > 1
+      ? `正在并行推进 ${runningSteps.length} 项查证…`
+      : runningSteps[0]
+        ? `正在${runningSteps[0].label}…`
+        : '稍等一下，我在帮你核对情况…');
+
   return (
     <div
       data-testid="home-ambient-presence"
-      className="flex items-start gap-2.5 py-0.5 text-[13.5px] leading-relaxed text-muted-foreground"
+      className="space-y-2 py-0.5 text-[13px] leading-relaxed text-muted-foreground"
     >
-      <span
-        aria-hidden="true"
-        className="mt-[8px] size-[6px] shrink-0 animate-pulse rounded-full bg-foreground/45"
-      />
-      <span className="min-w-0 flex-1">{note || '稍等一下，我在帮你核对情况…'}</span>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[13.5px]">
+          <span
+            aria-hidden="true"
+            className="mt-[8px] size-[6px] shrink-0 animate-pulse rounded-full bg-foreground/50"
+          />
+          <span className="min-w-0 flex-1 text-foreground/85">{activeHeadline}</span>
+        </div>
+        {(showStructuredProgress || elapsedSec >= 3) && (
+          <div className="mt-[2px] flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground/80">
+            {totalCount > 0 && (
+              <span data-testid="home-progress-count">
+                {doneCount}/{totalCount} 步
+              </span>
+            )}
+            {elapsedSec >= 1 && (
+              <span data-testid="home-progress-elapsed">{formatElapsedClock(elapsedSec)}</span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {showStructuredProgress && (
+        <div data-testid="home-research-progress" className="space-y-2 pl-[16px]">
+          <div
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPct}
+            className="h-[3px] w-full overflow-hidden rounded-full bg-muted/90 dark:bg-white/[0.08]"
+          >
+            <div
+              className="h-full rounded-full bg-foreground/55 transition-[width] duration-500 ease-out dark:bg-foreground/65"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+
+          <div className="space-y-1">
+            {timelineSteps.map((step) => {
+              const subDetail =
+                step.status === 'running' && step.name === 'browser_task' && browserSubstatus
+                  ? browserSubstatus
+                  : step.detail;
+              return (
+                <div
+                  key={step.id}
+                  className={`flex items-center gap-2 text-[12px] leading-snug ${
+                    step.status === 'running'
+                      ? 'text-foreground/85'
+                      : step.status === 'error'
+                        ? 'text-amber-600/90 dark:text-amber-400/90'
+                        : 'text-muted-foreground/75'
+                  }`}
+                >
+                  {step.status === 'done' ? (
+                    <Check size={11.5} strokeWidth={2.4} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : step.status === 'error' ? (
+                    <span className="size-[5px] shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+                  ) : (
+                    <span
+                      className="size-[5px] shrink-0 animate-pulse rounded-full bg-foreground/60"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="shrink-0 font-medium">{step.label}</span>
+                  {subDetail && (
+                    <span className="min-w-0 truncate text-[11.5px] text-muted-foreground/75">
+                      {subDetail}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -813,7 +950,12 @@ export function HomeInlineReplyCard({
                   </MarkdownContent>
                 </div>
               ) : running && !latest.error && !awaitingUserAction ? (
-                <AmbientPresenceLine note={latest.liveNote} />
+                <AmbientPresenceLine
+                  note={latest.liveNote}
+                  steps={latest.steps}
+                  startedAt={latest.startedAt}
+                  browserSubstatus={latest.browserSubstatus}
+                />
               ) : null}
 
               {latest.error && (

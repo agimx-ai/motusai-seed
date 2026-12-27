@@ -2650,6 +2650,82 @@ export class BuiltinAgentSessionEngine {
     let dynamicDescriptors: DynamicAgentToolDescriptor[] = [];
     let addedDynamicToolNames: Set<string> | undefined;
     const referencedWorkbenches = input.referencedWorkbenches ? [...input.referencedWorkbenches] : [];
+    const buildWorkbenchPlaybooksLoader = (targetAppId?: string | null) => {
+      if (!this.invokeWorkbench) return undefined;
+      const invokeWb = this.invokeWorkbench;
+      const loadForApp = async (
+        appId: string,
+        workbenchName?: string,
+      ): Promise<import('./browser-subagent.mjs').WorkbenchBundledPlaybookFile[]> => {
+        try {
+          const inspectRes = (await invokeWb({
+            type: 'app.inspect',
+            appId,
+            files: [],
+            includeCatalog: false,
+            includeUiCatalog: false,
+          })) as { app?: { fileList?: string[]; name?: string } | null };
+          const resolvedName = workbenchName || inspectRes?.app?.name || appId;
+          const playbookPaths = (inspectRes?.app?.fileList ?? []).filter((rel) =>
+            /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i.test(rel),
+          );
+          if (playbookPaths.length === 0) return [];
+          const loaded = await Promise.all(
+            playbookPaths.slice(0, 20).map(async (rel) => {
+              try {
+                const fileRes = (await invokeWb({
+                  type: 'app.read_file',
+                  appId,
+                  path: rel,
+                  source: 'auto',
+                  startLine: 1,
+                  endLine: 600,
+                })) as { content?: string; lines?: string[] };
+                const yaml = Array.isArray(fileRes?.lines)
+                  ? fileRes.lines.join('\n')
+                  : typeof fileRes?.content === 'string'
+                    ? fileRes.content
+                    : '';
+                if (!yaml.trim()) return null;
+                const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
+                return { slug, path: rel, yaml, appId, workbenchName: resolvedName };
+              } catch {
+                return null;
+              }
+            }),
+          );
+          return loaded.filter(
+            (item): item is NonNullable<typeof item> => item !== null,
+          );
+        } catch {
+          return [];
+        }
+      };
+
+      if (targetAppId) {
+        return () => loadForApp(targetAppId);
+      }
+
+      // Cross-workbench loader for Home (`personal`) & Delegate (`browser-work`):
+      // discovers `playbooks/*.yaml` across all workbenches in the active org scope.
+      return async (): Promise<import('./browser-subagent.mjs').WorkbenchBundledPlaybookFile[]> => {
+        try {
+          const snap = (await invokeWb({ type: 'snapshot' })) as {
+            manifest?: { apps?: Array<{ id?: string; name?: string }> };
+            apps?: Array<{ id?: string; name?: string }>;
+          } | null;
+          const apps = (snap?.manifest?.apps ?? snap?.apps ?? [])
+            .filter((item): item is { id: string; name?: string } => typeof item?.id === 'string' && Boolean(item.id.trim()))
+            .slice(0, 32);
+          if (apps.length === 0) return [];
+          const perApp = await Promise.all(apps.map((app) => loadForApp(app.id, app.name)));
+          return perApp.flat().slice(0, 48);
+        } catch {
+          return [];
+        }
+      };
+    };
+
     if (input.profile === 'workbench-build' && this.invokeWorkbench) {
       const targetAppId = extractWorkbenchAppId(record.context_id);
       customTools = buildWorkbenchBuildTools(this.invokeWorkbench, {
@@ -2775,7 +2851,9 @@ export class BuiltinAgentSessionEngine {
             addedDynamicToolNames.add(tool.name);
           }
         }
-        // Enable Home Personal Agent (`personal`) to run background web tasks & saved playbooks seamlessly via the built-in Delegate browser.
+        // Enable Home Personal Agent (`personal`) to run background web tasks, save 0-Token playbooks,
+        // and execute both personal & cross-workbench bundled (`workbench:<slug>`) playbooks seamlessly.
+        const loadAllWorkbenchPlaybooks = buildWorkbenchPlaybooksLoader(null);
         const personalBrowserOptions = {
           cwd,
           dataPath: this.dataPath,
@@ -2788,6 +2866,7 @@ export class BuiltinAgentSessionEngine {
           sessionId: input.session_id,
           invokeDynamicTool: this.invokeDynamicTool,
           ...(personalDynamicBuildOptions.approve ? { approve: personalDynamicBuildOptions.approve } : {}),
+          ...(loadAllWorkbenchPlaybooks ? { loadWorkbenchPlaybooks: loadAllWorkbenchPlaybooks } : {}),
           onProgress: (ev: import('./browser-subagent.mts').BrowserSubagentProgressEvent) => {
             if (!approvalSlot) return;
             this.pushRunEvent(approvalSlot, 'browser_subagent.progress', ev);
@@ -2805,6 +2884,7 @@ export class BuiltinAgentSessionEngine {
         }
       }
     } else if (input.profile === 'browser-work' && this.invokeDynamicTool) {
+      const loadAllWorkbenchPlaybooks = buildWorkbenchPlaybooksLoader(null);
       const browserWorkOptions = {
         cwd,
         dataPath: this.dataPath,
@@ -2818,6 +2898,7 @@ export class BuiltinAgentSessionEngine {
         sessionId: input.session_id,
         invokeDynamicTool: this.invokeDynamicTool,
         ...(approveDynamicTool ? { approve: approveDynamicTool } : {}),
+        ...(loadAllWorkbenchPlaybooks ? { loadWorkbenchPlaybooks: loadAllWorkbenchPlaybooks } : {}),
         onProgress: (ev: import('./browser-subagent.mts').BrowserSubagentProgressEvent) => {
           if (!approvalSlot) return;
           this.pushRunEvent(approvalSlot, 'browser_subagent.progress', ev);
@@ -2853,50 +2934,6 @@ export class BuiltinAgentSessionEngine {
       dynamicDescriptors = await this.listDynamicTools();
       customTools = buildSeedAgentTools(dynamicDescriptors, effectiveToolPolicy, this.invokeDynamicTool, toolBuildOptions);
     }
-
-    const buildWorkbenchPlaybooksLoader = (targetAppId?: string | null) => {
-      if (!this.invokeWorkbench || !targetAppId) return undefined;
-      const invokeWb = this.invokeWorkbench;
-      return async (): Promise<import('./browser-subagent.mjs').WorkbenchBundledPlaybookFile[]> => {
-        try {
-          const inspectRes = (await invokeWb({
-            type: 'app.inspect',
-            appId: targetAppId,
-            files: [],
-            includeCatalog: false,
-            includeUiCatalog: false,
-          })) as { app?: { fileList?: string[] } | null };
-          const playbookPaths = (inspectRes?.app?.fileList ?? []).filter((rel) =>
-            /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i.test(rel),
-          );
-          if (playbookPaths.length === 0) return [];
-          const loaded = await Promise.all(
-            playbookPaths.slice(0, 20).map(async (rel) => {
-              try {
-                const fileRes = (await invokeWb({
-                  type: 'app.read_file',
-                  appId: targetAppId,
-                  path: rel,
-                  source: 'auto',
-                  maxLines: 600,
-                })) as { content?: string };
-                const yaml = typeof fileRes?.content === 'string' ? fileRes.content : '';
-                if (!yaml.trim()) return null;
-                const slug = rel.replace(/^playbooks\//i, '').replace(/\.ya?ml$/i, '');
-                return { slug, path: rel, yaml };
-              } catch {
-                return null;
-              }
-            }),
-          );
-          return loaded.filter(
-            (item): item is import('./browser-subagent.mjs').WorkbenchBundledPlaybookFile => Boolean(item),
-          );
-        } catch {
-          return [];
-        }
-      };
-    };
 
     if (
       input.profile === 'workbench-build' &&

@@ -318,6 +318,39 @@ export const builtinBrowserCapability: CapabilityDefinition = {
       },
     },
     {
+      name: 'save_playbook',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.save_playbook.display_name',
+      descriptionKey: 'capabilities.browser.methods.save_playbook.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'write',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          yaml: {
+            type: 'string',
+            description:
+              'Validated Delegate Playbook YAML content (no plaintext passwords or cookies; HTTP/HTTPS URLs only) to persist in the user personal playbook library.',
+          },
+          id: {
+            type: 'string',
+            description: 'Optional existing playbook ID to update in place.',
+          },
+        },
+        required: ['yaml'],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          playbook: { type: 'object', additionalProperties: true },
+          yaml: { type: 'string' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
       name: 'propose_playbook_heal',
       annotations: { 'browser.only': true },
       displayNameKey: 'capabilities.browser.methods.propose_playbook_heal.display_name',
@@ -392,6 +425,11 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
             description:
               'Run a saved local YAML playbook (playbook_id) or an inline plugin/workbench YAML playbook (yaml) deterministically along the fast CDP lane and return structured outputs or downloads.',
           },
+          save_playbook: {
+            display_name: 'Save browser playbook',
+            description:
+              'Validate and persist a sanitized YAML browser automation playbook into the user personal Delegate playbook library.',
+          },
           propose_playbook_heal: {
             display_name: 'Propose playbook locator update',
             description: 'Surface a one-click prompt to save healed element locators back into a saved YAML playbook.',
@@ -445,6 +483,11 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
             display_name: '运行代劳剧本',
             description:
               '按确定性快车道高速回放已保存的 YAML 代劳剧本（playbook_id），或直接执行插件/工作台自带的标准 YAML 剧本（yaml），并返回采集的表格、文件或执行结果。',
+          },
+          save_playbook: {
+            display_name: '保存代劳剧本',
+            description:
+              '校验并保存脱敏后的标准 YAML 自动化剧本到用户本机个人「代劳」剧本库，供随时零 Token 复用。',
           },
           propose_playbook_heal: {
             display_name: '建议更新剧本定位',
