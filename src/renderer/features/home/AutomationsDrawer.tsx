@@ -1,7 +1,8 @@
-import { Clock3, Moon, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
+import { Clock3, Globe, Moon, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
 import {
+  Checkbox,
   DatePicker,
   Select,
   SelectContent,
@@ -11,7 +12,10 @@ import {
   TimePicker,
 } from '@motus-ai/seed-sdk/react';
 import type {
+  HomeAutomationPlaybookOption,
+  HomeAutomationWorkbenchOption,
   PersonalAutomationKind,
+  PersonalAutomationPlaybookConfig,
   PersonalAutomationRun,
   PersonalAutomationTask,
   PersonalProactivePolicyPatch,
@@ -242,6 +246,8 @@ export function AutomationsDrawer({
 }) {
   const [tasks, setTasks] = useState<PersonalAutomationTask[]>([]);
   const [runs, setRuns] = useState<PersonalAutomationRun[]>([]);
+  const [availablePlaybooks, setAvailablePlaybooks] = useState<HomeAutomationPlaybookOption[]>([]);
+  const [availableWorkbenches, setAvailableWorkbenches] = useState<HomeAutomationWorkbenchOption[]>([]);
   const [proactive, setProactive] = useState<PersonalProactiveStateSnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<'tasks' | 'rhythm'>('tasks');
   const [loading, setLoading] = useState(false);
@@ -251,10 +257,27 @@ export function AutomationsDrawer({
   // Create / Edit state
   const [showForm, setShowForm] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editingHadPlaybookConfig, setEditingHadPlaybookConfig] = useState(false);
+  const [taskMode, setTaskMode] = useState<'prompt' | 'playbook'>('prompt');
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState('');
+  const [playbookParams, setPlaybookParams] = useState<Record<string, string>>({});
+  const [targetWorkbenchId, setTargetWorkbenchId] = useState('');
+  const [targetCollection, setTargetCollection] = useState('');
+  const [notifyWorkbenchBadge, setNotifyWorkbenchBadge] = useState(true);
+  const [reportMode, setReportMode] = useState<'on_change' | 'always'>('on_change');
   const [schedule, setSchedule] = useState<ScheduleDraft>(createDefaultDraft);
   const [saving, setSaving] = useState(false);
+
+  const selectedPlaybookOption = useMemo(
+    () => availablePlaybooks.find((pb) => pb.id === selectedPlaybookId) ?? null,
+    [availablePlaybooks, selectedPlaybookId],
+  );
+  const selectedWorkbenchOption = useMemo(
+    () => availableWorkbenches.find((wb) => wb.id === targetWorkbenchId) ?? null,
+    [availableWorkbenches, targetWorkbenchId],
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -265,6 +288,12 @@ export function AutomationsDrawer({
       ]);
       setTasks(res.tasks);
       setRuns(res.runs);
+      if (Array.isArray(res.available_playbooks)) {
+        setAvailablePlaybooks(res.available_playbooks);
+      }
+      if (Array.isArray(res.available_workbenches)) {
+        setAvailableWorkbenches(res.available_workbenches);
+      }
       if (proactiveSnap) setProactive(proactiveSnap);
     } catch {
       // Keep last good state
@@ -313,15 +342,31 @@ export function AutomationsDrawer({
   const closeForm = () => {
     setShowForm(false);
     setEditingTaskId(null);
+    setEditingHadPlaybookConfig(false);
+    setTaskMode('prompt');
     setTitle('');
     setPrompt('');
+    setSelectedPlaybookId('');
+    setPlaybookParams({});
+    setTargetWorkbenchId('');
+    setTargetCollection('');
+    setNotifyWorkbenchBadge(true);
+    setReportMode('on_change');
     setSchedule(createDefaultDraft());
   };
 
   const openCreateForm = () => {
     setEditingTaskId(null);
+    setEditingHadPlaybookConfig(false);
+    setTaskMode('prompt');
     setTitle('');
     setPrompt('');
+    setSelectedPlaybookId(availablePlaybooks[0]?.id ?? '');
+    setPlaybookParams({});
+    setTargetWorkbenchId('');
+    setTargetCollection('');
+    setNotifyWorkbenchBadge(true);
+    setReportMode('on_change');
     setSchedule(createDefaultDraft());
     setActiveTab('tasks');
     setShowForm(true);
@@ -329,8 +374,29 @@ export function AutomationsDrawer({
 
   const openEditForm = (task: PersonalAutomationTask) => {
     setEditingTaskId(task.id);
+    setEditingHadPlaybookConfig(Boolean(task.playbook_config?.playbook_id));
     setTitle(task.title);
     setPrompt(task.prompt);
+    if (task.playbook_config?.playbook_id) {
+      setTaskMode('playbook');
+      setSelectedPlaybookId(task.playbook_config.playbook_id);
+      const rawParams = task.playbook_config.params ?? {};
+      setPlaybookParams(
+        Object.fromEntries(Object.entries(rawParams).map(([k, v]) => [k, String(v ?? '')])),
+      );
+      setTargetWorkbenchId(task.playbook_config.target_workbench_id ?? '');
+      setTargetCollection(task.playbook_config.target_collection ?? '');
+      setNotifyWorkbenchBadge(task.playbook_config.notify_workbench_badge !== false);
+      setReportMode(task.playbook_config.report_mode === 'always' ? 'always' : 'on_change');
+    } else {
+      setTaskMode('prompt');
+      setSelectedPlaybookId(availablePlaybooks[0]?.id ?? '');
+      setPlaybookParams({});
+      setTargetWorkbenchId('');
+      setTargetCollection('');
+      setNotifyWorkbenchBadge(true);
+      setReportMode('on_change');
+    }
     setSchedule(parseTaskToScheduleDraft(task));
     setActiveTab('tasks');
     setShowForm(true);
@@ -338,28 +404,56 @@ export function AutomationsDrawer({
 
   const handleSubmitForm = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim() || !prompt.trim()) return;
+    if (!title.trim()) return;
+    if (taskMode === 'prompt' && !prompt.trim()) return;
+    if (taskMode === 'playbook' && !selectedPlaybookId.trim()) return;
     setSaving(true);
     try {
       const payload = buildSchedulePayload(schedule);
+      const cleanParams = Object.fromEntries(
+        Object.entries(playbookParams)
+          .map(([k, v]) => [k, v.trim()])
+          .filter(([, v]) => v.length > 0),
+      );
+      const playbookConfig: PersonalAutomationPlaybookConfig | null =
+        taskMode === 'playbook'
+          ? {
+              playbook_id: selectedPlaybookId.trim(),
+              ...(selectedPlaybookOption?.name ? { playbook_name: selectedPlaybookOption.name } : {}),
+              ...(Object.keys(cleanParams).length > 0 ? { params: cleanParams } : {}),
+              ...(targetWorkbenchId.trim() ? { target_workbench_id: targetWorkbenchId.trim() } : {}),
+              ...(selectedWorkbenchOption?.name
+                ? { target_workbench_name: selectedWorkbenchOption.name }
+                : {}),
+              ...(targetWorkbenchId.trim() && targetCollection.trim()
+                ? { target_collection: targetCollection.trim() }
+                : {}),
+              notify_workbench_badge: notifyWorkbenchBadge,
+              report_mode: reportMode,
+            }
+          : null;
       if (editingTaskId) {
         await window.motusSeed.homeAutomationsUpdate(editingTaskId, {
           title: title.trim(),
-          prompt: prompt.trim(),
+          prompt: taskMode === 'prompt' ? prompt.trim() : '',
           kind: payload.kind,
           cron_expr: payload.cron_expr,
           run_at: payload.run_at,
+          ...(playbookConfig !== null || editingHadPlaybookConfig
+            ? { playbook_config: playbookConfig }
+            : {}),
         });
         toast.success('已更新定时任务');
       } else {
         await window.motusSeed.homeAutomationsCreate({
           title: title.trim(),
-          prompt: prompt.trim(),
+          ...(taskMode === 'prompt' ? { prompt: prompt.trim() } : {}),
           kind: payload.kind,
           cron_expr: payload.cron_expr,
           run_at: payload.run_at,
+          ...(playbookConfig ? { playbook_config: playbookConfig } : {}),
         });
-        toast.success('已创建个人定时任务');
+        toast.success(taskMode === 'playbook' ? '已创建 0 Token 代劳定时巡检' : '已创建个人定时任务');
       }
       closeForm();
       await loadData();
@@ -785,6 +879,35 @@ export function AutomationsDrawer({
                   <span className="text-[12px] font-semibold text-foreground">
                     {editingTaskId ? '修改任务' : '新建提醒或巡检'}
                   </span>
+                  <div className="inline-flex rounded-lg bg-black/[0.045] p-0.5 text-[11px] dark:bg-white/[0.07]">
+                    <button
+                      type="button"
+                      onClick={() => setTaskMode('prompt')}
+                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        taskMode === 'prompt'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      AI 巡检
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTaskMode('playbook');
+                        if (!selectedPlaybookId && availablePlaybooks[0]) {
+                          setSelectedPlaybookId(availablePlaybooks[0].id);
+                        }
+                      }}
+                      className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                        taskMode === 'playbook'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      代劳剧本 · 0 Token
+                    </button>
+                  </div>
                 </div>
 
                 <input
@@ -935,15 +1058,184 @@ export function AutomationsDrawer({
                   </div>
                 )}
 
-                <textarea
-                  rows={3}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onKeyDown={handleFormKeyDown}
-                  placeholder="到点让小黑做什么？例如：帮我查一下延期订单，有异常就提醒我，没事保持安静"
-                  className="w-full resize-none rounded-lg border border-black/[0.08] bg-white/85 px-2.5 py-1.5 text-[12px] leading-relaxed text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
-                  required
-                />
+                {taskMode === 'playbook' ? (
+                  <div className="space-y-2 rounded-lg bg-black/[0.025] p-2.5 dark:bg-white/[0.04]">
+                    {availablePlaybooks.length === 0 ? (
+                      <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
+                        暂无可用代劳剧本。请先前往「代劳」使用「带我做一遍」或让小黑自主探索后「一键存为 0 Token 剧本」。
+                      </p>
+                    ) : (
+                      <>
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-medium text-muted-foreground">选择代劳剧本</span>
+                          <Select
+                            value={selectedPlaybookId}
+                            onValueChange={(nextId) => {
+                              setSelectedPlaybookId(nextId);
+                              const chosen = availablePlaybooks.find((pb) => pb.id === nextId);
+                              if (chosen) {
+                                if (!title.trim()) {
+                                  setTitle(`定时巡检 · ${chosen.name}`);
+                                }
+                                const defaults: Record<string, string> = {};
+                                for (const inp of chosen.inputs ?? []) {
+                                  defaults[inp.key] = inp.default ?? '';
+                                }
+                                setPlaybookParams(defaults);
+                              }
+                            }}
+                          >
+                            <SelectTrigger size="xs" aria-label="选择代劳剧本" className={`w-full ${SCHEDULE_FIELD_CLASS}`}>
+                              <SelectValue placeholder="选择一个 0 Token 代劳剧本" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availablePlaybooks.map((pb) => (
+                                <SelectItem key={pb.id} value={pb.id} className="min-h-7 py-1 text-xs">
+                                  {pb.name}
+                                  {pb.source === 'workbench' && pb.workbench_name ? `（${pb.workbench_name}）` : ''}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        {selectedPlaybookOption?.inputs && selectedPlaybookOption.inputs.length > 0 && (
+                          <div className="space-y-1.5">
+                            {selectedPlaybookOption.inputs.map((inp) => (
+                              <label key={inp.key} className="flex flex-col gap-0.5">
+                                <span className="text-[10.5px] text-muted-foreground">{inp.label}</span>
+                                <input
+                                  type="text"
+                                  value={playbookParams[inp.key] ?? ''}
+                                  placeholder={inp.default || `输入 ${inp.label}`}
+                                  onChange={(e) =>
+                                    setPlaybookParams((prev) => ({ ...prev, [inp.key]: e.target.value }))
+                                  }
+                                  className="w-full rounded-md border border-black/[0.08] bg-white/85 px-2 py-1 text-[11.5px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        )}
+
+                        {availableWorkbenches.length > 0 && (
+                          <div className="space-y-1.5 pt-0.5">
+                            <span className="text-[11px] font-medium text-muted-foreground">
+                              同步写入工作台（可选）
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Select
+                                value={targetWorkbenchId || '__none__'}
+                                onValueChange={(nextWbId) => {
+                                  const clean = nextWbId === '__none__' ? '' : nextWbId;
+                                  setTargetWorkbenchId(clean);
+                                  const wb = availableWorkbenches.find((item) => item.id === clean);
+                                  setTargetCollection(wb?.collections[0] ?? '');
+                                }}
+                              >
+                                <SelectTrigger
+                                  size="xs"
+                                  aria-label="目标工作台"
+                                  className={`min-w-0 flex-1 ${SCHEDULE_FIELD_CLASS}`}
+                                >
+                                  <SelectValue placeholder="仅首页简报，不写工作台" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="__none__" className="min-h-7 py-1 text-xs">
+                                    仅首页简报
+                                  </SelectItem>
+                                  {availableWorkbenches.map((wb) => (
+                                    <SelectItem key={wb.id} value={wb.id} className="min-h-7 py-1 text-xs">
+                                      {wb.name}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              {targetWorkbenchId && selectedWorkbenchOption && (
+                                selectedWorkbenchOption.collections.length > 0 ? (
+                                  <Select
+                                    value={targetCollection || '__none__'}
+                                    onValueChange={(nextCol) =>
+                                      setTargetCollection(nextCol === '__none__' ? '' : nextCol)
+                                    }
+                                  >
+                                    <SelectTrigger
+                                      size="xs"
+                                      aria-label="目标数据表"
+                                      className={`w-[126px] shrink-0 ${SCHEDULE_FIELD_CLASS}`}
+                                    >
+                                      <SelectValue placeholder="选择数据表" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="__none__" className="min-h-7 py-1 text-xs">
+                                        不写入数据表
+                                      </SelectItem>
+                                      {selectedWorkbenchOption.collections.map((col) => (
+                                        <SelectItem key={col} value={col} className="min-h-7 py-1 text-xs">
+                                          {col}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={targetCollection}
+                                    onChange={(e) => setTargetCollection(e.target.value)}
+                                    placeholder="数据表名（选填）"
+                                    className="w-[126px] shrink-0 rounded-lg border border-black/[0.08] bg-white/85 px-2 py-1 text-[11.5px] text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                                  />
+                                )
+                              )}
+                            </div>
+                            {targetWorkbenchId && (
+                              <Checkbox
+                                checked={notifyWorkbenchBadge}
+                                onCheckedChange={(checked) => setNotifyWorkbenchBadge(Boolean(checked))}
+                                label="抓到更新或异常时自动点亮工作台红点"
+                              />
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                          <span className="text-muted-foreground">首页简报策略</span>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                { id: 'on_change', label: '有变化才提醒' },
+                                { id: 'always', label: '每次简报' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setReportMode(opt.id)}
+                                className={`rounded-md px-2 py-0.5 text-[10.5px] transition-colors ${
+                                  reportMode === opt.id
+                                    ? 'bg-foreground text-background'
+                                    : 'bg-black/[0.05] text-muted-foreground hover:text-foreground dark:bg-white/[0.08]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <textarea
+                    rows={3}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    onKeyDown={handleFormKeyDown}
+                    placeholder="到点让小黑做什么？例如：帮我查一下延期订单，有异常就提醒我，没事保持安静"
+                    className="w-full resize-none rounded-lg border border-black/[0.08] bg-white/85 px-2.5 py-1.5 text-[12px] leading-relaxed text-foreground outline-none focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                    required
+                  />
+                )}
 
                 <div className="flex justify-end gap-1.5">
                   <button
@@ -955,7 +1247,11 @@ export function AutomationsDrawer({
                   </button>
                   <button
                     type="submit"
-                    disabled={saving || !title.trim() || !prompt.trim()}
+                    disabled={
+                      saving ||
+                      !title.trim() ||
+                      (taskMode === 'prompt' ? !prompt.trim() : !selectedPlaybookId.trim())
+                    }
                     className="h-7 rounded-lg bg-foreground px-3 text-[11.5px] font-medium text-background hover:opacity-90 disabled:opacity-40"
                   >
                     {saving ? '保存中…' : editingTaskId ? '保存修改' : '保存任务'}
@@ -996,6 +1292,12 @@ export function AutomationsDrawer({
                           <span className="rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground dark:bg-white/[0.09]">
                             {scheduleText}
                           </span>
+                          {task.playbook_config?.playbook_id && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                              <Globe size={9.5} />
+                              <span>0 Token 剧本</span>
+                            </span>
+                          )}
                           {pill && (
                             <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${pill.cls}`}>
                               {pill.text}

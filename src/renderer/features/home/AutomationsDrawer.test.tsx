@@ -342,4 +342,97 @@ describe('AutomationsDrawer UI', () => {
     expect(container.querySelector('input[type="time"]')).toBeNull();
     expect(container.querySelector('input[type="datetime-local"]')).toBeNull();
   });
+
+  it('creates a 0-Token Delegate Playbook scheduled patrol with workbench target and renders badge (M-4)', async () => {
+    (window as unknown as { motusSeed: Record<string, unknown> }).motusSeed = {
+      homeAutomationsList: vi.fn(async () => ({
+        tasks: [
+          {
+            id: 'pb-task-1',
+            title: 'AFU 发货 0-Token 巡检',
+            prompt: '运行代劳剧本后台巡检',
+            kind: 'cron',
+            cron_expr: '0 9 * * 1-5',
+            run_at: null,
+            enabled: true,
+            playbook_config: {
+              playbook_id: 'pb_afu_1',
+              playbook_name: 'AFU 发货单采集',
+              target_workbench_id: 'afu-wb',
+              target_workbench_name: 'AFU 发货速览',
+              target_collection: 'shipments',
+              notify_workbench_badge: true,
+              report_mode: 'on_change',
+            },
+            last_run_at: null,
+            last_status: 'idle',
+            last_summary: null,
+            last_error: null,
+            next_run_at: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+        ],
+        runs: [],
+        available_playbooks: [
+          {
+            id: 'pb_afu_1',
+            name: 'AFU 发货单采集',
+            source: 'personal',
+            site_origin: 'http://192.168.2.58:18292',
+          },
+        ],
+        available_workbenches: [
+          {
+            id: 'afu-wb',
+            name: 'AFU 发货速览',
+            collections: ['shipments'],
+          },
+        ],
+      })),
+      homeProactiveState: vi.fn(async () => baseProactive),
+      homeAutomationsCreate: createMock,
+      homeAutomationsUpdate: updateMock,
+      homeAutomationsDelete: vi.fn(async () => ({ ok: true })),
+      homeAutomationsRunNow: vi.fn(async () => ({ status: 'ok' })),
+      homeProactiveUpdatePolicy: updatePolicyMock,
+      subscribe: vi.fn(() => () => {}),
+    };
+
+    render(<AutomationsDrawer open onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('AFU 发货 0-Token 巡检')).toBeTruthy();
+      expect(screen.getByText('0 Token 剧本')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText('新建'));
+    fireEvent.click(screen.getByRole('button', { name: '代劳剧本 · 0 Token' }));
+
+    fireEvent.change(screen.getByPlaceholderText(/任务名称/), {
+      target: { value: '每日同步 AFU 发货' },
+    });
+    fireEvent.click(screen.getByLabelText('目标工作台'));
+    fireEvent.click(await screen.findByRole('option', { name: 'AFU 发货速览' }));
+    fireEvent.click(screen.getByText('保存任务'));
+
+    await waitFor(() => {
+      expect(createMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '每日同步 AFU 发货',
+          kind: 'cron',
+          cron_expr: '0 9 * * 1-5',
+          playbook_config: expect.objectContaining({
+            playbook_id: 'pb_afu_1',
+            playbook_name: 'AFU 发货单采集',
+            target_workbench_id: 'afu-wb',
+            target_workbench_name: 'AFU 发货速览',
+            target_collection: 'shipments',
+            notify_workbench_badge: true,
+            report_mode: 'on_change',
+          }),
+        }),
+      );
+    });
+  });
 });

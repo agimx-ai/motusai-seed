@@ -146,7 +146,9 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
         browserWorkSyncComposerBounds: vi.fn(async () => undefined),
         browserWorkFocusOverlay: vi.fn(async () => undefined),
         browserWorkRecordingCancel: cancelRecordingMock,
+        browserWorkPlaybookOpenDraft: vi.fn(async () => ({})),
         browserWorkPlaybookSave: savePlaybookMock,
+        browserWorkPlaybookRun: vi.fn(async () => ({ ok: true })),
         browserWorkPlaybookHealApply: healApplyMock,
         browserWorkPlaybookHealDismiss: healDismissMock,
       },
@@ -342,5 +344,149 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
     expect(container.querySelector('[data-composer-layout]')?.getAttribute('data-composer-layout')).toBe('inline');
     expect(textarea.style.height).toBe('32px');
     expect(textarea.style.overflowY).toBe('hidden');
+  });
+
+  it('shows one-click "一键存为 0 Token 剧本" action after AI exploration succeeds and flips to saved replay state (A-3)', async () => {
+    const openDraftMock = window.motusSeed.browserWorkPlaybookOpenDraft as ReturnType<typeof vi.fn>;
+    const draftPlaybook = {
+      version: 1 as const,
+      id: 'pb_exp_afu01',
+      name: '工厂成品库存 · 采集数据',
+      description: '由小黑自主探索提炼：在 192.168.2.58 上自动完成 4 步操作（0 Token 复用）',
+      site_origin: 'http://192.168.2.58:18292',
+      start_url: 'http://192.168.2.58:18292/workbench',
+      risk_level: 'read' as const,
+      inputs: [],
+      outputs: [{ key: 'extracted_table', kind: 'table' as const, label: '抓取的网页表格' }],
+      steps: [
+        { id: 's1', action: 'navigate' as const, url: 'http://192.168.2.58:18292/workbench', intent: '打开 AFU' },
+        { id: 's2', action: 'click' as const, locator: { role: 'menuitem', name: '工厂成品库存' }, intent: '点击菜单' },
+        { id: 's3', action: 'wait_for' as const, wait_for_selector: 'table', intent: '等待表格' },
+        { id: 's4', action: 'extract' as const, extract_mode: 'table' as const, extract_key: 'extracted_table', intent: '提取表格' },
+      ],
+      created_at: '2026-12-27T00:00:00Z',
+      updated_at: '2026-12-27T00:00:00Z',
+    };
+    const draftYaml = 'version: 1\nname: 工厂成品库存 · 采集数据\n';
+
+    (window.motusSeed.browserWorkGetState as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      makeState({
+        mode: 'idle',
+        composer: {
+          visible: true,
+          expanded: true,
+          activeSessionId: 'sess-exp-1',
+          activeRunId: null,
+          modelId: '',
+          thinkingLevel: '',
+          approvalMode: '',
+        },
+      }),
+    );
+    (window.motusSeed as Record<string, unknown>).browserWorkAgentGetSession = vi.fn(async () => ({
+      session_id: 'sess-exp-1',
+      title: '探索 AFU 库存',
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: '帮我打开工厂成品库存并读取前 3 条',
+          created_at: '2026-12-27T00:00:00Z',
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '',
+          tool_calls: [
+            {
+              id: 'tc-browser-task-1',
+              name: 'browser_task',
+              input: { goal: '打开工厂成品库存并读取前 3 条' },
+            },
+          ],
+          created_at: '2026-12-27T00:00:02Z',
+        },
+        {
+          id: 't1',
+          role: 'tool',
+          tool_call_id: 'tc-browser-task-1',
+          tool_name: 'browser_task',
+          text: '[subagent_id=bsub_1 | model=gpt-6-luna | steps=3]\n已读取最新 3 条工厂成品库存记录。',
+          tool_details: {
+            subagent_id: 'bsub_1',
+            step_count: 3,
+            exploration_playbook_draft: {
+              playbook: draftPlaybook,
+              yaml: draftYaml,
+              step_count: 4,
+              source_goal: '打开工厂成品库存并读取前 3 条',
+            },
+          },
+          tool_is_error: false,
+          created_at: '2026-12-27T00:00:04Z',
+        },
+        {
+          id: 'a2',
+          role: 'assistant',
+          text: '已读取到最新 3 条工厂成品库存记录。',
+          created_at: '2026-12-27T00:00:05Z',
+        },
+      ],
+    }));
+
+    render(
+      <SeedI18nProvider>
+        <TooltipProvider>
+          <BrowserComposerOverlay />
+        </TooltipProvider>
+      </SeedI18nProvider>,
+    );
+
+    const saveBtn = await screen.findByTestId('browser-save-exploration-playbook');
+    expect(saveBtn.textContent).toContain('一键存为 0 Token 剧本');
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(openDraftMock).toHaveBeenCalledWith({
+        playbook: draftPlaybook,
+        yaml: draftYaml,
+      });
+    });
+
+    // Once saved in playbooks state, strip upgrades cleanly to saved state + "立即回放"
+    for (const cb of listeners) {
+      cb({
+        type: 'browser_work.changed',
+        state: makeState({
+          mode: 'idle',
+          composer: {
+            visible: true,
+            expanded: true,
+            activeSessionId: 'sess-exp-1',
+            activeRunId: null,
+            modelId: '',
+            thinkingLevel: '',
+            approvalMode: '',
+          },
+          playbooks: [
+            {
+              id: 'pb_exp_afu01',
+              name: '工厂成品库存 · 采集数据',
+              description: draftPlaybook.description,
+              site_origin: draftPlaybook.site_origin,
+              start_url: draftPlaybook.start_url,
+              risk_level: 'read',
+              inputs: [],
+              outputs: draftPlaybook.outputs,
+              step_count: 4,
+              updated_at: '2026-12-27T00:00:10Z',
+            },
+          ],
+        }),
+      });
+    }
+
+    await screen.findByText(/已存为 0 Token 剧本/);
+    expect(screen.getByRole('button', { name: '立即回放' })).toBeTruthy();
   });
 });

@@ -402,16 +402,54 @@ export function buildPersonalAgentTools(
       name: 'personal_create_automation',
       label: '创建个人定时任务或提醒',
       description:
-        '为用户创建一个持久化定时任务（周期 cron、一次性提醒 once、或低功耗主动心跳巡检 heartbeat）。创建相对时间任务前必须先调用 get_current_time 获取准确当前时间。',
+        '为用户创建一个持久化定时任务（周期 cron、一次性提醒 once、或低功耗主动心跳巡检 heartbeat）。支持两种执行模式：① 传入 prompt 进行 AI 巡检/提醒；② 传入 playbook_id（可来自 browser_list_playbooks 的个人剧本或 workbench:<slug> 随包剧本）启动真正的「0 Token 后台静默代劳剧本巡检」，可选同时指定 target_workbench_id + target_collection 自动将抓取结果写入工作台 Edge 数据表、点亮工作台红点并在首页输出简报。创建相对时间任务前必须先调用 get_current_time 获取准确当前时间。',
       parameters: Type.Object({
-        title: Type.String({ description: '简短清晰的任务标题（如「每周五交期延期巡检」）。' }),
-        prompt: Type.String({ description: '到点触发时交给小黑执行的完整指令。' }),
+        title: Type.String({ description: '简短清晰的任务标题（如「工作日 AFU 发货巡检」）。' }),
+        prompt: Type.Optional(
+          Type.String({ description: '到点触发时交给小黑执行的指令；若传入 playbook_id 则可省略或仅作补充说明。' }),
+        ),
         kind: Type.Union([Type.Literal('cron'), Type.Literal('once'), Type.Literal('heartbeat')]),
         cron_expr: Type.Optional(
-          Type.String({ description: 'kind=cron/heartbeat 时的标准 5 段 Cron 表达式（如 "0 16 * * 5"）。' }),
+          Type.String({ description: 'kind=cron/heartbeat 时的标准 5 段 Cron 表达式（如 "0 9 * * 1-5"）。' }),
         ),
         run_at: Type.Optional(
           Type.String({ description: 'kind=once 时的 ISO 8601 执行时间（含时区偏移，如 "2026-12-20T09:00:00+08:00"）。' }),
+        ),
+        playbook_id: Type.Optional(
+          Type.String({
+            description:
+              '可选：绑定代劳剧本 ID（个人剧本 pb_xxx 或工作台随包剧本 workbench:<slug>）启用后台静默 0 Token 确定性巡检。',
+          }),
+        ),
+        playbook_name: Type.Optional(Type.String({ description: '可选：代劳剧本可读名称。' })),
+        playbook_params: Type.Optional(
+          Type.Record(Type.String(), Type.Unknown(), { description: '可选：运行代劳剧本时注入的输入参数键值。' }),
+        ),
+        target_workbench_id: Type.Optional(
+          Type.String({ description: '可选：抓数后同步写入的目标工作台 app_id（同时支持自动点亮该工作台侧边栏红点）。' }),
+        ),
+        target_workbench_name: Type.Optional(Type.String({ description: '可选：目标工作台名称。' })),
+        target_collection: Type.Optional(
+          Type.String({ description: '可选：目标工作台内要写入的 Edge 集合名（需同时传 target_workbench_id）。' }),
+        ),
+        column_map: Type.Optional(
+          Type.Record(Type.String(), Type.String(), {
+            description: '可选：把抓取表格的中文列名映射为 Edge 集合英文字段名（如 {"订单号":"order_no"}）。',
+          }),
+        ),
+        upsert_on: Type.Optional(
+          Type.Array(Type.String(), { description: '可选：Edge 写入去重主键列名数组（如 ["order_no"]）。' }),
+        ),
+        notify_workbench_badge: Type.Optional(
+          Type.Boolean({ description: '可选：数据更新或异常时是否点亮目标工作台侧边栏红点（默认 true）。' }),
+        ),
+        report_mode: Type.Optional(
+          Type.Union([Type.Literal('always'), Type.Literal('on_change')], {
+            description: '可选：首页简报策略，on_change 仅数据变化或异常时提醒（默认），always 每次均汇报。',
+          }),
+        ),
+        alert_keywords: Type.Optional(
+          Type.Array(Type.String(), { description: '可选：异常关键词列表，命中时立即升级为高优先告警并点亮红点。' }),
         ),
       }),
       execute: async (_id, params, signal) => {
@@ -423,7 +461,7 @@ export function buildPersonalAgentTools(
     defineTool({
       name: 'personal_update_automation',
       label: '更新或启停定时任务',
-      description: '修改定时任务的标题、指令、触发时间或启用/暂停状态。',
+      description: '修改定时任务的标题、指令、触发时间、代劳剧本巡检配置或启用/暂停状态。',
       parameters: Type.Object({
         task_id: Type.String({ description: '定时任务 ID。' }),
         title: Type.Optional(Type.String()),
@@ -431,6 +469,17 @@ export function buildPersonalAgentTools(
         cron_expr: Type.Optional(Type.String()),
         run_at: Type.Optional(Type.String()),
         enabled: Type.Optional(Type.Boolean()),
+        playbook_id: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        playbook_name: Type.Optional(Type.String()),
+        playbook_params: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+        target_workbench_id: Type.Optional(Type.String()),
+        target_workbench_name: Type.Optional(Type.String()),
+        target_collection: Type.Optional(Type.String()),
+        column_map: Type.Optional(Type.Record(Type.String(), Type.String())),
+        upsert_on: Type.Optional(Type.Array(Type.String())),
+        notify_workbench_badge: Type.Optional(Type.Boolean()),
+        report_mode: Type.Optional(Type.Union([Type.Literal('always'), Type.Literal('on_change')])),
+        alert_keywords: Type.Optional(Type.Array(Type.String())),
       }),
       execute: async (_id, params, signal) => {
         const res = await invokePersonal('automation.update', params as Record<string, unknown>, signal);

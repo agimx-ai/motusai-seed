@@ -2,6 +2,7 @@ import { useChat } from '@ai-sdk/react';
 import type { DynamicToolUIPart } from 'ai';
 import {
   ArrowUp,
+  Check,
   Loader2,
   Mic,
   Paperclip,
@@ -24,6 +25,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
+import type { BrowserExplorationPlaybookDraft } from '../../../shared/browser-exploration-playbook';
 import type { BuiltinAgentQuestionResponseItem } from '../../../shared/agent-runtime';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
 import type {
@@ -97,6 +99,27 @@ function extractChainSteps(msg: BrowserUIMessage, isLiveMessage: boolean): Chain
   return steps;
 }
 
+function extractExplorationPlaybookDraft(
+  msg: BrowserUIMessage | null,
+): BrowserExplorationPlaybookDraft | null {
+  if (!msg) return null;
+  for (let i = msg.parts.length - 1; i >= 0; i -= 1) {
+    const part = msg.parts[i];
+    if (!part || part.type !== 'dynamic-tool') continue;
+    const toolPart = part as DynamicToolUIPart;
+    if (toolPart.toolName !== 'browser_task' || toolPart.state !== 'output-available') continue;
+    const output = toolPart.output;
+    if (!output || typeof output !== 'object' || Array.isArray(output)) continue;
+    const draft = (output as { exploration_playbook_draft?: unknown }).exploration_playbook_draft;
+    if (!draft || typeof draft !== 'object') continue;
+    const rec = draft as Partial<BrowserExplorationPlaybookDraft>;
+    if (rec.playbook && Array.isArray(rec.playbook.steps) && rec.playbook.steps.length > 0 && typeof rec.yaml === 'string') {
+      return rec as BrowserExplorationPlaybookDraft;
+    }
+  }
+  return null;
+}
+
 function extractMessageText(msg: BrowserUIMessage): string {
   return msg.parts
     .filter((p): p is { type: 'text'; text: string } => p.type === 'text' && typeof p.text === 'string')
@@ -135,6 +158,7 @@ function BrowserComposerOverlayInner({
   const [dragOver, setDragOver] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [applyingHeal, setApplyingHeal] = useState(false);
+  const [openingDraftSave, setOpeningDraftSave] = useState(false);
 
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
@@ -264,6 +288,15 @@ function BrowserComposerOverlayInner({
     () => (latestAssistantMsg ? extractChainSteps(latestAssistantMsg, isRunning) : []),
     [latestAssistantMsg, isRunning],
   );
+  const latestExplorationDraft = useMemo(
+    () => extractExplorationPlaybookDraft(latestAssistantMsg),
+    [latestAssistantMsg],
+  );
+  const savedExplorationPlaybook = useMemo(() => {
+    const draftId = latestExplorationDraft?.playbook.id;
+    if (!draftId) return null;
+    return state?.playbooks.find((pb) => pb.id === draftId) ?? null;
+  }, [latestExplorationDraft?.playbook.id, state?.playbooks]);
 
   const hasResultCardContent = Boolean(latestReplyText || chatError || awaitingUserAction);
   const showHandoverCapsule = Boolean(state?.handover) && !awaitingUserAction;
@@ -524,6 +557,8 @@ function BrowserComposerOverlayInner({
     chatError,
     showHealBanner,
     healProposal?.id,
+    latestExplorationDraft?.playbook.id,
+    savedExplorationPlaybook?.id,
     state?.activeTabId,
     state?.composer.visible,
   ]);
@@ -929,6 +964,69 @@ function BrowserComposerOverlayInner({
                   onSkip={handleQuestionSkip}
                   onStop={handleStop}
                 />
+              </div>
+            )}
+
+            {/* A-3: Exploration -> 0-Token Playbook Promotion Strip */}
+            {!awaitingUserAction && !isRunning && !chatError && latestExplorationDraft && (
+              <div
+                data-testid="browser-exploration-playbook-bar"
+                className="relative z-[2] flex items-center justify-between gap-2.5 border-t border-black/[0.06] bg-emerald-500/[0.06] px-4 py-2 text-[12px] dark:border-white/[0.08] dark:bg-emerald-400/[0.09]"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {savedExplorationPlaybook ? (
+                    <Check size={13.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Sparkles size={13.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-foreground/90">
+                    {savedExplorationPlaybook ? (
+                      <>
+                        已存为 0 Token 剧本
+                        <span className="ml-1 font-medium">「{savedExplorationPlaybook.name}」</span>
+                      </>
+                    ) : (
+                      <>
+                        已提炼 {latestExplorationDraft.playbook.steps.length} 步网页路径，下次可
+                        <span className="mx-0.5 font-medium text-emerald-700 dark:text-emerald-300">0 Token</span>
+                        直接回放
+                      </>
+                    )}
+                  </span>
+                </div>
+                {savedExplorationPlaybook ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.motusSeed.browserWorkPlaybookRun({
+                        playbookId: savedExplorationPlaybook.id,
+                      });
+                    }}
+                    className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-emerald-700 shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.14] dark:text-emerald-300 dark:hover:bg-white/[0.20]"
+                  >
+                    <Play size={10} className="fill-current" />
+                    <span>立即回放</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="browser-save-exploration-playbook"
+                    disabled={openingDraftSave}
+                    onClick={() => {
+                      setOpeningDraftSave(true);
+                      void window.motusSeed
+                        .browserWorkPlaybookOpenDraft({
+                          playbook: latestExplorationDraft.playbook,
+                          yaml: latestExplorationDraft.yaml,
+                        })
+                        .finally(() => setOpeningDraftSave(false));
+                    }}
+                    className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {openingDraftSave && <Loader2 size={11} className="animate-spin" />}
+                    <span>一键存为 0 Token 剧本</span>
+                  </button>
+                )}
               </div>
             )}
           </>

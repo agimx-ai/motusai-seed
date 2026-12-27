@@ -147,8 +147,14 @@ import {
   isWithinQuietHours,
   MORNING_BRIEFING_TASK_ID,
   PersonalScheduler,
+  type PersonalTaskExecutionResult,
   type PersonalTaskRunContext,
 } from './home/personal-scheduler';
+import {
+  buildPlaybookPatrolOutcome,
+  extractPlaybookPatrolPayload,
+} from './home/playbook-patrol';
+import { parsePlaybookYaml } from './browser/playbook-store';
 import { PersonalSpeechSynthesizer, type PersonalSpeechBillingClient } from './home/personal-speech';
 import { WorkmateManager } from './workmate/workmate-manager';
 import type {
@@ -10555,59 +10561,7 @@ export class SeedRuntime {
     ) {
       const requestedId = typeof effectiveArgs.playbook_id === 'string' ? effectiveArgs.playbook_id.trim() : '';
       if (requestedId.startsWith('workbench:')) {
-        const rest = requestedId.slice('workbench:'.length);
-        const colonIdx = rest.indexOf(':');
-        const targetAppId = colonIdx > 0 ? rest.slice(0, colonIdx).trim() : input.appId;
-        const slug = (colonIdx > 0 ? rest.slice(colonIdx + 1) : rest).trim();
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(slug)) {
-          throw new Error(`无效的工作台随包剧本标识「${requestedId}」。`);
-        }
-        const tryReadPlaybook = async (candidateAppId: string): Promise<string | null> => {
-          for (const ext of ['yaml', 'yml']) {
-            try {
-              const res = (await this.workbenchCall({
-                type: 'app.read_file',
-                appId: candidateAppId,
-                path: `playbooks/${slug}.${ext}`,
-                source: 'auto',
-                startLine: 1,
-                endLine: 600,
-              })) as { content?: string; lines?: string[] };
-              const yamlText = Array.isArray(res?.lines)
-                ? res.lines.join('\n')
-                : typeof res?.content === 'string'
-                  ? res.content
-                  : '';
-              if (yamlText.trim()) {
-                return yamlText;
-              }
-            } catch {
-              // Try next extension or fallback app
-            }
-          }
-          return null;
-        };
-        let resolvedYaml = await tryReadPlaybook(targetAppId);
-        if (!resolvedYaml && colonIdx < 0) {
-          // Cross-workbench fallback when a workbench button references another local workbench's bundled slug
-          const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
-            manifest?: { apps?: Array<{ id?: string }> };
-            apps?: Array<{ id?: string }>;
-          } | null;
-          const allApps = (snap?.manifest?.apps ?? snap?.apps ?? [])
-            .map((a) => (typeof a?.id === 'string' ? a.id.trim() : ''))
-            .filter((id) => Boolean(id) && id !== targetAppId)
-            .slice(0, 32);
-          for (const otherAppId of allApps) {
-            resolvedYaml = await tryReadPlaybook(otherAppId);
-            if (resolvedYaml) break;
-          }
-        }
-        if (!resolvedYaml) {
-          throw new Error(
-            `未找到工作台随包剧本「${requestedId}」（请确认 playbooks/${slug}.yaml 是否存在于工作台源码中）。`,
-          );
-        }
+        const resolvedYaml = await this.resolveWorkbenchBundledPlaybookYaml(requestedId, input.appId);
         effectiveArgs = {
           ...effectiveArgs,
           yaml: resolvedYaml,
@@ -11987,23 +11941,110 @@ export class SeedRuntime {
       };
     }
     if (action === 'automation.create') {
+      const playbookId = typeof args.playbook_id === 'string' ? args.playbook_id.trim() : '';
+      const playbookConfig: import('../shared/home-contracts').PersonalAutomationPlaybookConfig | null = playbookId
+        ? {
+            playbook_id: playbookId,
+            ...(typeof args.playbook_name === 'string' && args.playbook_name.trim()
+              ? { playbook_name: args.playbook_name.trim() }
+              : {}),
+            ...(args.playbook_params && typeof args.playbook_params === 'object' && !Array.isArray(args.playbook_params)
+              ? { params: args.playbook_params as Record<string, unknown> }
+              : {}),
+            ...(typeof args.target_workbench_id === 'string' && args.target_workbench_id.trim()
+              ? { target_workbench_id: args.target_workbench_id.trim() }
+              : {}),
+            ...(typeof args.target_workbench_name === 'string' && args.target_workbench_name.trim()
+              ? { target_workbench_name: args.target_workbench_name.trim() }
+              : {}),
+            ...(typeof args.target_collection === 'string' && args.target_collection.trim()
+              ? { target_collection: args.target_collection.trim() }
+              : {}),
+            ...(args.column_map && typeof args.column_map === 'object' && !Array.isArray(args.column_map)
+              ? { column_map: args.column_map as Record<string, string> }
+              : {}),
+            ...(Array.isArray(args.upsert_on)
+              ? { upsert_on: args.upsert_on.map((v) => String(v).trim()).filter(Boolean) }
+              : {}),
+            ...(typeof args.notify_workbench_badge === 'boolean'
+              ? { notify_workbench_badge: args.notify_workbench_badge }
+              : {}),
+            ...(args.report_mode === 'always' || args.report_mode === 'on_change'
+              ? { report_mode: args.report_mode }
+              : {}),
+            ...(Array.isArray(args.alert_keywords)
+              ? { alert_keywords: args.alert_keywords.map((v) => String(v).trim()).filter(Boolean) }
+              : {}),
+          }
+        : null;
       return this.personalScheduler.createTask({
         title: String(args.title ?? ''),
-        prompt: String(args.prompt ?? ''),
+        prompt: typeof args.prompt === 'string' ? args.prompt : '',
         kind: (args.kind === 'once' || args.kind === 'heartbeat' ? args.kind : 'cron') as import('../shared/home-contracts').PersonalAutomationKind,
         cron_expr: typeof args.cron_expr === 'string' ? args.cron_expr : null,
         run_at: typeof args.run_at === 'string' ? args.run_at : null,
+        ...(playbookConfig ? { playbook_config: playbookConfig } : {}),
       });
     }
     if (action === 'automation.update') {
       const taskId = String(args.task_id ?? '').trim();
       if (!taskId) throw new Error('Missing task_id');
+      const hasPlaybookUpdate =
+        typeof args.playbook_id === 'string' ||
+        args.playbook_id === null ||
+        args.target_workbench_id !== undefined ||
+        args.target_collection !== undefined ||
+        args.report_mode !== undefined;
+      const existingTask = hasPlaybookUpdate ? this.personalScheduler.getTask(taskId) : null;
+      let nextPlaybookConfig: import('../shared/home-contracts').PersonalAutomationPlaybookConfig | null | undefined;
+      if (hasPlaybookUpdate) {
+        if (args.playbook_id === null || args.playbook_id === '') {
+          nextPlaybookConfig = null;
+        } else {
+          const base = existingTask?.playbook_config ?? null;
+          const nextPbId =
+            typeof args.playbook_id === 'string' && args.playbook_id.trim()
+              ? args.playbook_id.trim()
+              : base?.playbook_id ?? '';
+          nextPlaybookConfig = nextPbId
+            ? {
+                ...(base ?? {}),
+                playbook_id: nextPbId,
+                ...(typeof args.playbook_name === 'string' ? { playbook_name: args.playbook_name } : {}),
+                ...(args.playbook_params && typeof args.playbook_params === 'object' && !Array.isArray(args.playbook_params)
+                  ? { params: args.playbook_params as Record<string, unknown> }
+                  : {}),
+                ...(typeof args.target_workbench_id === 'string' ? { target_workbench_id: args.target_workbench_id } : {}),
+                ...(typeof args.target_workbench_name === 'string'
+                  ? { target_workbench_name: args.target_workbench_name }
+                  : {}),
+                ...(typeof args.target_collection === 'string' ? { target_collection: args.target_collection } : {}),
+                ...(args.column_map && typeof args.column_map === 'object' && !Array.isArray(args.column_map)
+                  ? { column_map: args.column_map as Record<string, string> }
+                  : {}),
+                ...(Array.isArray(args.upsert_on)
+                  ? { upsert_on: args.upsert_on.map((v) => String(v).trim()).filter(Boolean) }
+                  : {}),
+                ...(typeof args.notify_workbench_badge === 'boolean'
+                  ? { notify_workbench_badge: args.notify_workbench_badge }
+                  : {}),
+                ...(args.report_mode === 'always' || args.report_mode === 'on_change'
+                  ? { report_mode: args.report_mode }
+                  : {}),
+                ...(Array.isArray(args.alert_keywords)
+                  ? { alert_keywords: args.alert_keywords.map((v) => String(v).trim()).filter(Boolean) }
+                  : {}),
+              }
+            : null;
+        }
+      }
       return this.personalScheduler.updateTask(taskId, {
         ...(typeof args.title === 'string' ? { title: args.title } : {}),
         ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
         ...(typeof args.cron_expr === 'string' ? { cron_expr: args.cron_expr } : {}),
         ...(typeof args.run_at === 'string' ? { run_at: args.run_at } : {}),
         ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),
+        ...(nextPlaybookConfig !== undefined ? { playbook_config: nextPlaybookConfig } : {}),
       });
     }
     if (action === 'automation.delete') {
@@ -12568,10 +12609,163 @@ export class SeedRuntime {
     return { query, matches: enriched };
   }
 
+  private async resolveWorkbenchBundledPlaybookYaml(
+    requestedId: string,
+    preferredAppId?: string,
+  ): Promise<string> {
+    const rest = requestedId.slice('workbench:'.length);
+    const colonIdx = rest.indexOf(':');
+    const targetAppId = colonIdx > 0 ? rest.slice(0, colonIdx).trim() : (preferredAppId?.trim() || '');
+    const slug = (colonIdx > 0 ? rest.slice(colonIdx + 1) : rest).trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(slug)) {
+      throw new Error(`无效的工作台随包剧本标识「${requestedId}」。`);
+    }
+    const tryReadPlaybook = async (candidateAppId: string): Promise<string | null> => {
+      if (!candidateAppId) return null;
+      for (const ext of ['yaml', 'yml']) {
+        try {
+          const res = (await this.workbenchCall({
+            type: 'app.read_file',
+            appId: candidateAppId,
+            path: `playbooks/${slug}.${ext}`,
+            source: 'auto',
+            startLine: 1,
+            endLine: 600,
+          })) as { content?: string; lines?: string[] };
+          const yamlText = Array.isArray(res?.lines)
+            ? res.lines.join('\n')
+            : typeof res?.content === 'string'
+              ? res.content
+              : '';
+          if (yamlText.trim()) {
+            return yamlText;
+          }
+        } catch {
+          // Try next extension or fallback app
+        }
+      }
+      return null;
+    };
+    let resolvedYaml = await tryReadPlaybook(targetAppId);
+    if (!resolvedYaml && colonIdx < 0) {
+      const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+        manifest?: { apps?: Array<{ id?: string }> };
+        apps?: Array<{ id?: string }>;
+      } | null;
+      const allApps = (snap?.manifest?.apps ?? snap?.apps ?? [])
+        .map((a) => (typeof a?.id === 'string' ? a.id.trim() : ''))
+        .filter((id) => Boolean(id) && id !== targetAppId)
+        .slice(0, 32);
+      for (const otherAppId of allApps) {
+        resolvedYaml = await tryReadPlaybook(otherAppId);
+        if (resolvedYaml) break;
+      }
+    }
+    if (!resolvedYaml) {
+      throw new Error(
+        `未找到工作台随包剧本「${requestedId}」（请确认 playbooks/${slug}.yaml 是否存在于工作台源码中）。`,
+      );
+    }
+    return resolvedYaml;
+  }
+
+  private async executePlaybookScheduledTask(
+    task: import('../shared/home-contracts').PersonalAutomationTask,
+    config: import('../shared/home-contracts').PersonalAutomationPlaybookConfig,
+  ): Promise<PersonalTaskExecutionResult> {
+    this.syncBrowserWorkScope();
+    const requestedId = config.playbook_id.trim();
+    const runInput: Parameters<BrowserWorkspaceManager['runPlaybook']>[0] = {
+      params: config.params,
+      silentBackground: true,
+    };
+    if (requestedId.startsWith('workbench:')) {
+      runInput.yaml = await this.resolveWorkbenchBundledPlaybookYaml(
+        requestedId,
+        config.target_workbench_id,
+      );
+      runInput.playbookId = requestedId;
+    } else {
+      runInput.playbookId = requestedId;
+    }
+
+    const runResult = await this.browserWorkspace.runPlaybook(runInput);
+    const payload = extractPlaybookPatrolPayload(runResult, config);
+    const previousFingerprint = this.personalScheduler.getTaskDataFingerprint(task.id);
+
+    let rowsWritten = 0;
+    let writeError: string | null = null;
+    const targetWbId = config.target_workbench_id?.trim() || '';
+    const targetCollection = config.target_collection?.trim() || '';
+
+    if (runResult.ok && targetWbId && targetCollection && payload.rows.length > 0) {
+      try {
+        await this.workbenchCall({
+          type: 'edge.command',
+          appId: targetWbId,
+          command: {
+            type: 'items.upsert_many',
+            collection: targetCollection,
+            items: payload.rows,
+            ...(config.upsert_on?.length ? { upsert_on: config.upsert_on } : {}),
+          },
+        });
+        rowsWritten = payload.rows.length;
+      } catch (err) {
+        writeError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    const outcome = buildPlaybookPatrolOutcome({
+      task,
+      config,
+      runResult,
+      payload,
+      rowsWritten,
+      writeError,
+      previousFingerprint,
+    });
+
+    if (outcome.badge) {
+      const updatedAt = new Date().toISOString();
+      this.workbenchSidebarBadgesByAppId.set(outcome.badge.appId, {
+        count: outcome.badge.count,
+        dot: outcome.badge.dot,
+        tone: outcome.badge.tone,
+        updated_at: updatedAt,
+      });
+      this.emit({
+        type: 'workbench.local_badge.changed',
+        appId: outcome.badge.appId,
+        badge: {
+          count: outcome.badge.count,
+          dot: outcome.badge.dot,
+          tone: outcome.badge.tone,
+          autoClearOnFocus: true,
+          updatedAt,
+        },
+      });
+    }
+
+    return {
+      text: outcome.text,
+      ...(outcome.severity ? { severity: outcome.severity } : {}),
+      ...(outcome.workbench_id ? { workbench_id: outcome.workbench_id } : {}),
+      ...(outcome.workbench_name ? { workbench_name: outcome.workbench_name } : {}),
+      ...(outcome.source_label ? { source_label: outcome.source_label } : {}),
+      ...(outcome.deep_link ? { deep_link: outcome.deep_link } : {}),
+      ...(outcome.actions ? { actions: outcome.actions } : {}),
+      ...(runResult.ok && outcome.dataFingerprint ? { data_fingerprint: outcome.dataFingerprint } : {}),
+    };
+  }
+
   private async executePersonalScheduledTask(
     task: import('../shared/home-contracts').PersonalAutomationTask,
     context?: PersonalTaskRunContext,
-  ): Promise<{ text: string }> {
+  ): Promise<PersonalTaskExecutionResult> {
+    if (task.playbook_config?.playbook_id) {
+      return await this.executePlaybookScheduledTask(task, task.playbook_config);
+    }
     const contextId = `${this.workbenchAssistantScopePrefix()}personal-auto:${task.id}`;
     const cwd = app.getPath('userData');
     const opened = (await this.agentRuntime.call({
@@ -12918,9 +13112,140 @@ export class SeedRuntime {
   }
 
   async homeAutomationsList() {
+    this.syncBrowserWorkScope();
+    const tasks = this.personalScheduler.listTasks();
+    const runs = this.personalScheduler.listRuns(undefined, 20);
+    const availablePlaybooks: import('../shared/home-contracts').HomeAutomationPlaybookOption[] =
+      this.browserWorkspace.listPlaybooks().map((pb) => ({
+        id: pb.id,
+        name: pb.name,
+        source: 'personal' as const,
+        site_origin: pb.site_origin,
+        inputs: pb.inputs.map((inp) => ({
+          key: inp.key,
+          label: inp.label,
+          ...(inp.default !== undefined ? { default: inp.default } : {}),
+        })),
+      }));
+    const availableWorkbenches: import('../shared/home-contracts').HomeAutomationWorkbenchOption[] = [];
+
+    try {
+      const snap = (await this.workbenchCall({ type: 'snapshot' }).catch(() => null)) as {
+        manifest?: { apps?: Array<{ id?: string; name?: string }> };
+        apps?: Array<{ id?: string; name?: string }>;
+      } | null;
+      const apps = (snap?.manifest?.apps ?? snap?.apps ?? [])
+        .filter((a): a is { id: string; name?: string } => typeof a?.id === 'string' && a.id.trim().length > 0)
+        .slice(0, 24);
+      const bundledRaw: Array<{
+        appId: string;
+        workbenchName: string;
+        slug: string;
+        yaml: string;
+      }> = [];
+
+      await Promise.all(
+        apps.map(async (entry) => {
+          const appId = entry.id.trim();
+          const wbName = (entry.name || appId).trim();
+          const inspected = (await this.workbenchCall({
+            type: 'app.inspect',
+            appId,
+            files: ['meta.json'],
+            includeCatalog: false,
+            includeUiCatalog: false,
+          }).catch(() => null)) as {
+            app?: { fileList?: string[] };
+            files?: Record<string, string>;
+          } | null;
+          const collections: string[] = [];
+          const metaRaw = inspected?.files?.['meta.json'];
+          if (typeof metaRaw === 'string' && metaRaw.trim()) {
+            try {
+              const parsed = JSON.parse(metaRaw) as {
+                collections?: Record<string, unknown>;
+                cloud_collections?: Record<string, unknown>;
+              };
+              const keys = new Set<string>([
+                ...Object.keys(parsed.collections ?? {}),
+                ...Object.keys(parsed.cloud_collections ?? {}),
+              ]);
+              for (const k of keys) collections.push(k);
+            } catch {
+              // Ignore malformed meta.json
+            }
+          }
+          availableWorkbenches.push({ id: appId, name: wbName, collections });
+
+          const pbFiles = (inspected?.app?.fileList ?? []).filter((f) =>
+            /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/.test(f),
+          );
+          for (const relPath of pbFiles) {
+            try {
+              const fileRes = (await this.workbenchCall({
+                type: 'app.read_file',
+                appId,
+                path: relPath,
+                source: 'auto',
+                startLine: 1,
+                endLine: 400,
+              })) as { content?: string; lines?: string[] };
+              const yamlText = Array.isArray(fileRes?.lines)
+                ? fileRes.lines.join('\n')
+                : typeof fileRes?.content === 'string'
+                  ? fileRes.content
+                  : '';
+              if (!yamlText.trim()) continue;
+              const slug = relPath.replace(/^playbooks\//, '').replace(/\.ya?ml$/, '');
+              bundledRaw.push({ appId, workbenchName: wbName, slug, yaml: yamlText });
+            } catch {
+              // Skip unreadable playbook file
+            }
+          }
+        }),
+      );
+
+      const slugCounts = new Map<string, number>();
+      for (const item of bundledRaw) {
+        slugCounts.set(item.slug, (slugCounts.get(item.slug) ?? 0) + 1);
+      }
+      for (const item of bundledRaw) {
+        const pbId =
+          (slugCounts.get(item.slug) ?? 0) > 1
+            ? `workbench:${item.appId}:${item.slug}`
+            : `workbench:${item.slug}`;
+        try {
+          const parsed = parsePlaybookYaml(item.yaml, pbId);
+          availablePlaybooks.push({
+            id: pbId,
+            name: parsed.name || item.slug,
+            source: 'workbench',
+            site_origin: parsed.site_origin,
+            workbench_name: item.workbenchName,
+            inputs: parsed.inputs.map((inp) => ({
+              key: inp.key,
+              label: inp.label,
+              ...(inp.default !== undefined ? { default: inp.default } : {}),
+            })),
+          });
+        } catch {
+          availablePlaybooks.push({
+            id: pbId,
+            name: item.slug,
+            source: 'workbench',
+            workbench_name: item.workbenchName,
+          });
+        }
+      }
+    } catch {
+      // Keep personal playbooks even if workbench worker is unavailable
+    }
+
     return {
-      tasks: this.personalScheduler.listTasks(),
-      runs: this.personalScheduler.listRuns(undefined, 20),
+      tasks,
+      runs,
+      available_playbooks: availablePlaybooks,
+      available_workbenches: availableWorkbenches,
     };
   }
 
@@ -13649,6 +13974,14 @@ export class SeedRuntime {
   browserWorkPlaybookGet(id: string) {
     this.syncBrowserWorkScope();
     return this.browserWorkspace.getPlaybook(id);
+  }
+
+  browserWorkPlaybookOpenDraft(input: {
+    playbook?: import('../shared/browser-work').BrowserPlaybook;
+    yaml?: string;
+  }) {
+    this.syncBrowserWorkScope();
+    return this.browserWorkspace.openPlaybookDraftForSave(input);
   }
 
   browserWorkPlaybookSave(input: {

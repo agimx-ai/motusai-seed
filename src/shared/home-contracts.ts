@@ -162,6 +162,20 @@ export type HomeBehaviorEventInput = {
 export type PersonalAutomationKind = 'cron' | 'once' | 'heartbeat';
 export type PersonalAutomationLastStatus = 'idle' | 'running' | 'ok' | 'heartbeat_ok' | 'error';
 
+export type PersonalAutomationPlaybookConfig = {
+  playbook_id: string;
+  playbook_name?: string;
+  params?: Record<string, unknown>;
+  target_workbench_id?: string;
+  target_workbench_name?: string;
+  target_collection?: string;
+  column_map?: Record<string, string>;
+  upsert_on?: string[];
+  notify_workbench_badge?: boolean;
+  report_mode?: 'always' | 'on_change';
+  alert_keywords?: string[];
+};
+
 export type PersonalAutomationTask = {
   id: string;
   title: string;
@@ -170,6 +184,7 @@ export type PersonalAutomationTask = {
   cron_expr: string | null;
   run_at: string | null;
   enabled: boolean;
+  playbook_config?: PersonalAutomationPlaybookConfig | null;
   last_run_at: string | null;
   last_status: PersonalAutomationLastStatus;
   last_summary: string | null;
@@ -192,11 +207,27 @@ export type PersonalAutomationRun = {
 
 export type PersonalAutomationCreateInput = {
   title: string;
-  prompt: string;
+  prompt?: string;
   kind: PersonalAutomationKind;
   cron_expr?: string | null;
   run_at?: string | null;
   enabled?: boolean;
+  playbook_config?: PersonalAutomationPlaybookConfig | null;
+};
+
+export type HomeAutomationPlaybookOption = {
+  id: string;
+  name: string;
+  source: 'personal' | 'workbench';
+  site_origin?: string;
+  workbench_name?: string;
+  inputs?: Array<{ key: string; label: string; default?: string }>;
+};
+
+export type HomeAutomationWorkbenchOption = {
+  id: string;
+  name: string;
+  collections: string[];
 };
 
 export type PersonalAutomationUpdateInput = {
@@ -206,6 +237,7 @@ export type PersonalAutomationUpdateInput = {
   cron_expr?: string | null;
   run_at?: string | null;
   enabled?: boolean;
+  playbook_config?: PersonalAutomationPlaybookConfig | null;
 };
 
 export type PersonalPushChannelTarget = {

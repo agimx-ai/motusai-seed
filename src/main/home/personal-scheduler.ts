@@ -4,11 +4,13 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { Cron } from 'croner';
 import type {
+  HomeSignalAction,
   HomeSignalCard,
   HomeSignalSeverity,
   PersonalAutomationCreateInput,
   PersonalAutomationKind,
   PersonalAutomationLastStatus,
+  PersonalAutomationPlaybookConfig,
   PersonalAutomationRun,
   PersonalAutomationTask,
   PersonalAutomationUpdateInput,
@@ -19,6 +21,12 @@ import type {
 export type PersonalTaskExecutionResult = {
   text: string;
   severity?: HomeSignalSeverity;
+  workbench_id?: string;
+  workbench_name?: string;
+  source_label?: string;
+  deep_link?: HomeSignalCard['deep_link'];
+  actions?: HomeSignalAction[];
+  data_fingerprint?: string;
 };
 
 export type PersonalTaskRunContext = {
@@ -153,6 +161,7 @@ function summarizeReply(text: string): string {
   const cleaned = text
     .replace(/^#+\s*/gm, '')
     .replace(/\*\*/g, '')
+    .replace(/`/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned.length <= 220) return cleaned;
@@ -163,6 +172,67 @@ function inferSeverity(text: string, explicit?: HomeSignalSeverity): HomeSignalS
   if (explicit) return explicit;
   if (/(紧急|严重|红线|逾期|阻塞|失败|告警|urgent|critical)/i.test(text)) return 'high';
   return 'normal';
+}
+
+function normalizePlaybookConfig(
+  raw: PersonalAutomationPlaybookConfig | null | undefined,
+): PersonalAutomationPlaybookConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const playbookId = typeof raw.playbook_id === 'string' ? raw.playbook_id.trim() : '';
+  if (!playbookId) return null;
+  const targetWbId =
+    typeof raw.target_workbench_id === 'string' && raw.target_workbench_id.trim()
+      ? raw.target_workbench_id.trim()
+      : undefined;
+  const targetWbName =
+    typeof raw.target_workbench_name === 'string' && raw.target_workbench_name.trim()
+      ? raw.target_workbench_name.trim()
+      : undefined;
+  const targetCollection =
+    typeof raw.target_collection === 'string' && raw.target_collection.trim()
+      ? raw.target_collection.trim()
+      : undefined;
+  const columnMap =
+    raw.column_map && typeof raw.column_map === 'object' && !Array.isArray(raw.column_map)
+      ? Object.fromEntries(
+          Object.entries(raw.column_map)
+            .filter(([k, v]) => k.trim().length > 0 && typeof v === 'string' && v.trim().length > 0)
+            .map(([k, v]) => [k.trim(), v.trim()]),
+        )
+      : undefined;
+  const upsertOn = Array.isArray(raw.upsert_on)
+    ? raw.upsert_on.map((v) => String(v).trim()).filter(Boolean)
+    : undefined;
+  const alertKeywords = Array.isArray(raw.alert_keywords)
+    ? raw.alert_keywords.map((v) => String(v).trim()).filter(Boolean).slice(0, 20)
+    : undefined;
+  return {
+    playbook_id: playbookId,
+    ...(typeof raw.playbook_name === 'string' && raw.playbook_name.trim()
+      ? { playbook_name: raw.playbook_name.trim() }
+      : {}),
+    ...(raw.params && typeof raw.params === 'object' && !Array.isArray(raw.params) ? { params: raw.params } : {}),
+    ...(targetWbId ? { target_workbench_id: targetWbId } : {}),
+    ...(targetWbName ? { target_workbench_name: targetWbName } : {}),
+    ...(targetCollection ? { target_collection: targetCollection } : {}),
+    ...(columnMap && Object.keys(columnMap).length > 0 ? { column_map: columnMap } : {}),
+    ...(upsertOn && upsertOn.length > 0 ? { upsert_on: upsertOn } : {}),
+    ...(typeof raw.notify_workbench_badge === 'boolean'
+      ? { notify_workbench_badge: raw.notify_workbench_badge }
+      : {}),
+    ...(raw.report_mode === 'always' || raw.report_mode === 'on_change'
+      ? { report_mode: raw.report_mode }
+      : {}),
+    ...(alertKeywords && alertKeywords.length > 0 ? { alert_keywords: alertKeywords } : {}),
+  };
+}
+
+function defaultPlaybookPrompt(config: PersonalAutomationPlaybookConfig): string {
+  const label = config.playbook_name || config.playbook_id;
+  if (config.target_workbench_name || config.target_workbench_id) {
+    return `后台静默 0 Token 运行代劳剧本「${label}」，并同步更新工作台「${config.target_workbench_name || config.target_workbench_id}」。`;
+  }
+  return `后台静默 0 Token 运行代劳剧本「${label}」巡检最新网页数据。`;
 }
 
 function validateSchedule(kind: PersonalAutomationKind, cronExpr: string | null, runAt: string | null): Date | null {
@@ -298,6 +368,16 @@ export class PersonalScheduler {
     }
     if (!names.has('content_hash')) {
       this.db.exec('ALTER TABLE personal_briefing_items ADD COLUMN content_hash TEXT');
+    }
+    const taskColumns = this.db
+      .prepare('PRAGMA table_info(personal_tasks)')
+      .all() as Array<{ name?: string }>;
+    const taskNames = new Set(taskColumns.map((c) => c.name));
+    if (!taskNames.has('playbook_config_json')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN playbook_config_json TEXT');
+    }
+    if (!taskNames.has('last_data_fingerprint')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN last_data_fingerprint TEXT');
     }
   }
 
@@ -529,6 +609,16 @@ export class PersonalScheduler {
     const id = String(row.id);
     const liveJob = this.jobs.get(id);
     const liveNext = liveJob?.nextRun()?.toISOString() ?? null;
+    let playbookConfig: PersonalAutomationPlaybookConfig | null = null;
+    if (typeof row.playbook_config_json === 'string' && row.playbook_config_json.trim()) {
+      try {
+        playbookConfig = normalizePlaybookConfig(
+          JSON.parse(row.playbook_config_json) as PersonalAutomationPlaybookConfig,
+        );
+      } catch {
+        playbookConfig = null;
+      }
+    }
     return {
       id,
       title: String(row.title),
@@ -537,6 +627,7 @@ export class PersonalScheduler {
       cron_expr: typeof row.cron_expr === 'string' ? row.cron_expr : null,
       run_at: typeof row.run_at === 'string' ? row.run_at : null,
       enabled: Number(row.enabled) === 1,
+      ...(playbookConfig ? { playbook_config: playbookConfig } : { playbook_config: null }),
       last_run_at: typeof row.last_run_at === 'string' ? row.last_run_at : null,
       last_status: String(row.last_status || 'idle') as PersonalAutomationLastStatus,
       last_summary: typeof row.last_summary === 'string' ? row.last_summary : null,
@@ -545,6 +636,21 @@ export class PersonalScheduler {
       created_at: String(row.created_at),
       updated_at: String(row.updated_at),
     };
+  }
+
+  getTaskDataFingerprint(taskId: string): string | null {
+    const row = this.db
+      .prepare('SELECT last_data_fingerprint FROM personal_tasks WHERE id = ?')
+      .get(taskId) as { last_data_fingerprint?: unknown } | undefined;
+    return typeof row?.last_data_fingerprint === 'string' && row.last_data_fingerprint.trim()
+      ? row.last_data_fingerprint.trim()
+      : null;
+  }
+
+  setTaskDataFingerprint(taskId: string, fingerprint: string | null): void {
+    this.db
+      .prepare('UPDATE personal_tasks SET last_data_fingerprint = ? WHERE id = ?')
+      .run(fingerprint, taskId);
   }
 
   private disarmTask(taskId: string): void {
@@ -640,7 +746,9 @@ export class PersonalScheduler {
 
   createTask(input: PersonalAutomationCreateInput): PersonalAutomationTask {
     const title = input.title.trim();
-    const prompt = input.prompt.trim();
+    const playbookConfig = normalizePlaybookConfig(input.playbook_config);
+    const rawPrompt = (input.prompt ?? '').trim();
+    const prompt = rawPrompt || (playbookConfig ? defaultPlaybookPrompt(playbookConfig) : '');
     if (!title) throw new Error('定时任务标题不能为空。');
     if (!prompt) throw new Error('定时任务指令内容不能为空。');
 
@@ -656,8 +764,8 @@ export class PersonalScheduler {
     this.db
       .prepare(
         `INSERT INTO personal_tasks
-         (id, title, prompt, kind, cron_expr, run_at, enabled, last_status, next_run_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?)`,
+         (id, title, prompt, kind, cron_expr, run_at, enabled, playbook_config_json, last_status, next_run_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?)`,
       )
       .run(
         id,
@@ -667,6 +775,7 @@ export class PersonalScheduler {
         cronExpr,
         runAt,
         enabled ? 1 : 0,
+        playbookConfig ? JSON.stringify(playbookConfig) : null,
         nextRun ? nextRun.toISOString() : null,
         nowIso,
         nowIso,
@@ -684,8 +793,13 @@ export class PersonalScheduler {
     const existing = this.getTask(taskId);
     if (!existing) throw new Error('未找到指定的定时任务。');
 
+    const nextPlaybookConfig =
+      patch.playbook_config !== undefined
+        ? normalizePlaybookConfig(patch.playbook_config)
+        : existing.playbook_config ?? null;
     const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title;
-    const nextPrompt = patch.prompt !== undefined ? patch.prompt.trim() : existing.prompt;
+    const rawNextPrompt = patch.prompt !== undefined ? patch.prompt.trim() : existing.prompt;
+    const nextPrompt = rawNextPrompt || (nextPlaybookConfig ? defaultPlaybookPrompt(nextPlaybookConfig) : '');
     if (!nextTitle) throw new Error('定时任务标题不能为空。');
     if (!nextPrompt) throw new Error('定时任务指令内容不能为空。');
 
@@ -710,7 +824,7 @@ export class PersonalScheduler {
     this.db
       .prepare(
         `UPDATE personal_tasks
-         SET title = ?, prompt = ?, kind = ?, cron_expr = ?, run_at = ?, enabled = ?, next_run_at = ?, updated_at = ?
+         SET title = ?, prompt = ?, kind = ?, cron_expr = ?, run_at = ?, enabled = ?, playbook_config_json = ?, next_run_at = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -720,6 +834,7 @@ export class PersonalScheduler {
         nextCron,
         nextRunAtStr,
         nextEnabled ? 1 : 0,
+        nextPlaybookConfig ? JSON.stringify(nextPlaybookConfig) : null,
         nextEnabled && nextRunDate ? nextRunDate.toISOString() : null,
         nowIso,
         taskId,
@@ -769,6 +884,9 @@ export class PersonalScheduler {
     try {
       const outcome = await this.options.executeTask(task, context);
       const finishedAt = new Date().toISOString();
+      if (typeof outcome.data_fingerprint === 'string' && outcome.data_fingerprint.trim()) {
+        this.setTaskDataFingerprint(task.id, outcome.data_fingerprint.trim());
+      }
       const silent = isSilentHeartbeatReply(outcome.text);
 
       let surfacedCardId: string | null = null;
@@ -815,6 +933,28 @@ export class PersonalScheduler {
             : outcome.text.trim();
           surfacedCardId = `automation:${randomUUID()}`;
           const severity = inferSeverity(outcome.text, outcome.severity);
+          const resolvedSourceLabel =
+            outcome.source_label ||
+            (task.id === MORNING_BRIEFING_TASK_ID
+              ? '小黑每日早报'
+              : context?.delayedFrom
+                ? '延迟触发 · 小黑定时'
+                : '小黑定时巡检');
+          const resolvedActions: HomeSignalAction[] =
+            outcome.actions && outcome.actions.length > 0
+              ? outcome.actions
+              : [
+                  { id: 'ask_assistant', label: '深入追问小黑', kind: 'open_assistant', primary: true },
+                  { id: 'dismiss', label: '标为已阅', kind: 'dismiss' },
+                ];
+          const cardMeta: Record<string, unknown> = {
+            ...(context?.delayedFrom ? { delayed_from: context.delayedFrom } : {}),
+            ...(outcome.workbench_id ? { workbench_id: outcome.workbench_id } : {}),
+            ...(outcome.workbench_name ? { workbench_name: outcome.workbench_name } : {}),
+            ...(outcome.source_label ? { source_label: outcome.source_label } : {}),
+            ...(outcome.deep_link ? { deep_link: outcome.deep_link } : {}),
+            ...(outcome.actions && outcome.actions.length > 0 ? { actions: outcome.actions } : {}),
+          };
           // Supersede previous active card from the same recurring task to prevent card pile-up
           this.db
             .prepare("UPDATE personal_briefing_items SET status = 'resolved', updated_at = ? WHERE task_id = ? AND status = 'active'")
@@ -832,7 +972,7 @@ export class PersonalScheduler {
               task.title,
               summary,
               detailMarkdown,
-              context?.delayedFrom ? JSON.stringify({ delayed_from: context.delayedFrom }) : null,
+              Object.keys(cardMeta).length > 0 ? JSON.stringify(cardMeta) : null,
               contentHash,
               finishedAt,
               finishedAt,
@@ -841,23 +981,18 @@ export class PersonalScheduler {
             id: surfacedCardId,
             source_kind: 'automation',
             task_id: task.id,
+            ...(outcome.workbench_id ? { workbench_id: outcome.workbench_id } : {}),
+            ...(outcome.workbench_name ? { workbench_name: outcome.workbench_name } : {}),
+            ...(outcome.deep_link ? { deep_link: outcome.deep_link } : {}),
             signal_key: `automation:${task.id}`,
             mode: 'execution',
             severity,
             title: task.title,
             summary,
             detail_markdown: detailMarkdown,
-            source_label:
-              task.id === MORNING_BRIEFING_TASK_ID
-                ? '小黑每日早报'
-                : context?.delayedFrom
-                  ? '延迟触发 · 小黑定时'
-                  : '小黑定时巡检',
+            source_label: resolvedSourceLabel,
             certainty: 'computed',
-            actions: [
-              { id: 'ask_assistant', label: '深入追问小黑', kind: 'open_assistant', primary: true },
-              { id: 'dismiss', label: '标为已阅', kind: 'dismiss' },
-            ],
+            actions: resolvedActions,
             updated_at: finishedAt,
           };
         }
@@ -947,10 +1082,29 @@ export class PersonalScheduler {
       const cardKind = typeof row.card_kind === 'string' ? row.card_kind : 'result';
       const taskId = typeof row.task_id === 'string' ? row.task_id : undefined;
       let delayedFrom: string | null = null;
+      let metaWorkbenchId: string | undefined;
+      let metaWorkbenchName: string | undefined;
+      let metaSourceLabel: string | undefined;
+      let metaDeepLink: HomeSignalCard['deep_link'] | undefined;
+      let metaActions: HomeSignalAction[] | undefined;
       if (typeof row.meta_json === 'string' && row.meta_json) {
         try {
-          const parsed = JSON.parse(row.meta_json) as { delayed_from?: unknown };
+          const parsed = JSON.parse(row.meta_json) as {
+            delayed_from?: unknown;
+            workbench_id?: unknown;
+            workbench_name?: unknown;
+            source_label?: unknown;
+            deep_link?: HomeSignalCard['deep_link'];
+            actions?: HomeSignalAction[];
+          };
           if (typeof parsed.delayed_from === 'string') delayedFrom = parsed.delayed_from;
+          if (typeof parsed.workbench_id === 'string' && parsed.workbench_id) metaWorkbenchId = parsed.workbench_id;
+          if (typeof parsed.workbench_name === 'string' && parsed.workbench_name) {
+            metaWorkbenchName = parsed.workbench_name;
+          }
+          if (typeof parsed.source_label === 'string' && parsed.source_label) metaSourceLabel = parsed.source_label;
+          if (parsed.deep_link && typeof parsed.deep_link === 'object') metaDeepLink = parsed.deep_link;
+          if (Array.isArray(parsed.actions) && parsed.actions.length > 0) metaActions = parsed.actions;
         } catch {
           // Ignore invalid metadata
         }
@@ -987,18 +1141,24 @@ export class PersonalScheduler {
         id: String(row.id),
         source_kind: 'automation',
         task_id: taskId,
+        ...(metaWorkbenchId ? { workbench_id: metaWorkbenchId } : {}),
+        ...(metaWorkbenchName ? { workbench_name: metaWorkbenchName } : {}),
+        ...(metaDeepLink ? { deep_link: metaDeepLink } : {}),
         signal_key: `automation:${String(taskId ?? row.id)}`,
         mode: 'execution',
         severity: (row.severity as HomeSignalSeverity) || 'normal',
         title: String(row.title),
         summary: String(row.summary),
         detail_markdown: String(row.detail_markdown),
-        source_label: delayedFrom ? '延迟触发 · 小黑定时' : '小黑定时巡检',
+        source_label: metaSourceLabel || (delayedFrom ? '延迟触发 · 小黑定时' : '小黑定时巡检'),
         certainty: 'computed',
-        actions: [
-          { id: 'ask_assistant', label: '深入追问小黑', kind: 'open_assistant', primary: true },
-          { id: 'dismiss', label: '标为已阅', kind: 'dismiss' },
-        ],
+        actions:
+          metaActions && metaActions.length > 0
+            ? metaActions
+            : [
+                { id: 'ask_assistant', label: '深入追问小黑', kind: 'open_assistant', primary: true },
+                { id: 'dismiss', label: '标为已阅', kind: 'dismiss' },
+              ],
         updated_at: String(row.updated_at),
       };
     });

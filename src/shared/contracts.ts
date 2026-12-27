@@ -755,6 +755,17 @@ export type SeedEvent =
       badges: WorkbenchCloudBadgeItem[];
     }
   | {
+      type: 'workbench.local_badge.changed';
+      appId: string;
+      badge: {
+        count: number;
+        dot: boolean;
+        tone: 'danger' | 'warning' | 'info' | 'neutral';
+        autoClearOnFocus?: boolean;
+        updatedAt: string;
+      } | null;
+    }
+  | {
       type: 'workbench.run_started';
       appId: string;
       profile: import('./agent-runtime').WorkbenchAssistantProfile;
@@ -1131,6 +1142,8 @@ export type SeedApi = {
   homeAutomationsList(): Promise<{
     tasks: import('./home-contracts').PersonalAutomationTask[];
     runs: import('./home-contracts').PersonalAutomationRun[];
+    available_playbooks?: import('./home-contracts').HomeAutomationPlaybookOption[];
+    available_workbenches?: import('./home-contracts').HomeAutomationWorkbenchOption[];
   }>;
   homeAutomationsCreate(
     input: import('./home-contracts').PersonalAutomationCreateInput,
@@ -1290,6 +1303,10 @@ export type SeedApi = {
     yaml: string;
     snapshots: Record<string, import('./browser-work').BrowserPlaybookStepSnapshot>;
   } | null>;
+  browserWorkPlaybookOpenDraft(input: {
+    playbook?: import('./browser-work').BrowserPlaybook;
+    yaml?: string;
+  }): Promise<import('./browser-work').BrowserRecordingState>;
   browserWorkPlaybookSave(input: {
     playbook?: import('./browser-work').BrowserPlaybook;
     yaml?: string;
@@ -1638,6 +1655,7 @@ export const ipcChannels = {
   browserWorkRecordingCancel: 'seed:browser-work:recording-cancel',
   browserWorkPlaybooksList: 'seed:browser-work:playbooks-list',
   browserWorkPlaybookGet: 'seed:browser-work:playbook-get',
+  browserWorkPlaybookOpenDraft: 'seed:browser-work:playbook-open-draft',
   browserWorkPlaybookSave: 'seed:browser-work:playbook-save',
   browserWorkPlaybookClearSnapshots: 'seed:browser-work:playbook-clear-snapshots',
   browserWorkPlaybookDelete: 'seed:browser-work:playbook-delete',

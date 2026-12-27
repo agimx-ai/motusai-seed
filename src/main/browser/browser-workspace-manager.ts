@@ -83,6 +83,7 @@ type ManagedTab = {
   createdAt: number;
   refMap: Map<string, CachedRefTarget>;
   closingByManager?: boolean;
+  ephemeralBackground?: boolean;
 };
 
 const BACKGROUND_FALLBACK_BOUNDS: BrowserOverlayBounds = {
@@ -240,6 +241,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     startedAt: null,
   };
   private recordingStepSeq = 0;
+  private draftSource: 'recording' | 'exploration' = 'recording';
   private pendingNavSnapshotStepId: string | null = null;
   private pendingNavSnapshotTimer: NodeJS.Timeout | null = null;
   private readonly inFlightSnapshotCaptures = new Set<Promise<void>>();
@@ -926,7 +928,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   private createTabInternal(
     rawUrl?: string,
     activate = true,
-    opts?: { lazyLoad?: boolean; initialTitle?: string; initialFaviconUrl?: string; skipPersist?: boolean },
+    opts?: {
+      lazyLoad?: boolean;
+      initialTitle?: string;
+      initialFaviconUrl?: string;
+      skipPersist?: boolean;
+      ephemeralBackground?: boolean;
+    },
   ): ManagedTab {
     const ses = this.ensureGuestSession();
     const view = new WebContentsView({
@@ -960,6 +968,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       ...(lazyLoad ? { pendingLoadUrl: url } : {}),
       createdAt: Date.now(),
       refMap: new Map(),
+      ...(opts?.ephemeralBackground ? { ephemeralBackground: true } : {}),
     };
 
     const wc = view.webContents;
@@ -980,11 +989,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
     wc.on('did-start-loading', () => {
       tab.isLoading = true;
-      this.emitState();
+      if (!tab.ephemeralBackground) this.emitState();
     });
     wc.on('did-stop-loading', () => {
       tab.isLoading = false;
       this.syncTabMetadata(tab);
+      if (tab.ephemeralBackground) return;
       void this.syncOverlayForTab(tab);
       if (this.pendingNavSnapshotStepId && this.recording.active && tab.id === this.recording.tabId) {
         const pendingId = this.pendingNavSnapshotStepId;
@@ -1008,6 +1018,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.cdp.detach(wc);
       }
       this.syncTabMetadata(tab);
+      if (tab.ephemeralBackground) return;
       if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
       if (this.recording.active && !this.recording.paused && tab.id === this.recording.tabId && !tab.isBlank) {
         const last = this.recording.steps[this.recording.steps.length - 1];
@@ -1033,6 +1044,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       tab.url = nextUrl;
       tab.refMap.clear();
       this.syncTabMetadata(tab);
+      if (tab.ephemeralBackground) return;
       if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
       if (this.recording.active && !this.recording.paused && tab.id === this.recording.tabId && !tab.isBlank) {
         const last = this.recording.steps[this.recording.steps.length - 1];
@@ -1055,6 +1067,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     wc.on('page-title-updated', (_ev, title) => {
       if (title?.trim()) {
         tab.title = title.trim();
+        if (tab.ephemeralBackground) return;
         if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
         this.persistSessionTabsSoon();
         this.emitState();
@@ -1063,6 +1076,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     wc.on('page-favicon-updated', (_ev, favicons) => {
       if (Array.isArray(favicons) && favicons[0]) {
         tab.faviconUrl = favicons[0];
+        if (tab.ephemeralBackground) return;
         if (!tab.isBlank) this.vault.updateFavicon(tab.url, favicons[0]);
         this.persistSessionTabsSoon();
         this.emitState();
@@ -1102,30 +1116,53 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     });
 
     this.tabs.set(id, tab);
-    this.tabOrder.push(id);
-    if (activate || !this.activeTabId) {
-      this.activeTabId = id;
-      this.popover = null;
-      this.popoverAnchor = null;
-      this.omnibox = null;
+    if (!tab.ephemeralBackground) {
+      this.tabOrder.push(id);
+      if (activate || !this.activeTabId) {
+        this.activeTabId = id;
+        this.popover = null;
+        this.popoverAnchor = null;
+        this.omnibox = null;
+      }
     }
 
     if (hasUrl && !lazyLoad) {
       void wc.loadURL(url).catch(() => undefined);
     }
-    if (tab.devicePreset !== 'desktop') {
+    if (tab.devicePreset !== 'desktop' && !tab.ephemeralBackground) {
       wc.once('dom-ready', () => {
         if (!wc.isDestroyed()) {
           this.applyDevicePresetToTab(tab, tab.devicePreset);
         }
       });
     }
-    if (!opts?.skipPersist) {
+    if (!opts?.skipPersist && !tab.ephemeralBackground) {
       this.persistSessionTabsSoon();
       this.syncZOrderAndVisibility();
       this.emitState();
     }
     return tab;
+  }
+
+  private disposeEphemeralTab(tabId: string): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab || !tab.ephemeralBackground) return;
+    tab.closingByManager = true;
+    this.clearIdleDebuggerDetachTimer(tabId);
+    const wc = this.getLiveWebContents(tab.view);
+    if (wc) {
+      try {
+        this.cdp.detach(wc);
+      } catch {
+        // Ignore detach errors
+      }
+      try {
+        wc.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    this.tabs.delete(tabId);
   }
 
   private handleUnexpectedTabDestroyed(tab: ManagedTab): void {
@@ -2022,14 +2059,16 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     tab.isBlank = targetUrl === 'about:blank';
     tab.isLoading = !tab.isBlank;
     tab.title = tab.isBlank ? '新标签页' : displayHostForUrl(targetUrl);
-    this.activeTabId = tab.id;
-    this.popover = null;
-    this.popoverAnchor = null;
-    this.omnibox = null;
-    this.activeAnnotationId = null;
-    this.persistSessionTabsSoon();
-    this.syncZOrderAndVisibility();
-    this.emitState();
+    if (!tab.ephemeralBackground) {
+      this.activeTabId = tab.id;
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+      this.activeAnnotationId = null;
+      this.persistSessionTabsSoon();
+      this.syncZOrderAndVisibility();
+      this.emitState();
+    }
     const wc = this.getLiveWebContents(tab.view);
     if (!tab.isBlank && wc) {
       const currentUrl = wc.getURL();
@@ -2585,6 +2624,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       await this.capturePlaceholderBeforeHide();
     }
     this.mode = 'idle';
+    this.draftSource = 'recording';
     this.recording = {
       ...this.recording,
       active: false,
@@ -2647,6 +2687,58 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     return this.playbookStore.get(id);
   }
 
+  async openPlaybookDraftForSave(input: {
+    playbook?: BrowserPlaybook;
+    yaml?: string;
+  }): Promise<BrowserRecordingState> {
+    if (this.recording.active) {
+      throw new Error('当前正在录制剧本，请先结束录制后再保存探索草稿。');
+    }
+    const rawYaml = typeof input.yaml === 'string' && input.yaml.trim() ? input.yaml.trim() : '';
+    const draft = rawYaml
+      ? parsePlaybookYaml(rawYaml, input.playbook?.id || undefined)
+      : input.playbook
+        ? parsePlaybookYaml(serializePlaybookYaml(input.playbook), input.playbook.id)
+        : (() => {
+            throw new Error('缺少可保存的探索剧本草稿。');
+          })();
+    const draftYaml = serializePlaybookYaml(draft);
+    if (!this.modalPanel && !this.modalOccluded) {
+      await this.capturePlaceholderBeforeHide();
+    }
+    this.mode = 'idle';
+    this.draftSource = 'exploration';
+    this.recording = {
+      active: false,
+      paused: false,
+      tabId: this.activeTabId,
+      startUrl: draft.start_url,
+      siteOrigin: draft.site_origin,
+      steps: draft.steps,
+      snapshots: {},
+      draftPlaybook: draft,
+      draftYaml,
+      startedAt: draft.created_at,
+    };
+    this.popover = null;
+    this.popoverAnchor = null;
+    this.omnibox = null;
+    this.composer.visible = true;
+    this.modalPanel = 'save-playbook';
+    this.syncZOrderAndVisibility();
+    const mainWin = this.getMainWindow();
+    if (mainWin && !mainWin.isDestroyed() && !mainWin.webContents.isDestroyed()) {
+      mainWin.webContents.focus();
+    }
+    void this.syncOverlayForTab(this.getActiveTab());
+    this.emitState();
+    return {
+      ...this.recording,
+      steps: [...this.recording.steps],
+      snapshots: { ...this.recording.snapshots },
+    };
+  }
+
   savePlaybook(input: {
     playbook?: BrowserPlaybook;
     yaml?: string;
@@ -2679,8 +2771,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           this.pagePlaceholderDataUrl = null;
         }
       }
+      const shouldCollapseComposer = this.draftSource !== 'exploration';
       this.resetRecordingState();
-      this.composer.expanded = false;
+      this.draftSource = 'recording';
+      if (shouldCollapseComposer) {
+        this.composer.expanded = false;
+      }
     }
     this.syncZOrderAndVisibility();
     this.emitState();
@@ -2996,6 +3092,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     params?: Record<string, unknown>;
     tabId?: string;
     callerPluginId?: string;
+    silentBackground?: boolean;
     healStep?: PlaybookExecutionDriver['healStep'];
   }): Promise<BrowserPlaybookRunResult> {
     let playbook: BrowserPlaybook;
@@ -3015,6 +3112,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       throw new Error('run_playbook 需要提供 playbook_id 或 yaml 剧本内容。');
     }
 
+    const silentBackground = input.silentBackground === true;
     const isExternalPluginCaller =
       Boolean(input.callerPluginId) &&
       input.callerPluginId !== 'builtin.browser' &&
@@ -3023,15 +3121,29 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
     const runId = `pb_run_${randomUUID().slice(0, 8)}`;
     this.activeCapabilityOps += 1;
-    this.setAgentRunState({
-      runId,
-      stepCount: 0,
-      stepLabel: isExternalPluginCaller
-        ? `插件驱动代劳剧本「${playbook.name}」`
-        : `准备运行剧本「${playbook.name}」`,
-      paused: false,
-      status: 'running',
-    });
+    let ephemeralTabId: string | undefined;
+    if (silentBackground && !input.tabId) {
+      const bgTab = this.createTabInternal(undefined, false, {
+        skipPersist: true,
+        ephemeralBackground: true,
+      });
+      ephemeralTabId = bgTab.id;
+      this.syncBackgroundThrottling();
+    } else if (!silentBackground) {
+      this.setAgentRunState({
+        runId,
+        stepCount: 0,
+        stepLabel: isExternalPluginCaller
+          ? `插件驱动代劳剧本「${playbook.name}」`
+          : `准备运行剧本「${playbook.name}」`,
+        paused: false,
+        status: 'running',
+      });
+    } else {
+      this.syncBackgroundThrottling();
+    }
+
+    const effectiveTabId = input.tabId || ephemeralTabId;
 
     try {
       const driver: PlaybookExecutionDriver = {
@@ -3046,13 +3158,18 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
               mime_type: d.mimeType,
               url: d.url,
             })),
-        onProgress: ({ stepIndex, stepLabel }) => {
-          this.setAgentRunState({ stepCount: stepIndex, stepLabel });
-        },
+        ...(!silentBackground
+          ? {
+              onProgress: ({ stepIndex, stepLabel }: { stepIndex: number; stepLabel: string }) => {
+                this.setAgentRunState({ stepCount: stepIndex, stepLabel });
+              },
+            }
+          : {}),
         ...(input.healStep ? { healStep: input.healStep } : {}),
       };
       const result = await runBrowserPlaybook(playbook, input.params, driver, {
-        ...(input.tabId ? { tabId: input.tabId } : {}),
+        ...(effectiveTabId ? { tabId: effectiveTabId } : {}),
+        ...(silentBackground ? { silentBackground: true } : {}),
       });
       if (result.ok && isPersistedLocal) {
         this.playbookStore.recordRun(playbook.id);
@@ -3072,8 +3189,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       }
       return result;
     } finally {
+      if (ephemeralTabId) {
+        this.disposeEphemeralTab(ephemeralTabId);
+      }
       this.activeCapabilityOps = Math.max(0, this.activeCapabilityOps - 1);
-      if (this.agentActivity.runId === runId) {
+      if (!silentBackground && this.agentActivity.runId === runId) {
         this.setAgentRunState({
           runId: null,
           stepLabel: '',
@@ -3543,7 +3663,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 15_000;
 
       if (action === 'goto' && typeof args.url === 'string') {
-        this.setAgentRunState({ stepLabel: `打开 ${displayHostForUrl(args.url)}` });
+        if (!tab.ephemeralBackground) {
+          this.setAgentRunState({ stepLabel: `打开 ${displayHostForUrl(args.url)}` });
+        }
         await this.navigate({ tabId: tab.id, url: args.url });
         await this.waitForLoadSettle(tab, timeoutMs);
         await this.ensureTabViewportReady(tab);
@@ -3670,10 +3792,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
                 : actInput.action === 'hover'
                   ? '正在定位元素'
                   : '正在操作页面';
-      this.setAgentRunState({
-        stepCount: this.agentActivity.stepCount + 1,
-        stepLabel: humanStepLabel,
-      });
+      if (!tab.ephemeralBackground) {
+        this.setAgentRunState({
+          stepCount: this.agentActivity.stepCount + 1,
+          stepLabel: humanStepLabel,
+        });
+      }
       const popupCapture: { openedTab: ManagedTab | null } = { openedTab: null };
       this.pendingActPopupCapture = popupCapture;
       let res;

@@ -479,6 +479,23 @@ function ensureHostSubscription() {
       workbenchSidebar.applyCloudBadges(event.mode, event.badges, event.providerPluginId);
       return;
     }
+    if (event.type === 'workbench.local_badge.changed') {
+      if (event.badge) {
+        workbenchSidebar.setAppBadge(
+          event.appId,
+          {
+            count: event.badge.count,
+            dot: event.badge.dot,
+            tone: normalizeWorkbenchBadgeTone(event.badge.tone),
+            autoClearOnFocus: event.badge.autoClearOnFocus ?? true,
+          },
+          { source: 'local', updatedAt: event.badge.updatedAt },
+        );
+      } else {
+        workbenchSidebar.clearAppBadge(event.appId);
+      }
+      return;
+    }
     if (event.type === 'workbench.run_started') {
       workbenchSidebar.setAppRunning(event.appId, true, event.profile);
       return;

@@ -173,7 +173,7 @@ export async function runBrowserPlaybook(
   playbook: BrowserPlaybook,
   rawParams: Record<string, unknown> | undefined,
   driver: PlaybookExecutionDriver,
-  options?: { tabId?: string },
+  options?: { tabId?: string; silentBackground?: boolean },
 ): Promise<BrowserPlaybookRunResult> {
   const params = resolvePlaybookParams(playbook, rawParams);
   const outputs: Record<string, unknown> = {};
@@ -220,12 +220,17 @@ export async function runBrowserPlaybook(
         if (navRes?.url) finalUrl = navRes.url;
         if (navRes?.title) finalTitle = navRes.title;
 
-        if (step.on_login_required === 'handover') {
+        if (step.on_login_required === 'handover' || step.on_login_required === 'fail') {
           const snap = (await driver.invokeBrowserTool('snapshot', {
             ...(activeTabId ? { tab_id: activeTabId } : {}),
             max_elements: 60,
           })) as BrowserPageSnapshotResult;
           if (snap?.is_login_page) {
+            if (options?.silentBackground || step.on_login_required === 'fail') {
+              throw new Error(
+                `LOGIN_REQUIRED: 运行「${playbook.name}」需要先完成网页登录，请打开「代劳」完成后再试。`,
+              );
+            }
             await driver.invokeBrowserTool('handover', {
               ...(activeTabId ? { tab_id: activeTabId } : {}),
               reason: 'login',
@@ -277,6 +282,11 @@ export async function runBrowserPlaybook(
           max_elements: 60,
         })) as BrowserPageSnapshotResult;
         if (snap?.is_login_page) {
+          if (options?.silentBackground) {
+            throw new Error(
+              `LOGIN_REQUIRED: 运行「${playbook.name}」需要先完成网页登录，请打开「代劳」完成后再试。`,
+            );
+          }
           await driver.invokeBrowserTool('handover', {
             ...(activeTabId ? { tab_id: activeTabId } : {}),
             reason: 'login',

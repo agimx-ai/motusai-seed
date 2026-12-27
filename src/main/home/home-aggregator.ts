@@ -221,6 +221,8 @@ export function mergeHomeBriefingSources(input: {
     if (input.dismissedLocalIds?.has(autoCard.id)) continue;
     if (seenCardIds.has(autoCard.id)) continue;
     seenCardIds.add(autoCard.id);
+    const wbId = (autoCard.workbench_id ?? autoCard.deep_link?.appId ?? '').trim();
+    if (wbId) seenProviderWorkbenchIds.add(wbId);
     cards.push(autoCard);
   }
 

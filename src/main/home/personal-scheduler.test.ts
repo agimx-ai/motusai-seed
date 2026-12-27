@@ -355,4 +355,62 @@ describe('PersonalScheduler (croner + SQLite + HEARTBEAT_OK)', () => {
 
     scheduler.dispose();
   });
+
+  it('persists playbook_config, data_fingerprint, and workbench deep_link briefing metadata across restarts (M-4)', async () => {
+    const dbPath = createTempDbPath();
+    const s1 = new PersonalScheduler({
+      dbPath,
+      executeTask: async (task) => ({
+        text: `「${task.playbook_config?.playbook_name}」已完成 0 Token 抓数，共 3 条。`,
+        severity: 'normal',
+        workbench_id: task.playbook_config?.target_workbench_id,
+        workbench_name: task.playbook_config?.target_workbench_name,
+        source_label: '代劳巡检（0 Token）· AFU 发货速览',
+        deep_link: { target: 'workbench', appId: task.playbook_config?.target_workbench_id },
+        data_fingerprint: 'fp_orders_v1',
+      }),
+    });
+
+    const created = s1.createTask({
+      title: 'AFU 发货 0-Token 巡检',
+      kind: 'cron',
+      cron_expr: '0 9 * * 1-5',
+      playbook_config: {
+        playbook_id: 'workbench:afu-shipments',
+        playbook_name: 'AFU 发货采集',
+        target_workbench_id: 'afu-overview',
+        target_workbench_name: 'AFU 发货速览',
+        target_collection: 'shipments',
+        notify_workbench_badge: true,
+        report_mode: 'on_change',
+      },
+    });
+    expect(created.playbook_config?.playbook_id).toBe('workbench:afu-shipments');
+    expect(created.prompt).toContain('AFU 发货采集');
+
+    const run = await s1.runTaskNow(created.id);
+    expect(run.status).toBe('ok');
+    expect(s1.getTaskDataFingerprint(created.id)).toBe('fp_orders_v1');
+    s1.dispose();
+
+    // Reload from SQLite and confirm full persistence
+    const s2 = new PersonalScheduler({ dbPath, executeTask: async () => ({ text: 'HEARTBEAT_OK' }) });
+    const reloaded = s2.getTask(created.id);
+    expect(reloaded?.playbook_config).toMatchObject({
+      playbook_id: 'workbench:afu-shipments',
+      target_workbench_id: 'afu-overview',
+      target_collection: 'shipments',
+      notify_workbench_badge: true,
+    });
+    expect(s2.getTaskDataFingerprint(created.id)).toBe('fp_orders_v1');
+    const cards = s2.listActiveBriefingCards();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      workbench_id: 'afu-overview',
+      workbench_name: 'AFU 发货速览',
+      source_label: '代劳巡检（0 Token）· AFU 发货速览',
+      deep_link: { target: 'workbench', appId: 'afu-overview' },
+    });
+    s2.dispose();
+  });
 });

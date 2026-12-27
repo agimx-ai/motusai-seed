@@ -222,6 +222,7 @@ const ipcChannels = {
   browserWorkRecordingCancel: 'seed:browser-work:recording-cancel',
   browserWorkPlaybooksList: 'seed:browser-work:playbooks-list',
   browserWorkPlaybookGet: 'seed:browser-work:playbook-get',
+  browserWorkPlaybookOpenDraft: 'seed:browser-work:playbook-open-draft',
   browserWorkPlaybookSave: 'seed:browser-work:playbook-save',
   browserWorkPlaybookClearSnapshots: 'seed:browser-work:playbook-clear-snapshots',
   browserWorkPlaybookDelete: 'seed:browser-work:playbook-delete',
@@ -516,6 +517,8 @@ const api: SeedApi = {
   browserWorkRecordingCancel: () => ipcRenderer.invoke(ipcChannels.browserWorkRecordingCancel),
   browserWorkPlaybooksList: () => ipcRenderer.invoke(ipcChannels.browserWorkPlaybooksList),
   browserWorkPlaybookGet: (id) => ipcRenderer.invoke(ipcChannels.browserWorkPlaybookGet, id),
+  browserWorkPlaybookOpenDraft: (input) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkPlaybookOpenDraft, input),
   browserWorkPlaybookSave: (input) => ipcRenderer.invoke(ipcChannels.browserWorkPlaybookSave, input),
   browserWorkPlaybookClearSnapshots: (id) =>
     ipcRenderer.invoke(ipcChannels.browserWorkPlaybookClearSnapshots, id),

@@ -233,6 +233,12 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
 
     if (msg.role === 'tool') {
       const parsedOutput = tryParseJson(msg.text);
+      const mergedOutput =
+        msg.tool_details && typeof msg.tool_details === 'object' && !Array.isArray(msg.tool_details)
+          ? parsedOutput && typeof parsedOutput === 'object' && !Array.isArray(parsedOutput)
+            ? { ...msg.tool_details, ...(parsedOutput as Record<string, unknown>) }
+            : msg.tool_details
+          : parsedOutput;
       const tracked = msg.tool_call_id ? toolPartByCallId.get(msg.tool_call_id) : undefined;
       if (tracked) {
         const isHumanWaitResume = Boolean(msg.tool_call_id && pendingHumanWaitCallIds.delete(msg.tool_call_id));
@@ -252,7 +258,7 @@ export function sessionMessagesToUIMessages(messages: BuiltinAgentSessionMessage
               toolCallId: tracked.part.toolCallId,
               state: 'output-available',
               input: tracked.part.input,
-              output: parsedOutput,
+              output: mergedOutput,
             };
         tracked.message.parts[tracked.index] = updated;
         toolPartByCallId.set(tracked.part.toolCallId, { ...tracked, part: updated });

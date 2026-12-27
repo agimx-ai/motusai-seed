@@ -845,16 +845,33 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.homePersonalSpeakStop, (_event, streamId) =>
     runtime.homePersonalSpeakStop(z.string().min(1).max(160).optional().parse(streamId)),
   );
+  const playbookConfigSchema = z
+    .object({
+      playbook_id: z.string().trim().min(1).max(160),
+      playbook_name: z.string().trim().max(120).optional(),
+      params: z.record(z.string(), z.unknown()).optional(),
+      target_workbench_id: z.string().trim().max(120).optional(),
+      target_workbench_name: z.string().trim().max(120).optional(),
+      target_collection: z.string().trim().max(120).optional(),
+      column_map: z.record(z.string(), z.string()).optional(),
+      upsert_on: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
+      notify_workbench_badge: z.boolean().optional(),
+      report_mode: z.enum(['always', 'on_change']).optional(),
+      alert_keywords: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    })
+    .strict();
+
   handle(ipcChannels.homeAutomationsList, () => runtime.homeAutomationsList());
   handle(ipcChannels.homeAutomationsCreate, (_event, input) => {
     const parsed = z
       .object({
         title: z.string().trim().min(1).max(120),
-        prompt: z.string().trim().min(1).max(4000),
+        prompt: z.string().trim().max(4000).optional(),
         kind: z.enum(['cron', 'once', 'heartbeat']),
         cron_expr: z.string().max(120).nullable().optional(),
         run_at: z.string().max(80).nullable().optional(),
         enabled: z.boolean().optional(),
+        playbook_config: playbookConfigSchema.nullable().optional(),
       })
       .strict()
       .parse(input);
@@ -865,11 +882,12 @@ export function registerIpc(runtime: SeedRuntime) {
     const parsed = z
       .object({
         title: z.string().trim().min(1).max(120).optional(),
-        prompt: z.string().trim().min(1).max(4000).optional(),
+        prompt: z.string().trim().max(4000).optional(),
         kind: z.enum(['cron', 'once', 'heartbeat']).optional(),
         cron_expr: z.string().max(120).nullable().optional(),
         run_at: z.string().max(80).nullable().optional(),
         enabled: z.boolean().optional(),
+        playbook_config: playbookConfigSchema.nullable().optional(),
       })
       .strict()
       .parse(patch);
@@ -1287,6 +1305,19 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.browserWorkPlaybooksList, () => runtime.browserWorkPlaybooksList());
   handle(ipcChannels.browserWorkPlaybookGet, (_event, id) =>
     runtime.browserWorkPlaybookGet(z.string().min(1).max(120).parse(id)),
+  );
+  handle(ipcChannels.browserWorkPlaybookOpenDraft, (_event, input) =>
+    runtime.browserWorkPlaybookOpenDraft(
+      z
+        .object({
+          playbook: z.record(z.string(), z.unknown()).optional(),
+          yaml: z.string().max(200_000).optional(),
+        })
+        .parse(input) as {
+        playbook?: import('../shared/browser-work').BrowserPlaybook;
+        yaml?: string;
+      },
+    ),
   );
   handle(ipcChannels.browserWorkPlaybookSave, (_event, input) =>
     runtime.browserWorkPlaybookSave(

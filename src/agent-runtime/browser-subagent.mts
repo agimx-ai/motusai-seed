@@ -16,6 +16,11 @@ import {
 import { Type } from 'typebox';
 import { parse as parseYaml } from 'yaml';
 import { BUILTIN_BROWSER_PLUGIN_ID } from '../shared/builtin-capabilities.js';
+import {
+  distillExplorationToPlaybook,
+  type BrowserExplorationPlaybookDraft,
+  type BrowserExplorationTraceStep,
+} from '../shared/browser-exploration-playbook.js';
 import type { CapabilityApprovalInput } from './capability-approval.mjs';
 import { createCompactionPolicyExtension } from './compaction-policy.mjs';
 import { createBrowserContextHygieneExtension } from './browser-context-hygiene.mjs';
@@ -198,12 +203,19 @@ export type BrowserRefMeta = {
   inputType?: string;
 };
 
+type ExplorationTraceCollector = {
+  startUrl: string;
+  pageTitle: string;
+  steps: BrowserExplorationTraceStep[];
+};
+
 type CachedSubagentEntry = {
   id: string;
   session: AgentSession;
   modelProfileId: string;
   lastUsedAt: number;
   refMeta: Map<string, BrowserRefMeta>;
+  traceRef: { current: ExplorationTraceCollector | null };
   optionsRef: { current: BrowserSubagentPoolOptions };
 };
 
@@ -421,10 +433,117 @@ function formatBrowserToolResult(raw: unknown): {
   };
 }
 
+function markdownLooksTabular(text: string): boolean {
+  if (!text) return false;
+  if (/\|\s*:?-{2,}:?\s*\|/.test(text)) return true;
+  const pipeLines = text.split('\n').filter((line) => (line.match(/\|/g)?.length ?? 0) >= 3);
+  return pipeLines.length >= 2;
+}
+
 export function buildAtomicBrowserTools(
   optionsRef: { current: BrowserSubagentPoolOptions },
   refMeta: Map<string, BrowserRefMeta>,
+  traceRef?: { current: ExplorationTraceCollector | null },
 ): ToolDefinition[] {
+  const recordTrace = (
+    method: string,
+    args: Record<string, unknown>,
+    rawResult: unknown,
+    metaForRef?: BrowserRefMeta,
+  ) => {
+    const collector = traceRef?.current;
+    if (!collector) return;
+    const rec =
+      rawResult && typeof rawResult === 'object' && !Array.isArray(rawResult)
+        ? (rawResult as Record<string, unknown>)
+        : null;
+    const resUrl = typeof rec?.url === 'string' ? rec.url.trim() : '';
+    const resTitle = typeof rec?.title === 'string' ? rec.title.trim() : '';
+    if (!collector.startUrl && /^https?:\/\//i.test(resUrl)) {
+      collector.startUrl = resUrl;
+    }
+    if (resTitle) {
+      collector.pageTitle = resTitle;
+    }
+
+    if (method === 'navigate') {
+      const action = typeof args.action === 'string' ? args.action : typeof args.url === 'string' ? 'goto' : 'wait';
+      if (action === 'goto') {
+        const navUrl = (typeof args.url === 'string' ? args.url.trim() : '') || resUrl;
+        if (/^https?:\/\//i.test(navUrl)) {
+          if (!collector.startUrl) collector.startUrl = navUrl;
+          collector.steps.push({
+            action: 'navigate',
+            url: navUrl,
+          });
+        }
+      } else if (action === 'wait') {
+        const waitSel = typeof args.wait_for_selector === 'string' ? args.wait_for_selector.trim() : '';
+        const waitText = typeof args.wait_for_text === 'string' ? args.wait_for_text.trim() : '';
+        if (waitSel || waitText) {
+          collector.steps.push({
+            action: 'wait_for',
+            ...(waitSel ? { wait_for_selector: waitSel } : {}),
+            ...(waitText ? { wait_for_text: waitText } : {}),
+            ...(typeof args.timeout_ms === 'number' ? { timeout_ms: args.timeout_ms } : {}),
+          });
+        }
+      }
+      return;
+    }
+
+    if (method === 'act') {
+      const act = typeof args.action === 'string' ? args.action : '';
+      const selector = typeof args.selector === 'string' ? args.selector.trim() : '';
+      const locator = {
+        ...(metaForRef?.role ? { role: metaForRef.role } : {}),
+        ...(metaForRef?.name ? { name: metaForRef.name } : {}),
+        ...(selector ? { fallback_css: selector } : {}),
+      };
+      const hasLocator = Object.keys(locator).length > 0;
+      if ((act === 'click' || act === 'double_click') && hasLocator) {
+        collector.steps.push({ action: 'click', locator });
+      } else if ((act === 'fill' || act === 'type') && hasLocator) {
+        const value = typeof args.text === 'string' ? args.text : typeof args.value === 'string' ? args.value : '';
+        collector.steps.push({
+          action: 'fill',
+          locator,
+          value,
+          is_password: metaForRef?.inputType === 'password',
+        });
+      } else if (act === 'select' && hasLocator) {
+        const value = typeof args.value === 'string' ? args.value : typeof args.text === 'string' ? args.text : '';
+        collector.steps.push({ action: 'select', locator, value });
+      } else if (act === 'press_key' && typeof args.key === 'string' && args.key.trim()) {
+        collector.steps.push({ action: 'press_key', key: args.key.trim() });
+      }
+      return;
+    }
+
+    if (method === 'read') {
+      const mode = typeof args.mode === 'string' ? args.mode : 'markdown';
+      if (mode === 'console' || mode === 'network') return;
+      const content = typeof rec?.content === 'string' ? rec.content.trim() : '';
+      if (!content) return;
+      const selector = typeof args.selector === 'string' ? args.selector.trim() : '';
+      const isTable = markdownLooksTabular(content);
+      collector.steps.push({
+        action: 'extract',
+        ...(selector ? { locator: { fallback_css: selector } } : {}),
+        extract_mode: isTable ? 'table' : 'text',
+        extract_key: isTable ? 'extracted_table' : 'page_content',
+      });
+      return;
+    }
+
+    if (method === 'handover' || method === 'autofill') {
+      collector.steps.push({
+        action: 'handover_login',
+        intent: '等待你完成网页登录或验证',
+      });
+    }
+  };
+
   const invoke = async (
     method: string,
     methodLabel: string,
@@ -433,6 +552,8 @@ export function buildAtomicBrowserTools(
     signal?: AbortSignal,
     approvalExtra?: { annotations?: Record<string, unknown>; displayArguments?: Record<string, unknown> },
   ) => {
+    const preRefKey = typeof args.ref === 'string' ? args.ref.trim() : '';
+    const preRefMeta = preRefKey ? refMeta.get(preRefKey) : undefined;
     const options = optionsRef.current;
     const normalizedArgs =
       !args.tab_id && options.defaultTabId ? { ...args, tab_id: options.defaultTabId } : args;
@@ -501,6 +622,7 @@ export function buildAtomicBrowserTools(
         }
       }
     }
+    recordTrace(method, normalizedArgs, raw, preRefMeta);
     const formatted = formatBrowserToolResult(raw);
     return {
       content: formatted.content,
@@ -767,8 +889,9 @@ export class BrowserSubagentPool {
       codemode: { mode: 'on' },
     });
     const refMeta = new Map<string, BrowserRefMeta>();
+    const traceRef: { current: ExplorationTraceCollector | null } = { current: null };
     const optionsRef = { current: options };
-    const atomicTools = buildAtomicBrowserTools(optionsRef, refMeta);
+    const atomicTools = buildAtomicBrowserTools(optionsRef, refMeta, traceRef);
 
     const resourceLoader = new DefaultResourceLoader({
       cwd: options.cwd,
@@ -812,6 +935,7 @@ export class BrowserSubagentPool {
       modelProfileId: resolved.profileId,
       lastUsedAt: Date.now(),
       refMeta,
+      traceRef,
       optionsRef,
     };
     this.cache.set(id, entry);
@@ -861,6 +985,12 @@ export class BrowserSubagentPool {
 
         const executeAttempt = async (continueId?: string, forceFallback = false) => {
           const { entry, resolved } = await this.getOrCreateSubagent(runOptions, continueId, forceFallback);
+          const collector: ExplorationTraceCollector = {
+            startUrl: typeof params.url === 'string' && /^https?:\/\//i.test(params.url.trim()) ? params.url.trim() : '',
+            pageTitle: '',
+            steps: [],
+          };
+          entry.traceRef.current = collector;
           let stepCount = 0;
           let finalReply = '';
           let lastStopReason = '';
@@ -969,12 +1099,12 @@ export class BrowserSubagentPool {
                 model: resolved.model.id,
               });
               if (finalReply) {
-                return { entry, resolved, stepCount, finalReply, lastStopReason: 'timeout', lastErrorMessage: timeoutMsg };
+                return { entry, resolved, stepCount, finalReply, lastStopReason: 'timeout', lastErrorMessage: timeoutMsg, collector };
               }
               throw new Error(timeoutMsg);
             }
             entry.lastUsedAt = Date.now();
-            return { entry, resolved, stepCount, finalReply, lastStopReason, lastErrorMessage };
+            return { entry, resolved, stepCount, finalReply, lastStopReason, lastErrorMessage, collector };
           } catch (error) {
             if (timedOut) {
               this.disposeEntry(entry.id);
@@ -996,6 +1126,7 @@ export class BrowserSubagentPool {
             });
             throw error;
           } finally {
+            entry.traceRef.current = null;
             clearTimeout(attemptTimer);
             signal?.removeEventListener('abort', onAbort);
             unsubscribe();
@@ -1036,6 +1167,16 @@ export class BrowserSubagentPool {
         }
 
         const resultSummary = attempt.finalReply || '已完成网页操作。';
+        const explorationDraft: BrowserExplorationPlaybookDraft | null =
+          attempt.stepCount > 0 && attempt.collector
+            ? distillExplorationToPlaybook({
+                goal: params.goal,
+                startUrl: attempt.collector.startUrl,
+                pageTitle: attempt.collector.pageTitle,
+                steps: attempt.collector.steps,
+                idFactory: () => `pb_exp_${randomUUID().slice(0, 8)}`,
+              })
+            : null;
         options.onProgress?.({
           subagent_id: attempt.entry.id,
           phase: 'completed',
@@ -1054,6 +1195,7 @@ export class BrowserSubagentPool {
             model: attempt.resolved.model.id,
             thinking_level: attempt.resolved.thinkingLevel,
             step_count: attempt.stepCount,
+            ...(explorationDraft ? { exploration_playbook_draft: explorationDraft } : {}),
           },
         };
       },
