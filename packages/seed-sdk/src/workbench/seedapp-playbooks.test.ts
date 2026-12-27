@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { bootstrapWorkbench } from './bootstrap.mjs';
 import { inspectSeedAppArchive, packWorkbenchApp } from './seedapp.mjs';
 import { verifyWorkbenchApp } from './verify.mjs';
 
@@ -37,6 +38,11 @@ steps:
     url: https://erp.company.com/orders
     intent: 打开订单页
   - id: s2
+    action: wait_for
+    wait_for_selector: "#ordersTable tbody tr"
+    timeout_ms: 10000
+    intent: 等待异步订单表渲染
+  - id: s3
     action: extract
     locator:
       fallback_css: "#ordersTable"
@@ -112,7 +118,7 @@ describe('Workbench bundled playbooks (playbooks/<slug>.yaml)', () => {
         name: 'ERP 待发货订单采集',
         siteOrigin: 'https://erp.company.com',
         riskLevel: 'read',
-        stepCount: 2,
+        stepCount: 3,
         snapshotCount: 2,
       },
     ]);
@@ -186,5 +192,88 @@ describe('Workbench bundled playbooks (playbooks/<slug>.yaml)', () => {
     const messages = verified.result.issues.map((i) => i.message).join('\n');
     expect(messages).toContain('forbidden URI scheme');
     expect(messages).toContain('plaintext passwords');
+  });
+
+  it('enforces strong browser capability types in verifyWorkbenchApp typecheck (accepts valid args/outputs, rejects extra fields and res.rows)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'seedapp-pb-ts-'));
+    dirs.push(root);
+    const wbRoot = join(root, 'wb-root');
+    const goodDir = join(root, 'good-app');
+    const badDir = join(root, 'bad-app');
+    mkdirSync(join(goodDir, 'playbooks'), { recursive: true });
+    mkdirSync(badDir, { recursive: true });
+
+    await bootstrapWorkbench({ rootDir: wbRoot });
+
+    const metaWithBrowser = JSON.stringify(
+      {
+        ...JSON.parse(VALID_META),
+        capabilities: ['browser'],
+      },
+      null,
+      2,
+    );
+    writeFileSync(join(goodDir, 'meta.json'), metaWithBrowser, 'utf8');
+    writeFileSync(join(goodDir, 'playbooks', 'sync-erp.yaml'), VALID_PLAYBOOK_YAML, 'utf8');
+    writeFileSync(
+      join(goodDir, 'App.tsx'),
+      `import { useSeedCapability, type SeedBrowserTableOutput } from '@workbench/sdk';
+import { WorkbenchPage } from '@workbench/ui';
+export default function App() {
+  const { invoke } = useSeedCapability();
+  async function sync() {
+    const res = await invoke('browser', 'run_playbook', {
+      playbook_id: 'workbench:sync-erp',
+      params: { month: '2026-12' },
+    });
+    if (!res.ok) throw new Error(res.error || 'failed');
+    const table = res.outputs.orders as SeedBrowserTableOutput | undefined;
+    return table?.rows.length ?? 0;
+  }
+  return <WorkbenchPage><button onClick={() => void sync()}>Sync</button></WorkbenchPage>;
+}
+`,
+      'utf8',
+    );
+
+    const goodResult = await verifyWorkbenchApp({
+      workbenchRoot: wbRoot,
+      appId: 'erp-sync-board',
+      sourceDir: goodDir,
+      runTypecheck: true,
+    });
+    expect(goodResult.result.issues).toEqual([]);
+    expect(goodResult.result.ok).toBe(true);
+
+    writeFileSync(join(badDir, 'meta.json'), metaWithBrowser, 'utf8');
+    writeFileSync(
+      join(badDir, 'App.tsx'),
+      `import { useSeedCapability } from '@workbench/sdk';
+import { WorkbenchPage } from '@workbench/ui';
+export default function App() {
+  const { invoke } = useSeedCapability();
+  async function sync() {
+    const res = await invoke('browser', 'run_playbook', {
+      playbook_id: 'workbench:sync-erp',
+      trigger_source: 'manual',
+    });
+    return res.rows;
+  }
+  return <WorkbenchPage><button onClick={() => void sync()}>Sync</button></WorkbenchPage>;
+}
+`,
+      'utf8',
+    );
+
+    const badResult = await verifyWorkbenchApp({
+      workbenchRoot: wbRoot,
+      appId: 'erp-sync-board',
+      sourceDir: badDir,
+      runTypecheck: true,
+    });
+    expect(badResult.result.ok).toBe(false);
+    const tsMessages = badResult.result.issues.map((i) => i.message).join('\n');
+    expect(tsMessages).toContain('TS2769');
+    expect(tsMessages).toContain('TS2339');
   });
 });

@@ -1,4 +1,5 @@
 import {
+  Clock3,
   Download,
   Globe,
   Keyboard,
@@ -51,6 +52,8 @@ export function getStepActionLabel(action: BrowserPlaybookStep['action']): strin
       return '按键';
     case 'extract':
       return '取数';
+    case 'wait_for':
+      return '等待';
     case 'wait_download':
       return '下载';
     case 'handover_login':
@@ -71,6 +74,8 @@ function ActionFallbackIcon({ action, size }: { action: BrowserPlaybookStep['act
       return <ListFilter size={size} strokeWidth={1.7} />;
     case 'extract':
       return <Table2 size={size} strokeWidth={1.7} />;
+    case 'wait_for':
+      return <Clock3 size={size} strokeWidth={1.7} />;
     case 'wait_download':
       return <Download size={size} strokeWidth={1.7} />;
     case 'handover_login':

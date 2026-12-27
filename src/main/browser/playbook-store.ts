@@ -31,6 +31,7 @@ const ALLOWED_PLAYBOOK_ACTIONS = new Set<BrowserPlaybookStep['action']>([
   'fill',
   'select',
   'press_key',
+  'wait_for',
   'extract',
   'wait_download',
   'handover_login',
@@ -509,6 +510,26 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
           );
         }
       }
+      const waitForSelector =
+        typeof item.wait_for_selector === 'string' && item.wait_for_selector.trim()
+          ? item.wait_for_selector.trim()
+          : rawAction === 'wait_for' && typeof item.selector === 'string' && item.selector.trim()
+            ? item.selector.trim()
+            : undefined;
+      const waitForText =
+        typeof item.wait_for_text === 'string' && item.wait_for_text.trim()
+          ? item.wait_for_text.trim()
+          : rawAction === 'wait_for' && typeof item.text === 'string' && item.text.trim()
+            ? item.text.trim()
+            : undefined;
+      const waitMs =
+        typeof item.wait_ms === 'number' && Number.isFinite(item.wait_ms) && item.wait_ms > 0
+          ? Math.min(30_000, Math.max(50, Math.round(item.wait_ms)))
+          : undefined;
+      const timeoutMs =
+        typeof item.timeout_ms === 'number' && Number.isFinite(item.timeout_ms) && item.timeout_ms > 0
+          ? Math.min(60_000, Math.max(500, Math.round(item.timeout_ms)))
+          : undefined;
       return {
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `s${idx + 1}`,
         action: rawAction,
@@ -526,6 +547,10 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
           : {}),
         ...(stepValue !== undefined ? { value: stepValue } : {}),
         ...(typeof item.key === 'string' ? { key: item.key } : {}),
+        ...(waitForSelector ? { wait_for_selector: waitForSelector } : {}),
+        ...(waitForText ? { wait_for_text: waitForText } : {}),
+        ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),
+        ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
         ...(typeof item.extract_key === 'string' ? { extract_key: item.extract_key } : {}),
         ...(item.extract_mode === 'table' || item.extract_mode === 'list' || item.extract_mode === 'text'
           ? { extract_mode: item.extract_mode }

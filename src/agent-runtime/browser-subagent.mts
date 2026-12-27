@@ -27,6 +27,8 @@ import { createToolImageReferencesExtension } from './tool-image-references.mjs'
 import type { SeedLocalClientCapabilityApproval } from '@motus-ai/seed-sdk';
 
 const FAST_MODEL_PATTERN = /(?:^|[-_./\s])(flash|mini|haiku|fast|lite|turbo|small|nano)(?:$|[-_./\s\d])/i;
+// Models known to silently exit with 0 tool calls under Pi browser/codemode execution must not be auto-selected.
+const UNRELIABLE_AUTO_BROWSER_MODEL_RE = /(?:^|[-_./\s])deepseek[-_.\s]?flash(?:$|[-_./\s\d])/i;
 
 const BROWSER_SUBAGENT_SYSTEM_PROMPT = [
   'You are the dedicated fast Browser Execution Subagent inside MotusAI Seed ("代劳").',
@@ -40,10 +42,21 @@ const BROWSER_SUBAGENT_SYSTEM_PROMPT = [
   '',
   'SPEED & EXECUTION RULES (CRITICAL):',
   '1. Prefer `browser_snapshot` (compact AXTree with @e1, @e2... refs) over `browser_screenshot`. Only call `browser_screenshot` when layout/visual verification, Canvas/charts, or ambiguous icons genuinely require seeing pixels.',
-  '2. Use the `codemode` tool whenever executing multi-step deterministic sequences (filling multiple form fields, paginating lists, clicking + waiting + extracting structured data). Write concise async JS calling `await tools.browser_navigate(...)`, `await tools.browser_snapshot()`, `await tools.browser_act(...)` in ONE turn so intermediate snapshots never bloat context.',
+  '2. Use the `codemode` tool to chain multi-step navigation, clicking, waiting, and reading in a SINGLE turn so intermediate snapshots never bloat context or waste round-trips. Pattern for "find menu/tab and read table/data" in ONE `codemode` call:',
+  '   ```js',
+  '   const snap = await tools.browser_snapshot({ max_elements: 160 });',
+  '   const target = snap.elements.find(e => (e.name || "").includes("目标菜单名"));',
+  '   if (target) {',
+  '     await tools.browser_act({ action: "click", ref: target.ref });',
+  '     await tools.browser_navigate({ action: "wait", wait_for_selector: "table", timeout_ms: 8000 });',
+  '   }',
+  '   const page = await tools.browser_read({ mode: "markdown", max_chars: 14000 });',
+  '   return { clicked: target?.name || null, url: page.url, content: page.content };',
+  '   ```',
+  '   Note: `setTimeout` is NOT available inside `codemode` — always use `await tools.browser_navigate({ action: "wait", wait_for_selector: "...", timeout_ms: 8000 })` or `wait_for_text` to wait for SPA/iframe rendering, and do NOT call extra verification turns once `page.content` already contains the requested rows/facts.',
   '3. Every `browser_*` tool returns structured JSON (`structuredContent`), so inside `codemode` scripts you can directly read `const snap = await tools.browser_snapshot(); snap.elements...`.',
   '4. When a page requires login, QR scan, SMS/2FA, or CAPTCHA (and no saved credential autofill applies), immediately call `browser_handover` with a clear, polite Chinese message explaining what the user needs to do, then continue once resumed.',
-  '5. Finish as soon as the goal is met and respond with a concise, factual summary (key extracted data, final URL, actions taken, and any blockers).',
+  '5. Finish as soon as the goal is met (aim for 1–2 tool turns total): NEVER paginate through extra pages, click unrelated tabs, or run redundant verification calls once the requested rows/fields and page summary are already visible. Respond immediately with a concise, factual summary (key extracted data, final URL, actions taken, and any blockers).',
 ].join('\n');
 
 export type ResolvedBrowserExecutor = {
@@ -63,40 +76,67 @@ export function resolveBrowserExecutorModel(options: {
   fallbackModel: Model<Api>;
   fallbackProfileId: string;
   explicitModelId?: string;
+  excludeProfileIds?: ReadonlySet<string>;
+  forceFallback?: boolean;
 }): ResolvedBrowserExecutor {
-  const { config, modelRuntime, fallbackModel, fallbackProfileId, explicitModelId } = options;
+  const {
+    config,
+    modelRuntime,
+    fallbackModel,
+    fallbackProfileId,
+    explicitModelId,
+    excludeProfileIds,
+    forceFallback,
+  } = options;
   const configuredProfiles = config.model_profiles.filter(isModelProfileConfigured);
+
+  const isExcluded = (profileId: string): boolean => Boolean(excludeProfileIds?.has(profileId));
 
   const tryResolveById = (id?: string): { model: Model<Api>; profileId: string } | null => {
     const clean = (id ?? '').trim();
     if (!clean) return null;
     const found = configuredProfiles.find((p) => p.id === clean || p.model === clean);
-    if (!found) return null;
+    if (!found || isExcluded(found.id)) return null;
     const resolved = resolveBuiltinModel(modelRuntime, found);
     return resolved ? { model: resolved, profileId: found.id } : null;
   };
 
-  let picked =
-    tryResolveById(explicitModelId) ||
-    tryResolveById(config.browser_executor_model_profile_id) ||
-    (config.dual_model_routing?.enabled
-      ? tryResolveById(config.dual_model_routing.executor_model_profile_id)
-      : null);
+  let picked: { model: Model<Api>; profileId: string } | null = null;
+  if (!forceFallback) {
+    picked =
+      tryResolveById(explicitModelId) ||
+      tryResolveById(config.browser_executor_model_profile_id) ||
+      (config.dual_model_routing?.enabled
+        ? tryResolveById(config.dual_model_routing.executor_model_profile_id)
+        : null);
 
-  if (!picked) {
-    // Prefer a fast vision-capable model (e.g., Gemini Flash / Qwen Flash / GPT Mini) when available.
-    const candidates = configuredProfiles
-      .map((p) => ({ profile: p, model: resolveBuiltinModel(modelRuntime, p) }))
-      .filter((item): item is { profile: (typeof configuredProfiles)[number]; model: Model<Api> } => Boolean(item.model));
-    const fastVision = candidates.find(
-      (c) =>
-        FAST_MODEL_PATTERN.test(c.profile.model) &&
-        Array.isArray(c.model.input) &&
-        c.model.input.includes('image'),
-    );
-    const fastAny = fastVision ?? candidates.find((c) => FAST_MODEL_PATTERN.test(c.profile.model));
-    if (fastAny) {
-      picked = { model: fastAny.model, profileId: fastAny.profile.id };
+    if (!picked) {
+      // Auto-select ONLY a vision-capable, reliable fast model within the same provider/endpoint scope
+      // as the active coordinator model (never silently hijack an org model onto an unrelated/text-only flash model).
+      const fallbackProvider = (fallbackModel.provider || '').trim().toLowerCase();
+      const fallbackBaseUrl = (fallbackModel.baseUrl || '').trim().toLowerCase();
+      const candidates = configuredProfiles
+        .filter((p) => !isExcluded(p.id) && !UNRELIABLE_AUTO_BROWSER_MODEL_RE.test(p.model))
+        .map((p) => ({ profile: p, model: resolveBuiltinModel(modelRuntime, p) }))
+        .filter(
+          (item): item is { profile: (typeof configuredProfiles)[number]; model: Model<Api> } =>
+            Boolean(item.model),
+        )
+        .filter((c) => {
+          const sameProvider = !fallbackProvider || (c.model.provider || '').trim().toLowerCase() === fallbackProvider;
+          const sameBaseUrl = !fallbackBaseUrl || (c.model.baseUrl || '').trim().toLowerCase() === fallbackBaseUrl;
+          return sameProvider && sameBaseUrl;
+        });
+
+      const fastVision = candidates.find(
+        (c) =>
+          FAST_MODEL_PATTERN.test(c.profile.model) &&
+          Array.isArray(c.model.input) &&
+          c.model.input.includes('image'),
+      );
+      if (fastVision) {
+        picked = { model: fastVision.model, profileId: fastVision.profile.id };
+      }
     }
   }
 
@@ -656,10 +696,23 @@ export function buildAtomicBrowserTools(
  */
 export class BrowserSubagentPool {
   private readonly cache = new Map<string, CachedSubagentEntry>();
+  private readonly degradedProfileIds = new Set<string>();
+
+  private disposeEntry(entryId: string): void {
+    const existing = this.cache.get(entryId);
+    if (!existing) return;
+    try {
+      existing.session.dispose();
+    } catch {
+      // Ignore disposal errors.
+    }
+    this.cache.delete(entryId);
+  }
 
   private async getOrCreateSubagent(
     options: BrowserSubagentPoolOptions,
     continueSubagentId?: string,
+    forceFallback = false,
   ): Promise<{ entry: CachedSubagentEntry; resolved: ResolvedBrowserExecutor }> {
     const resolved = resolveBrowserExecutorModel({
       config: options.getConfig(),
@@ -667,13 +720,18 @@ export class BrowserSubagentPool {
       fallbackModel: options.fallbackModel,
       fallbackProfileId: options.fallbackProfileId,
       explicitModelId: options.explicitExecutorModelId,
+      excludeProfileIds: this.degradedProfileIds,
+      forceFallback,
     });
 
-    if (continueSubagentId && this.cache.has(continueSubagentId)) {
+    if (!forceFallback && continueSubagentId && this.cache.has(continueSubagentId)) {
       const existing = this.cache.get(continueSubagentId)!;
-      existing.optionsRef.current = options;
-      existing.lastUsedAt = Date.now();
-      return { entry: existing, resolved };
+      if (!this.degradedProfileIds.has(existing.modelProfileId)) {
+        existing.optionsRef.current = options;
+        existing.lastUsedAt = Date.now();
+        return { entry: existing, resolved };
+      }
+      this.disposeEntry(continueSubagentId);
     }
 
     // Evict oldest if pool exceeds 4 isolated subagents.
@@ -762,7 +820,7 @@ export class BrowserSubagentPool {
       name: 'browser_task',
       label: 'Operate Browser Task',
       description:
-        'Delegate a web browsing, form-filling, inspection, or extraction task to the isolated fast-model Browser Subagent. Always pass a clear goal, starting URL (if needed), exact values to fill, and completion criteria. Reuse `continue_subagent_id` only for tight follow-ups on the same flow.',
+        'Delegate a web browsing, form-filling, official spec/webpage verification, or structured extraction task to the isolated Browser Subagent (also ideal for opening authoritative vendor/documentation URLs when web_search snippets are incomplete or ambiguous). Always pass a clear goal, starting URL (if needed), exact values to fill, and completion criteria. Reuse `continue_subagent_id` only for tight follow-ups on the same flow.',
       parameters: Type.Object({
         goal: Type.String({ description: 'Clear task description and completion criteria for the browser subagent.' }),
         url: Type.Optional(Type.String({ description: 'Optional URL to open before acting.' })),
@@ -776,123 +834,179 @@ export class BrowserSubagentPool {
           ...options,
           ...(params.tab_id ? { defaultTabId: params.tab_id } : {}),
         };
-        const { entry, resolved } = await this.getOrCreateSubagent(runOptions, params.continue_subagent_id);
-        let stepCount = 0;
-        let finalReply = '';
-
+        const promptLines = [
+          params.url ? `Target URL: ${params.url}` : '',
+          params.tab_id ? `Target Tab ID: ${params.tab_id}` : '',
+          `Task Goal:\n${params.goal}`,
+        ].filter(Boolean);
+        const promptText = promptLines.join('\n\n');
         const startHost = shortHostFromUrl(params.url);
-        options.onProgress?.({
-          subagent_id: entry.id,
-          phase: 'started',
-          label: startHost ? `准备打开 ${startHost}` : '正在查看当前页面',
-          model: resolved.model.id,
-        });
 
-        const unsubscribe = entry.session.subscribe((event: AgentSessionEvent) => {
-          if (event.type === 'tool_execution_start') {
-            stepCount += 1;
-            const rawArgs = (event as { args?: unknown }).args;
-            const label = describeBrowserSubagentStep(event.toolName, rawArgs, entry.refMeta);
-            options.onProgress?.({
-              subagent_id: entry.id,
-              phase: 'step',
-              label,
-              model: resolved.model.id,
-            });
-            onUpdate?.({
-              content: [{ type: 'text', text: label }],
-              details: { subagent_id: entry.id, step_count: stepCount, active_tool: event.toolName },
-            });
-          } else if (event.type === 'tool_execution_update' && event.toolName === 'codemode') {
-            const partial = event.partialResult as {
-              details?: { calls?: Array<{ id: string; name: string; status: string; durationMs?: number; error?: string }> };
-            } | undefined;
-            const calls = partial?.details?.calls;
-            if (Array.isArray(calls) && calls.length > 0) {
-              const humanCalls = calls.map((c) => ({
-                ...c,
-                name: describeBrowserSubagentStep(c.name, undefined, entry.refMeta),
-              }));
-              const latest = humanCalls[humanCalls.length - 1]!;
+        const executeAttempt = async (continueId?: string, forceFallback = false) => {
+          const { entry, resolved } = await this.getOrCreateSubagent(runOptions, continueId, forceFallback);
+          let stepCount = 0;
+          let finalReply = '';
+          let lastStopReason = '';
+          let lastErrorMessage = '';
+
+          options.onProgress?.({
+            subagent_id: entry.id,
+            phase: 'started',
+            label: forceFallback
+              ? '切换主模型继续操作网页'
+              : startHost
+                ? `准备打开 ${startHost}`
+                : '正在查看当前页面',
+            model: resolved.model.id,
+          });
+
+          const unsubscribe = entry.session.subscribe((event: AgentSessionEvent) => {
+            if (event.type === 'tool_execution_start') {
+              stepCount += 1;
+              const rawArgs = (event as { args?: unknown }).args;
+              const label = describeBrowserSubagentStep(event.toolName, rawArgs, entry.refMeta);
               options.onProgress?.({
                 subagent_id: entry.id,
-                phase: 'codemode_update',
-                label: latest.name,
+                phase: 'step',
+                label,
                 model: resolved.model.id,
-                calls: humanCalls,
               });
               onUpdate?.({
-                content: [
-                  {
-                    type: 'text',
-                    text: humanCalls
-                      .map((c) => `${c.status === 'ok' ? '✓' : c.status === 'running' ? '●' : '✕'} ${c.name}`)
-                      .join('\n'),
-                  },
-                ],
-                details: { subagent_id: entry.id, step_count: stepCount, codemode_calls: humanCalls },
+                content: [{ type: 'text', text: label }],
+                details: { subagent_id: entry.id, step_count: stepCount, active_tool: event.toolName },
               });
+            } else if (event.type === 'tool_execution_update' && event.toolName === 'codemode') {
+              const partial = event.partialResult as {
+                details?: { calls?: Array<{ id: string; name: string; status: string; durationMs?: number; error?: string }> };
+              } | undefined;
+              const calls = partial?.details?.calls;
+              if (Array.isArray(calls) && calls.length > 0) {
+                const humanCalls = calls.map((c) => ({
+                  ...c,
+                  name: describeBrowserSubagentStep(c.name, undefined, entry.refMeta),
+                }));
+                const latest = humanCalls[humanCalls.length - 1]!;
+                options.onProgress?.({
+                  subagent_id: entry.id,
+                  phase: 'codemode_update',
+                  label: latest.name,
+                  model: resolved.model.id,
+                  calls: humanCalls,
+                });
+                onUpdate?.({
+                  content: [
+                    {
+                      type: 'text',
+                      text: humanCalls
+                        .map((c) => `${c.status === 'ok' ? '✓' : c.status === 'running' ? '●' : '✕'} ${c.name}`)
+                        .join('\n'),
+                    },
+                  ],
+                  details: { subagent_id: entry.id, step_count: stepCount, codemode_calls: humanCalls },
+                });
+              }
+            } else if (event.type === 'message_end') {
+              const msg = event.message as {
+                role?: string;
+                stopReason?: string;
+                errorMessage?: string;
+                content?: Array<{ type?: string; text?: string }>;
+              };
+              if (msg?.role === 'assistant') {
+                if (typeof msg.stopReason === 'string') lastStopReason = msg.stopReason;
+                if (typeof msg.errorMessage === 'string' && msg.errorMessage.trim()) {
+                  lastErrorMessage = msg.errorMessage.trim();
+                }
+                if (Array.isArray(msg.content)) {
+                  const text = msg.content
+                    .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+                    .map((p) => p.text!)
+                    .join('\n')
+                    .trim();
+                  if (text) finalReply = text;
+                }
+              }
             }
-          } else if (event.type === 'message_end') {
-            const msg = event.message as { role?: string; content?: Array<{ type?: string; text?: string }> };
-            if (msg?.role === 'assistant' && Array.isArray(msg.content)) {
-              const text = msg.content
-                .filter((p) => p?.type === 'text' && typeof p.text === 'string')
-                .map((p) => p.text!)
-                .join('\n')
-                .trim();
-              if (text) finalReply = text;
-            }
-          }
-        });
-
-        const onAbort = () => {
-          void entry.session.abort().catch(() => undefined);
-        };
-        signal?.addEventListener('abort', onAbort, { once: true });
-
-        try {
-          const promptLines = [
-            params.url ? `Target URL: ${params.url}` : '',
-            params.tab_id ? `Target Tab ID: ${params.tab_id}` : '',
-            `Task Goal:\n${params.goal}`,
-          ].filter(Boolean);
-          await entry.session.prompt(promptLines.join('\n\n'));
-          entry.lastUsedAt = Date.now();
-          const resultSummary = finalReply || '已完成网页操作。';
-          options.onProgress?.({
-            subagent_id: entry.id,
-            phase: 'completed',
-            label: '已完成网页操作',
-            model: resolved.model.id,
           });
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `[subagent_id=${entry.id} | model=${resolved.model.id} | steps=${stepCount}]\n${resultSummary}`,
-              },
-            ],
-            details: {
-              subagent_id: entry.id,
-              model: resolved.model.id,
-              thinking_level: resolved.thinkingLevel,
-              step_count: stepCount,
-            },
+
+          const onAbort = () => {
+            void entry.session.abort().catch(() => undefined);
           };
-        } catch (error) {
-          const errMsg = error instanceof Error ? error.message : String(error);
-          options.onProgress?.({
-            subagent_id: entry.id,
-            phase: 'failed',
-            label: errMsg.slice(0, 80),
-            model: resolved.model.id,
-          });
-          throw error;
-        } finally {
-          signal?.removeEventListener('abort', onAbort);
-          unsubscribe();
+          signal?.addEventListener('abort', onAbort, { once: true });
+
+          try {
+            await entry.session.prompt(promptText);
+            entry.lastUsedAt = Date.now();
+            return { entry, resolved, stepCount, finalReply, lastStopReason, lastErrorMessage };
+          } catch (error) {
+            const errMsg = error instanceof Error ? error.message : String(error);
+            options.onProgress?.({
+              subagent_id: entry.id,
+              phase: 'failed',
+              label: errMsg.slice(0, 80),
+              model: resolved.model.id,
+            });
+            throw error;
+          } finally {
+            signal?.removeEventListener('abort', onAbort);
+            unsubscribe();
+          }
+        };
+
+        let attempt = await executeAttempt(params.continue_subagent_id, false);
+        const isSilentEmptyZeroStep =
+          attempt.stepCount === 0 &&
+          (!attempt.finalReply || attempt.lastStopReason === 'error');
+
+        if (isSilentEmptyZeroStep && !signal?.aborted) {
+          const usedFallbackAlready =
+            attempt.resolved.profileId === options.fallbackProfileId &&
+            attempt.resolved.model.id === options.fallbackModel.id;
+          this.disposeEntry(attempt.entry.id);
+          if (!usedFallbackAlready) {
+            this.degradedProfileIds.add(attempt.resolved.profileId);
+            attempt = await executeAttempt(undefined, true);
+          }
         }
+
+        const stillSilentEmpty =
+          attempt.stepCount === 0 &&
+          (!attempt.finalReply || attempt.lastStopReason === 'error');
+        if (stillSilentEmpty) {
+          const reasonSuffix = attempt.lastErrorMessage ? `（${attempt.lastErrorMessage}）` : '';
+          const emptyErr = new Error(
+            `浏览器执行模型（${attempt.resolved.model.id}）未执行任何网页操作即返回空结果${reasonSuffix}，请检查模型工具调用兼容或在「代劳」设置中切换执行模型。`,
+          );
+          options.onProgress?.({
+            subagent_id: attempt.entry.id,
+            phase: 'failed',
+            label: emptyErr.message.slice(0, 80),
+            model: attempt.resolved.model.id,
+          });
+          throw emptyErr;
+        }
+
+        const resultSummary = attempt.finalReply || '已完成网页操作。';
+        options.onProgress?.({
+          subagent_id: attempt.entry.id,
+          phase: 'completed',
+          label: '已完成网页操作',
+          model: attempt.resolved.model.id,
+        });
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `[subagent_id=${attempt.entry.id} | model=${attempt.resolved.model.id} | steps=${attempt.stepCount}]\n${resultSummary}`,
+            },
+          ],
+          details: {
+            subagent_id: attempt.entry.id,
+            model: attempt.resolved.model.id,
+            thinking_level: attempt.resolved.thinkingLevel,
+            step_count: attempt.stepCount,
+          },
+        };
       },
     });
   }

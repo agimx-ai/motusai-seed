@@ -200,8 +200,29 @@ export default defineEdgeExtension({
   - **强制指定接收人**：\`ctx.notify.wecom\` 与 \`ctx.notify.dingtalk\` **严禁留空接收人**（必须显式传 \`userIds\` 或 \`touser\` / \`userid_list\`；仅在用户明确要求全员群发时才传 \`'@all'\`）；若支持 \`dry_run\` 参数，必须在调用 \`ctx.notify\` **之前**短路返回，且禁止把失败的群机器人 Webhook 静默回退到无接收人的应用通知。
   - **优先传 Edge \`userIds\`（免手填企微/钉钉 ID）**：服务端会自动把 Edge 员工 ID 解析为对应的企微/钉钉账号。用户说「发给我 / 每月定时发给我」时，直接在云函数里传 \`userIds: [ctx.user.id]\`（定时任务 \`schedules\` 会自动以工作台创建人身份运行，\`ctx.user.id\` 即“我”）；需要发给指定同事或多人时，前端使用 \`<MemberPicker multiple />\`（可默认预填 \`useCurrentUser().user?.id\`）保存 Edge 员工 ID 数组并传给 \`userIds\`，**无需让员工手工查找企微英文 userid**。
   - **企微直接发导出文件（Excel / CSV / PDF）**：\`ctx.notify.wecom\` 原生支持 \`file: { filename, data_base64, mime_type }\` 或 \`file: { fileId }\`（上限 20 MB），可配合 \`ctx.excel.build(...)\` 一步生成并直发给 \`userIds: [ctx.user.id]\`，无需搭建企微群机器人 Webhook 或申请出网白名单。
-- **端侧能力**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。
-- **随包代劳自动化剧本（\`playbooks/<slug>.yaml\`）**：当微应用需要从无 API 外部网页后台采集或同步数据时，可将脱敏后的标准 YAML 剧本写入源码目录 \`playbooks/<slug>.yaml\`（**严禁**前端 TSX 直接 \`import\` 该目录，也严禁写入任何账号密码或 Cookie；遇登录步骤必须写 \`action: handover_login\` 或 \`on_login_required: handover\`）。\`workbench_verify\` 会自动校验 YAML 安全边界，且该文件会随 Git 提交、\`.seedapp\` 导出导入、云端分享与 Fork 自动流转。搭配 \`useWorkbenchCopilot\` 引导业务助手一键运行 \`workbench:<slug>\` 的标准写法：
+- **端侧能力（\`useSeedCapability\`）**：\`useSeedCapability\` 仅用于本机自动化/本地文件采集，采集产出的结构化数据应通过 \`useItemMutation().upsertMany()\` 写入 Edge 托管表。调用内置 \`browser\` 能力时必须严格遵守 \`_runtime/seed-capabilities.d.ts\` 强类型契约：
+  - \`list_playbooks\`：入参为空对象 \`{}\`，返回 \`{ playbooks }\`；
+  - \`run_playbook\`：入参**仅允许** \`{ playbook_id?, yaml?, params?, tab_id? }\`（严禁传未声明的额外字段如 \`trigger_source\`，会触发 \`additionalProperties: false\` 报错）；返回值为 \`{ ok, error?, outputs, downloads, final_url, final_title, ... }\`——**表格数据位于 \`res.outputs[outputKey]?.rows\`（注意：不是 \`res.rows\`！）**，且调用方必须检查 \`res.ok\` 与捕获异常，禁止吞掉失败后上报成功；
+  - \`navigate\`：支持 \`{ action?: 'goto' | 'reload' | 'wait', url?, tab_id?, wait_for_selector?, wait_for_text?, timeout_ms?, required? }\`（同源与跨域 \`<iframe>\` 自动穿透，同 URL 重复导航安全刷新）。最小写法骨架：
+
+\`\`\`tsx
+import { useItemMutation, useSeedCapability, type SeedBrowserTableOutput } from '@workbench/sdk';
+
+const { invoke, busy } = useSeedCapability();
+const ordersMut = useItemMutation<Record<string, unknown>>('orders');
+
+async function handleSync(month: string) {
+  const res = await invoke('browser', 'run_playbook', {
+    playbook_id: 'workbench:sync-erp-orders',
+    params: { month },
+  });
+  if (!res.ok) throw new Error(res.error || '代劳剧本执行未完成');
+  const table = res.outputs.orders_table as SeedBrowserTableOutput | undefined;
+  const rows = table?.rows ?? [];
+  if (rows.length > 0) await ordersMut.upsertMany(rows, { upsertOn: ['order_no'] });
+}
+\`\`\`
+- **随包代劳自动化剧本（\`playbooks/<slug>.yaml\`）**：当微应用需要从无 API 外部网页后台采集或同步数据时，可将脱敏后的标准 YAML 剧本写入源码目录 \`playbooks/<slug>.yaml\`（**严禁**前端 TSX 直接 \`import\` 该目录，也严禁写入任何账号密码或 Cookie；遇登录步骤必须写 \`action: handover_login\` 或 \`on_login_required: handover\`；对 Vue/React 等 SPA 异步渲染页面可在 \`extract\` 前加 \`action: wait_for\` + \`wait_for_selector\` / \`wait_for_text\` / \`timeout_ms\`，同源与跨域 \`<iframe>\` 表格及控件均自动穿透）。\`workbench_verify\` 会自动校验 YAML 安全边界，且该文件会随 Git 提交、\`.seedapp\` 导出导入、云端分享与 Fork 自动流转。搭配 \`useWorkbenchCopilot\` 引导业务助手一键运行 \`workbench:<slug>\` 的标准写法：
 
 \`\`\`yaml
 # playbooks/sync-erp-orders.yaml
@@ -236,6 +257,11 @@ steps:
     locator: { role: button, name: 查询订单 }
     intent: 点击查询订单
   - id: s4
+    action: wait_for
+    wait_for_selector: "#ordersTable tbody tr"
+    timeout_ms: 10000
+    intent: 等待异步订单明细表格渲染完成
+  - id: s5
     action: extract
     locator: { fallback_css: "#ordersTable" }
     extract_key: orders_table
@@ -807,8 +833,24 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     options?: PreviewAssetOptions,
   ): Promise<PreviewAssetHandle>;
   export function useLocalPref<T>(key: string, initialValue: T): [T, (next: T) => void];
+  export type SeedBrowserCapabilityMethods = import('./seed-capabilities').SeedBrowserCapabilityMethods;
+  export type SeedBrowserPlaybookRunResult = import('./seed-capabilities').SeedBrowserPlaybookRunResult;
+  export type SeedBrowserPlaybookSummary = import('./seed-capabilities').SeedBrowserPlaybookSummary;
+  export type SeedBrowserTableOutput = import('./seed-capabilities').SeedBrowserTableOutput;
+  export interface SeedCapabilityInvokeFn {
+    <M extends keyof SeedBrowserCapabilityMethods>(
+      capability: 'browser',
+      method: M,
+      args?: SeedBrowserCapabilityMethods[M]['args'],
+    ): Promise<SeedBrowserCapabilityMethods[M]['result']>;
+    <T = unknown, C extends string = string>(
+      capability: C extends 'browser' ? never : C,
+      method: string,
+      args?: Record<string, unknown>,
+    ): Promise<T>;
+  }
   export function useSeedCapability(): {
-    invoke: <T = unknown>(capability: string, method: string, args?: Record<string, unknown>) => Promise<T>;
+    invoke: SeedCapabilityInvokeFn;
     busy: boolean;
   };
   export function useWorkbenchAI(): {

@@ -451,4 +451,91 @@ describe('BrowserPlaybookStore & PlaybookRunner', () => {
       text: '待发货订单表 SO-001 2027-02',
     });
   });
+
+  it('parses wait_for steps, retries delayed SPA extract and semantic locator matching', async () => {
+    const yaml = [
+      'version: 1',
+      'name: AFU SPA 异步取数',
+      'description: 等待 SPA 表格出现并抓取',
+      'site_origin: http://192.168.2.58:18292',
+      'start_url: http://192.168.2.58:18292/workbench',
+      'risk_level: read',
+      'steps:',
+      '  - id: s1',
+      '    action: navigate',
+      '    url: http://192.168.2.58:18292/workbench',
+      '    intent: 打开工作台',
+      '  - id: s2',
+      '    action: wait_for',
+      '    wait_for_selector: table',
+      '    timeout_ms: 3000',
+      '    intent: 等待异步表格加载',
+      '  - id: s3',
+      '    action: click',
+      '    locator:',
+      '      role: button',
+      '      name: 工厂成品库存',
+      '    timeout_ms: 2000',
+      '    intent: 点击延迟渲染的左侧菜单',
+      '  - id: s4',
+      '    action: extract',
+      '    extract_key: inventory',
+      '    extract_mode: table',
+      '    timeout_ms: 2000',
+      '    intent: 采集库存明细表',
+    ].join('\n');
+
+    const playbook = parsePlaybookYaml(yaml);
+    expect(playbook.steps[1]).toMatchObject({
+      action: 'wait_for',
+      wait_for_selector: 'table',
+      timeout_ms: 3000,
+    });
+
+    let snapCalls = 0;
+    let extractCalls = 0;
+    const invokeBrowserTool = vi.fn(async (method: string, args: Record<string, unknown>) => {
+      if (method === 'navigate') {
+        return { tab_id: 'tab-spa', url: args.url ?? 'http://192.168.2.58:18292/workbench', title: 'AFU' };
+      }
+      if (method === 'snapshot') {
+        snapCalls += 1;
+        return {
+          tab_id: 'tab-spa',
+          url: 'http://192.168.2.58:18292/workbench',
+          title: 'AFU',
+          is_login_page: false,
+          elements: snapCalls >= 2 ? [{ ref: '@e5', role: 'button', name: '工厂成品库存' }] : [],
+        };
+      }
+      return { ok: true, tab_id: 'tab-spa', url: 'http://192.168.2.58:18292/workbench', title: 'AFU' };
+    });
+    const extractStructuredData = vi.fn(async () => {
+      extractCalls += 1;
+      if (extractCalls < 2) return { text: '' };
+      return {
+        columns: ['SKU', '库存'],
+        row_count: 1,
+        rows: [{ SKU: 'AFU-001', 库存: '120' }],
+      };
+    });
+
+    const result = await runBrowserPlaybook(playbook, {}, {
+      invokeBrowserTool,
+      extractStructuredData,
+      listCompletedDownloadsSince: () => [],
+    });
+
+    expect(result.ok).toBe(true);
+    expect(snapCalls).toBe(2);
+    expect(extractCalls).toBe(2);
+    expect(invokeBrowserTool).toHaveBeenCalledWith(
+      'navigate',
+      expect.objectContaining({ action: 'wait', wait_for_selector: 'table', required: true }),
+    );
+    expect(result.outputs.inventory).toMatchObject({
+      row_count: 1,
+      rows: [{ SKU: 'AFU-001', 库存: '120' }],
+    });
+  });
 });

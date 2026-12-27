@@ -2032,7 +2032,26 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.emitState();
     const wc = this.getLiveWebContents(tab.view);
     if (!tab.isBlank && wc) {
-      await wc.loadURL(targetUrl);
+      const currentUrl = wc.getURL();
+      const isNavAborted = (err: unknown): boolean => {
+        const rec = err as { code?: string; errno?: number; message?: string } | null;
+        return (
+          rec?.code === 'ERR_ABORTED' ||
+          rec?.errno === -3 ||
+          /ERR_ABORTED|\(-3\)/i.test(err instanceof Error ? err.message : String(err ?? ''))
+        );
+      };
+      try {
+        if (currentUrl && currentUrl === targetUrl) {
+          wc.reload();
+        } else {
+          await wc.loadURL(targetUrl);
+        }
+      } catch (err) {
+        if (!isNavAborted(err) || wc.isDestroyed()) {
+          throw err;
+        }
+      }
     }
   }
 
@@ -2745,21 +2764,98 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const wc = !tab.isBlank ? this.getLiveWebContents(tab.view) : null;
     if (!wc) return null;
     const expr = `(() => {
-      const root = ${input.selector ? `document.querySelector(${JSON.stringify(input.selector)})` : 'null'} || document.body;
-      if (!root) return null;
+      const collectDocs = (rootDoc) => {
+        const docs = [];
+        const seen = new Set();
+        const visit = (doc) => {
+          if (!doc || seen.has(doc)) return;
+          seen.add(doc);
+          docs.push(doc);
+          let frames = [];
+          try { frames = Array.from(doc.querySelectorAll('iframe, frame')); } catch { return; }
+          for (const fr of frames) {
+            try {
+              const childDoc = fr.contentDocument;
+              if (childDoc && childDoc.body) visit(childDoc);
+            } catch {
+              // Cross-origin iframe: skip safely
+            }
+          }
+        };
+        visit(rootDoc);
+        return docs;
+      };
+      const allDocs = collectDocs(document);
+      const selector = ${JSON.stringify(input.selector?.trim() || '')};
+      let roots = [];
+      if (selector) {
+        for (const doc of allDocs) {
+          try {
+            const matched = doc.querySelector(selector);
+            if (matched) { roots = [matched]; break; }
+          } catch {}
+        }
+      }
+      if (roots.length === 0) {
+        roots = allDocs.map((doc) => doc.body).filter(Boolean);
+      }
+      if (roots.length === 0) return null;
       const mode = ${JSON.stringify(input.mode)};
       const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+      const findCompanionHeaderCells = (table) => {
+        const container = table.closest('.ant-table-container, .ant-table, .el-table, .n-data-table, [class*="table-wrap"], [class*="table-container"]');
+        if (!container) return null;
+        const headerTables = Array.from(container.querySelectorAll('table')).filter((t) => t !== table);
+        for (const ht of headerTables) {
+          const thRows = Array.from(ht.querySelectorAll('thead tr, tr'));
+          for (let i = thRows.length - 1; i >= 0; i--) {
+            const ths = Array.from(thRows[i].querySelectorAll('th, [role="columnheader"]'));
+            if (ths.length >= 2) {
+              return ths.map((c, idx) => clean(c.innerText || c.textContent) || ('列' + (idx + 1)));
+            }
+          }
+        }
+        return null;
+      };
       const parseTable = (table) => {
-        const rowsEl = Array.from(table.querySelectorAll('tr, [role="row"]'));
-        if (rowsEl.length < 2) return null;
-        const headerCells = Array.from(rowsEl[0].querySelectorAll('th, td, [role="columnheader"], [role="gridcell"]'))
-          .map((c, i) => clean(c.innerText || c.textContent) || ('列' + (i + 1)));
+        const theadRows = Array.from(table.querySelectorAll(':scope > thead > tr, thead tr'));
+        const tbodyRows = Array.from(table.querySelectorAll(':scope > tbody > tr, tbody tr')).filter(
+          (tr) => !tr.classList.contains('ant-table-measure-row') && !tr.getAttribute('aria-hidden'),
+        );
+        let headerCells = [];
+        let bodyRowEls = [];
+        if (theadRows.length > 0 && tbodyRows.length > 0) {
+          const lastHeadRow = theadRows[theadRows.length - 1];
+          headerCells = Array.from(lastHeadRow.querySelectorAll('th, td, [role="columnheader"], [role="gridcell"]'))
+            .map((c, i) => clean(c.innerText || c.textContent) || ('列' + (i + 1)));
+          bodyRowEls = tbodyRows;
+        } else if (theadRows.length === 0 && tbodyRows.length > 0) {
+          const companion = findCompanionHeaderCells(table);
+          if (companion && companion.length > 0) {
+            headerCells = companion;
+            bodyRowEls = tbodyRows;
+          } else {
+            if (tbodyRows.length < 2) return null;
+            headerCells = Array.from(tbodyRows[0].querySelectorAll('th, td, [role="columnheader"], [role="gridcell"]'))
+              .map((c, i) => clean(c.innerText || c.textContent) || ('列' + (i + 1)));
+            bodyRowEls = tbodyRows.slice(1);
+          }
+        } else {
+          const rowsEl = Array.from(table.querySelectorAll('tr, [role="row"]')).filter(
+            (tr) => !tr.classList.contains('ant-table-measure-row') && !tr.getAttribute('aria-hidden'),
+          );
+          if (rowsEl.length < 2) return null;
+          headerCells = Array.from(rowsEl[0].querySelectorAll('th, td, [role="columnheader"], [role="gridcell"]'))
+            .map((c, i) => clean(c.innerText || c.textContent) || ('列' + (i + 1)));
+          bodyRowEls = rowsEl.slice(1);
+        }
         const dataRows = [];
-        for (let r = 1; r < Math.min(rowsEl.length, 201); r++) {
-          const cells = Array.from(rowsEl[r].querySelectorAll('td, th, [role="gridcell"]')).map((c) => clean(c.innerText || c.textContent));
-          if (cells.every((v) => !v)) continue;
+        for (let r = 0; r < Math.min(bodyRowEls.length, 200); r++) {
+          const cells = Array.from(bodyRowEls[r].querySelectorAll('td, th, [role="gridcell"]')).map((c) => clean(c.innerText || c.textContent));
+          if (cells.length === 0 || cells.every((v) => !v)) continue;
           const obj = {};
-          for (let c = 0; c < Math.max(headerCells.length, cells.length); c++) {
+          const width = Math.max(headerCells.length, cells.length);
+          for (let c = 0; c < width; c++) {
             obj[headerCells[c] || ('列' + (c + 1))] = cells[c] ?? '';
           }
           dataRows.push(obj);
@@ -2771,35 +2867,107 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         );
         return { ...(caption ? { title: caption } : {}), columns: headerCells, row_count: dataRows.length, rows: dataRows };
       };
-      if (mode === 'auto') {
-        const allTables = Array.from(root.querySelectorAll('table, [role="grid"]'))
-          .map(parseTable)
+      const collectTables = () => {
+        const found = [];
+        for (const root of roots) {
+          const nodes = [];
+          if (root.matches && root.matches('table, [role="grid"]')) nodes.push(root);
+          nodes.push(...Array.from(root.querySelectorAll('table, [role="grid"]')));
+          for (const t of nodes) {
+            const parsed = parseTable(t);
+            if (parsed) found.push(parsed);
+          }
+        }
+        return found.sort((a, b) => b.row_count - a.row_count);
+      };
+      const combinedText = (limit) =>
+        roots
+          .map((root) => clean(root.innerText || root.textContent))
           .filter(Boolean)
-          .sort((a, b) => b.row_count - a.row_count)
-          .slice(0, 3);
-        const text = clean(root.innerText || root.textContent).slice(0, 6000);
+          .join('\\n')
+          .slice(0, limit);
+      if (mode === 'auto') {
+        const allTables = collectTables().slice(0, 3);
+        const text = combinedText(6000);
         if (allTables.length > 0) {
           return { primary_table: allTables[0], tables: allTables, ...(text ? { text } : {}) };
         }
         return text ? { text } : null;
       }
       if (mode === 'table') {
-        const table = root.matches && root.matches('table, [role="grid"]') ? root : root.querySelector('table, [role="grid"]');
-        if (table) {
-          const parsed = parseTable(table);
-          if (parsed) return parsed;
-        }
+        const allTables = collectTables();
+        if (allTables.length > 0) return allTables[0];
       }
       if (mode === 'list') {
-        const items = Array.from(root.querySelectorAll('li, [role="listitem"]'))
-          .map((el) => clean(el.innerText || el.textContent))
-          .filter(Boolean)
-          .slice(0, 120);
+        const items = [];
+        for (const root of roots) {
+          for (const el of Array.from(root.querySelectorAll('li, [role="listitem"]'))) {
+            const t = clean(el.innerText || el.textContent);
+            if (t) items.push(t);
+            if (items.length >= 120) break;
+          }
+          if (items.length >= 120) break;
+        }
         if (items.length > 0) return { item_count: items.length, items };
       }
-      return { text: clean(root.innerText || root.textContent).slice(0, 12000) };
+      return { text: combinedText(12000) };
     })()`;
-    return await this.cdp.evaluateJson<unknown>(wc, expr);
+    const primary = await this.cdp.evaluateJson<unknown>(wc, expr);
+    if (!this.cdp.hasCrossOriginChildFrames(wc)) {
+      return primary;
+    }
+    // Cross-origin / OOPIF iframe penetration: run the same structured extractor inside cross-origin frames and merge
+    const crossResults = await this.cdp.evaluateInCrossOriginFrames<unknown>(wc, expr);
+    const allResults = [primary, ...crossResults.map((r) => r.value)].filter(
+      (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'),
+    );
+    if (allResults.length === 0) return primary;
+    if (input.mode === 'table') {
+      const tables = allResults
+        .filter((r) => Array.isArray(r.rows) && r.rows.length > 0)
+        .sort((a, b) => Number(b.row_count ?? 0) - Number(a.row_count ?? 0));
+      if (tables.length > 0) return tables[0];
+    }
+    if (input.mode === 'auto') {
+      const mergedTables: Array<Record<string, unknown>> = [];
+      const texts: string[] = [];
+      for (const r of allResults) {
+        if (Array.isArray(r.tables)) {
+          for (const t of r.tables) {
+            if (t && typeof t === 'object') mergedTables.push(t as Record<string, unknown>);
+          }
+        } else if (Array.isArray(r.rows) && r.rows.length > 0) {
+          mergedTables.push(r);
+        }
+        if (typeof r.text === 'string' && r.text.trim()) texts.push(r.text.trim());
+      }
+      mergedTables.sort((a, b) => Number(b.row_count ?? 0) - Number(a.row_count ?? 0));
+      const topTables = mergedTables.slice(0, 3);
+      const joinedText = texts.join('\n').slice(0, 6000);
+      if (topTables.length > 0) {
+        return { primary_table: topTables[0], tables: topTables, ...(joinedText ? { text: joinedText } : {}) };
+      }
+      return joinedText ? { text: joinedText } : primary;
+    }
+    if (input.mode === 'list') {
+      const items: string[] = [];
+      for (const r of allResults) {
+        if (Array.isArray(r.items)) {
+          for (const it of r.items) {
+            if (typeof it === 'string' && it.trim()) items.push(it.trim());
+            if (items.length >= 120) break;
+          }
+        }
+        if (items.length >= 120) break;
+      }
+      if (items.length > 0) return { item_count: items.length, items };
+    }
+    const mergedText = allResults
+      .map((r) => (typeof r.text === 'string' ? r.text.trim() : ''))
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 12000);
+    return mergedText ? { text: mergedText } : primary;
   }
 
   async runPlaybook(input: {
@@ -3371,18 +3539,57 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         await this.waitForLoadSettle(tab, timeoutMs);
       }
 
+      const required = args.required === true;
       if (typeof args.wait_for_text === 'string' && args.wait_for_text.trim()) {
-        await this.waitForPageCondition(
+        const targetText = args.wait_for_text.trim();
+        const matched = await this.waitForPageCondition(
           tab,
-          `Boolean((document.body?.innerText || '').includes(${JSON.stringify(args.wait_for_text.trim())}))`,
+          `(() => {
+            const target = ${JSON.stringify(targetText)};
+            const seen = new Set();
+            const hasText = (doc) => {
+              if (!doc || seen.has(doc)) return false;
+              seen.add(doc);
+              if ((doc.body?.innerText || '').includes(target)) return true;
+              try {
+                for (const fr of Array.from(doc.querySelectorAll('iframe, frame'))) {
+                  try { if (fr.contentDocument && hasText(fr.contentDocument)) return true; } catch {}
+                }
+              } catch {}
+              return false;
+            };
+            return hasText(document);
+          })()`,
           timeoutMs,
         );
+        if (required && !matched) {
+          throw new Error(`等待页面出现文字「${targetText}」超时（${timeoutMs}ms）。`);
+        }
       } else if (typeof args.wait_for_selector === 'string' && args.wait_for_selector.trim()) {
-        await this.waitForPageCondition(
+        const targetSelector = args.wait_for_selector.trim();
+        const matched = await this.waitForPageCondition(
           tab,
-          `Boolean(document.querySelector(${JSON.stringify(args.wait_for_selector.trim())}))`,
+          `(() => {
+            const sel = ${JSON.stringify(targetSelector)};
+            const seen = new Set();
+            const hasSel = (doc) => {
+              if (!doc || seen.has(doc)) return false;
+              seen.add(doc);
+              try { if (doc.querySelector(sel)) return true; } catch {}
+              try {
+                for (const fr of Array.from(doc.querySelectorAll('iframe, frame'))) {
+                  try { if (fr.contentDocument && hasSel(fr.contentDocument)) return true; } catch {}
+                }
+              } catch {}
+              return false;
+            };
+            return hasSel(document);
+          })()`,
           timeoutMs,
         );
+        if (required && !matched) {
+          throw new Error(`等待页面元素「${targetSelector}」超时（${timeoutMs}ms）。`);
+        }
       }
 
       this.syncTabMetadata(tab);
@@ -3698,7 +3905,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const wc = this.getLiveWebContents(tab.view);
     if (!wc) return;
     if (!tab.isLoading) {
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 180));
       return;
     }
     await new Promise<void>((resolve) => {
@@ -3706,27 +3913,30 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         clearTimeout(timer);
         if (!wc.isDestroyed()) {
           wc.removeListener('did-stop-loading', done);
-          wc.removeListener('dom-ready', done);
           wc.removeListener('destroyed', done);
         }
-        setTimeout(resolve, 120);
+        setTimeout(resolve, 220);
       };
       const timer = setTimeout(done, Math.max(500, timeoutMs));
       wc.once('did-stop-loading', done);
-      wc.once('dom-ready', done);
       wc.once('destroyed', done);
     });
   }
 
-  private async waitForPageCondition(tab: ManagedTab, predicateExpr: string, timeoutMs: number): Promise<void> {
+  private async waitForPageCondition(tab: ManagedTab, predicateExpr: string, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + Math.max(500, timeoutMs);
     while (Date.now() < deadline) {
       const wc = this.getLiveWebContents(tab.view);
-      if (!wc) return;
+      if (!wc) return false;
       const matched = await this.cdp.evaluateJson<boolean>(wc, predicateExpr).catch(() => false);
-      if (matched) return;
+      if (matched) return true;
+      if (this.cdp.hasCrossOriginChildFrames(wc)) {
+        const crossHits = await this.cdp.evaluateInCrossOriginFrames<boolean>(wc, predicateExpr, 1_500);
+        if (crossHits.some((item) => item.value === true)) return true;
+      }
       await new Promise((r) => setTimeout(r, 200));
     }
+    return false;
   }
 
   private disposeTabsOnly(): void {

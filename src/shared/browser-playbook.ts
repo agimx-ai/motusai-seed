@@ -28,6 +28,7 @@ export type BrowserPlaybookStepAction =
   | 'fill'
   | 'select'
   | 'press_key'
+  | 'wait_for'
   | 'extract'
   | 'wait_download'
   | 'handover_login';
@@ -40,6 +41,10 @@ export type BrowserPlaybookStep = {
   locator?: BrowserPlaybookLocator;
   value?: string;
   key?: string;
+  wait_for_selector?: string;
+  wait_for_text?: string;
+  wait_ms?: number;
+  timeout_ms?: number;
   extract_key?: string;
   extract_mode?: 'table' | 'list' | 'text';
   expect_download?: string;

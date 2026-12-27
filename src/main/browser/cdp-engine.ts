@@ -267,6 +267,90 @@ export class CdpEngine {
     return (await webContents.debugger.sendCommand(method, params)) as T;
   }
 
+  /**
+   * Lists live cross-origin child frames (including OOPIFs) using Electron's native WebFrameMain tree.
+   * Same-origin iframes are already traversed directly inside top-document JS; this only targets frames
+   * blocked by renderer Same-Origin Policy so there is zero duplicate work.
+   */
+  private getCrossOriginChildFrames(webContents: WebContents): Array<{
+    frame: Electron.WebFrameMain;
+    url: string;
+    name: string;
+    origin: string;
+  }> {
+    if (!webContents || webContents.isDestroyed()) return [];
+    const mainFrame = (webContents as unknown as { mainFrame?: Electron.WebFrameMain }).mainFrame;
+    if (!mainFrame || !Array.isArray(mainFrame.framesInSubtree)) return [];
+    const mainOrigin = mainFrame.origin || '';
+    const out: Array<{ frame: Electron.WebFrameMain; url: string; name: string; origin: string }> = [];
+    for (const frame of mainFrame.framesInSubtree) {
+      if (frame === mainFrame || frame.detached) continue;
+      const url = frame.url || '';
+      if (!/^https?:\/\//i.test(url)) continue;
+      const origin = frame.origin || '';
+      if (mainOrigin && origin && origin === mainOrigin) continue;
+      out.push({ frame, url, name: frame.name || '', origin });
+      if (out.length >= 8) break;
+    }
+    return out;
+  }
+
+  hasCrossOriginChildFrames(webContents: WebContents): boolean {
+    return this.getCrossOriginChildFrames(webContents).length > 0;
+  }
+
+  async getIframeRectsInMainFrame(
+    webContents: WebContents,
+  ): Promise<Array<{ src: string; name: string; title: string; x: number; y: number; width: number; height: number }>> {
+    try {
+      const list = await this.evaluateJson<
+        Array<{ src: string; name: string; title: string; x: number; y: number; width: number; height: number }>
+      >(
+        webContents,
+        `Array.from(document.querySelectorAll('iframe, frame')).map((fr) => {
+          const r = fr.getBoundingClientRect();
+          return {
+            src: fr.src || fr.getAttribute('src') || '',
+            name: fr.getAttribute('name') || '',
+            title: fr.getAttribute('title') || '',
+            x: Math.round(r.left),
+            y: Math.round(r.top),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          };
+        })`,
+      );
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async evaluateInCrossOriginFrames<T>(
+    webContents: WebContents,
+    expression: string,
+    timeoutMs = 3_500,
+  ): Promise<Array<{ url: string; name: string; origin: string; value: T }>> {
+    const frames = this.getCrossOriginChildFrames(webContents);
+    if (frames.length === 0) return [];
+    const results = await Promise.all(
+      frames.map(async ({ frame, url, name, origin }) => {
+        try {
+          const value = (await Promise.race([
+            frame.executeJavaScript(expression, false),
+            new Promise<never>((_res, rej) => setTimeout(() => rej(new Error('frame eval timeout')), timeoutMs)),
+          ])) as T;
+          return { url, name, origin, value };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return results.filter(
+      (item): item is { url: string; name: string; origin: string; value: T } => item !== null,
+    );
+  }
+
   async evaluateJson<T>(webContents: WebContents, expression: string, contextId?: number): Promise<T> {
     const res = await this.sendCommand<{
       result?: { value?: T };
@@ -308,10 +392,14 @@ export class CdpEngine {
     }
 
     let backendNodeId: number | undefined;
+    let resolvedObjectId: string | undefined;
     if (input.ref) {
       const target = refMap.get(input.ref.trim());
       if (!target) {
         throw new Error(`未找到引用 ${input.ref}，请先调用 browser_snapshot 获取最新页面元素引用。`);
+      }
+      if (target.directPoint && (!target.backendDOMNodeId || target.backendDOMNodeId <= 0)) {
+        return { x: target.directPoint.x, y: target.directPoint.y };
       }
       backendNodeId = target.backendDOMNodeId;
     } else if (input.selector) {
@@ -321,27 +409,152 @@ export class CdpEngine {
         nodeId: doc.root.nodeId,
         selector: input.selector,
       });
-      if (!queried.nodeId) {
+      if (queried.nodeId) {
+        const described = await this.sendCommand<{ node?: { backendNodeId?: number } }>(
+          webContents,
+          'DOM.describeNode',
+          { nodeId: queried.nodeId },
+        );
+        backendNodeId = described.node?.backendNodeId;
+      } else {
+        // Fallback: pierce same-origin iframes for CSS selector queries
+        const iframeEval = await this.sendCommand<{ result?: { objectId?: string } }>(
+          webContents,
+          'Runtime.evaluate',
+          {
+            expression: `(() => {
+              const sel = ${JSON.stringify(input.selector)};
+              const seen = new Set();
+              const findInDoc = (d) => {
+                if (!d || seen.has(d)) return null;
+                seen.add(d);
+                try {
+                  const m = d.querySelector(sel);
+                  if (m) return m;
+                } catch {}
+                try {
+                  for (const fr of Array.from(d.querySelectorAll('iframe, frame'))) {
+                    try {
+                      if (fr.contentDocument) {
+                        const hit = findInDoc(fr.contentDocument);
+                        if (hit) return hit;
+                      }
+                    } catch {}
+                  }
+                } catch {}
+                return null;
+              };
+              return findInDoc(document);
+            })()`,
+            returnByValue: false,
+          },
+        ).catch(() => undefined);
+        const objId = iframeEval?.result?.objectId;
+        if (objId) {
+          resolvedObjectId = objId;
+          const described = await this.sendCommand<{ node?: { backendNodeId?: number } }>(
+            webContents,
+            'DOM.describeNode',
+            { objectId: objId },
+          ).catch(() => undefined);
+          backendNodeId = described?.node?.backendNodeId;
+        }
+      }
+      if (!backendNodeId && !resolvedObjectId && this.hasCrossOriginChildFrames(webContents)) {
+        // Cross-origin OOPIF CSS selector fallback via Electron WebFrameMain
+        const [iframeRects, hits] = await Promise.all([
+          this.getIframeRectsInMainFrame(webContents),
+          this.evaluateInCrossOriginFrames<{ x: number; y: number; width: number; height: number } | null>(
+            webContents,
+            `(() => {
+              const el = document.querySelector(${JSON.stringify(input.selector)});
+              if (!el) return null;
+              try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+              const r = el.getBoundingClientRect();
+              if (r.width <= 0 || r.height <= 0) return null;
+              return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+            })()`,
+          ),
+        ]);
+        const matched = hits.find((h) => h.value && h.value.width > 0 && h.value.height > 0);
+        if (matched && matched.value) {
+          const hostRect =
+            iframeRects.find((ir) => ir.src && (ir.src === matched.url || matched.url.startsWith(ir.src) || ir.src.startsWith(matched.origin))) ||
+            iframeRects.find((ir) => ir.name && matched.name && ir.name === matched.name) ||
+            iframeRects[0];
+          return {
+            x: Math.round((hostRect?.x ?? 0) + matched.value.x),
+            y: Math.round((hostRect?.y ?? 0) + matched.value.y),
+          };
+        }
+      }
+      if (!backendNodeId && !resolvedObjectId) {
         throw new Error(`未找到选择器对应的元素：${input.selector}`);
       }
-      const described = await this.sendCommand<{ node?: { backendNodeId?: number } }>(
-        webContents,
-        'DOM.describeNode',
-        { nodeId: queried.nodeId },
-      );
-      backendNodeId = described.node?.backendNodeId;
     }
 
-    if (!backendNodeId) {
+    if (!backendNodeId && !resolvedObjectId) {
       throw new Error('操作元素需要提供 ref、selector 或坐标 (x, y)。');
     }
 
-    await this.sendCommand(webContents, 'DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => undefined);
-    const resolved = await this.sendCommand<{ object?: { objectId?: string } }>(webContents, 'DOM.resolveNode', {
-      backendNodeId,
-    });
-    const objectId = resolved.object?.objectId;
+    if (backendNodeId) {
+      await this.sendCommand(webContents, 'DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => undefined);
+    }
+    const objectId =
+      resolvedObjectId ||
+      (backendNodeId
+        ? (
+            await this.sendCommand<{ object?: { objectId?: string } }>(webContents, 'DOM.resolveNode', {
+              backendNodeId,
+            }).catch(() => undefined)
+          )?.object?.objectId
+        : undefined);
 
+    // Prefer exact top-level viewport coordinates by walking ancestor frameElement offsets
+    // so clicks/fills inside same-origin iframes land accurately regardless of iframe scroll/position.
+    if (objectId) {
+      const topPoint = await this.sendCommand<{
+        result?: { value?: { x: number; y: number; width: number; height: number } | null };
+      }>(webContents, 'Runtime.callFunctionOn', {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function() {
+          const el = this;
+          if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+          try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          let x = r.left + r.width / 2;
+          let y = r.top + r.height / 2;
+          let win = el.ownerDocument && el.ownerDocument.defaultView;
+          let guard = 0;
+          while (win && win !== window.top && guard < 10) {
+            guard += 1;
+            let fe = null;
+            try { fe = win.frameElement; } catch { break; }
+            if (!fe) break;
+            const fr = fe.getBoundingClientRect();
+            x += fr.left;
+            y += fr.top;
+            try { win = win.parent; } catch { break; }
+          }
+          return { x, y, width: r.width, height: r.height };
+        }`,
+      }).catch(() => undefined);
+      const ptVal = topPoint?.result?.value;
+      if (ptVal && ptVal.width > 0 && ptVal.height > 0) {
+        return {
+          x: ptVal.x,
+          y: ptVal.y,
+          ...(backendNodeId ? { backendNodeId } : {}),
+          objectId,
+        };
+      }
+    }
+
+    if (!backendNodeId) {
+      throw new Error('目标元素当前不可见或没有有效尺寸，无法定位点击坐标。');
+    }
     const box = await this.sendCommand<{ model?: { content?: number[]; border?: number[] } }>(
       webContents,
       'DOM.getBoxModel',
@@ -728,12 +941,51 @@ export class CdpEngine {
           el.dispatchEvent(new Event('change', { bubbles: true }));
         };
 
-        const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]')).filter(isVisible);
-        const passwordEl = passwordInputs[0] || null;
-        const scope = passwordEl?.form || document;
+        const collectDocs = (rootDoc) => {
+          const docs = [];
+          const seen = new Set();
+          const visit = (doc) => {
+            if (!doc || seen.has(doc)) return;
+            seen.add(doc);
+            docs.push(doc);
+            try {
+              for (const fr of Array.from(doc.querySelectorAll('iframe, frame'))) {
+                try { if (fr.contentDocument && fr.contentDocument.body) visit(fr.contentDocument); } catch {}
+              }
+            } catch {}
+          };
+          visit(rootDoc);
+          return docs;
+        };
+        const allDocs = collectDocs(document);
+        let passwordEl = null;
+        let targetDoc = document;
+        for (const doc of allDocs) {
+          const win = doc.defaultView || window;
+          const isVis = (el) => {
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            const style = win.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+          };
+          const found = Array.from(doc.querySelectorAll('input[type="password"]')).filter(isVis);
+          if (found.length > 0) {
+            passwordEl = found[0];
+            targetDoc = doc;
+            break;
+          }
+        }
+        const targetWin = targetDoc.defaultView || window;
+        const isVisibleInTarget = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = targetWin.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+        };
+        const scope = passwordEl?.form || targetDoc;
         const userCandidates = Array.from(
           scope.querySelectorAll('input[type="email"], input[type="tel"], input[type="text"], input:not([type])')
-        ).filter((el) => isVisible(el) && !el.disabled && !el.readOnly && el !== passwordEl);
+        ).filter((el) => isVisibleInTarget(el) && !el.disabled && !el.readOnly && el !== passwordEl);
         const usernameEl =
           userCandidates.find((el) => /user|email|account|login|phone|mobile|账号|手机|邮箱/i.test(
             (el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('autocomplete') || '')
@@ -828,53 +1080,209 @@ export class CdpEngine {
     const text = await this.evaluateJson<string>(
       webContents,
       `(() => {
-        const root = ${selectorJson} ? document.querySelector(${selectorJson}) : (document.querySelector('main, article, [role="main"]') || document.body);
-        if (!root) return '';
-        if (${JSON.stringify(mode)} === 'text') {
-          return (root.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
-        }
-        const lines = [];
-        const walk = (el) => {
+        const collectDocs = (rootDoc) => {
+          const docs = [];
+          const seen = new Set();
+          const visit = (doc, label) => {
+            if (!doc || seen.has(doc)) return;
+            seen.add(doc);
+            docs.push({ doc, label });
+            try {
+              for (const fr of Array.from(doc.querySelectorAll('iframe, frame'))) {
+                try {
+                  const childDoc = fr.contentDocument;
+                  if (!childDoc || !childDoc.body) continue;
+                  const frLabel = (fr.getAttribute('title') || fr.getAttribute('name') || childDoc.title || '').trim();
+                  visit(childDoc, frLabel || 'iframe');
+                } catch {}
+              }
+            } catch {}
+          };
+          visit(rootDoc, '');
+          return docs;
+        };
+        const allDocs = collectDocs(document);
+        const sel = ${selectorJson};
+        const emitTableLines = (tableEl, targetLines) => {
+          const rows = Array.from(tableEl.querySelectorAll('tr')).slice(0, 60);
+          for (const row of rows) {
+            if (row.classList?.contains('ant-table-measure-row') || row.getAttribute('aria-hidden')) continue;
+            const cells = Array.from(row.querySelectorAll('th, td')).map((c) => (c.innerText || '').replace(/\\s+/g, ' ').trim());
+            if (cells.some(Boolean)) targetLines.push('| ' + cells.join(' | ') + ' |');
+          }
+        };
+        const BLOCK_TAGS = new Set(['DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'P', 'BLOCKQUOTE', 'PRE', 'FORM', 'IFRAME', 'FRAME', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+        const hasBlockChild = (el) => Array.from(el.children || []).some((ch) => BLOCK_TAGS.has(ch.tagName));
+        const walkTree = (el, win, targetLines, visitedDocs) => {
           if (!el || el.nodeType !== 1) return;
           const tag = el.tagName;
-          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'SVG') return;
-          const style = window.getComputedStyle(el);
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'SVG' || tag === 'NAV') return;
+          const style = win.getComputedStyle(el);
           if (style.display === 'none' || style.visibility === 'hidden') return;
+          if (tag === 'IFRAME' || tag === 'FRAME') {
+            try {
+              const childDoc = el.contentDocument;
+              if (childDoc && childDoc.body && !visitedDocs.has(childDoc)) {
+                visitedDocs.add(childDoc);
+                const frLabel = (el.getAttribute('title') || el.getAttribute('name') || childDoc.title || '').trim();
+                if (frLabel) targetLines.push('## ' + frLabel);
+                const beforeLen = targetLines.length;
+                walkTree(childDoc.body, el.contentWindow || win, targetLines, visitedDocs);
+                if (targetLines.length === beforeLen) {
+                  const fallbackTxt = (childDoc.body.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+                  if (fallbackTxt) targetLines.push(fallbackTxt);
+                }
+              }
+            } catch {}
+            return;
+          }
           if (/^H[1-6]$/.test(tag)) {
             const txt = (el.innerText || '').trim();
-            if (txt) lines.push('#'.repeat(Number(tag[1])) + ' ' + txt);
+            if (txt) targetLines.push('#'.repeat(Number(tag[1])) + ' ' + txt);
             return;
           }
           if (tag === 'LI') {
             const txt = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-            if (txt) lines.push('- ' + txt);
+            if (txt) targetLines.push('- ' + txt);
             return;
           }
           if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'PRE') {
             const txt = (el.innerText || '').trim();
-            if (txt) lines.push(txt);
+            if (txt) targetLines.push(txt);
             return;
           }
           if (tag === 'TABLE') {
-            const rows = Array.from(el.querySelectorAll('tr')).slice(0, 40);
-            for (const row of rows) {
+            emitTableLines(el, targetLines);
+            return;
+          }
+          // Capture leaf container text (KPI cards, status summaries, pagination bars like "第 1/2 页 共 37 条记录")
+          if ((tag === 'DIV' || tag === 'FOOTER' || tag === 'HEADER' || tag === 'SECTION' || tag === 'SPAN') && !hasBlockChild(el)) {
+            if (!el.closest('button, select, option')) {
+              const txt = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+              if (txt && txt.length >= 2 && txt.length <= 320 && targetLines[targetLines.length - 1] !== txt) {
+                targetLines.push(txt);
+              }
+            }
+            return;
+          }
+          for (const child of Array.from(el.children || [])) walkTree(child, win, targetLines, visitedDocs);
+        };
+        if (sel) {
+          let matched = null;
+          for (const item of allDocs) {
+            try {
+              matched = item.doc.querySelector(sel);
+              if (matched) break;
+            } catch {}
+          }
+          if (!matched) return '';
+          if (${JSON.stringify(mode)} === 'text') {
+            return (matched.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+          }
+          const lines = [];
+          walkTree(matched, matched.ownerDocument?.defaultView || window, lines, new Set([matched.ownerDocument || document]));
+          const joined = lines.join('\\n\\n').trim();
+          return joined || (matched.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+        }
+        if (${JSON.stringify(mode)} === 'text') {
+          const parts = [];
+          for (const item of allDocs) {
+            const root = item.doc.querySelector('main, article, [role="main"]') || item.doc.body;
+            const t = (root?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+            if (t) parts.push(item.label ? ('[' + item.label + ']\\n' + t) : t);
+          }
+          return parts.join('\\n\\n');
+        }
+        const lines = [];
+        const visitedDocs = new Set([document]);
+        const topRoot = document.querySelector('main, article, [role="main"]') || document.body;
+        if (topRoot) walkTree(topRoot, window, lines, visitedDocs);
+        for (const item of allDocs.slice(1)) {
+          if (visitedDocs.has(item.doc) || !item.doc.body) continue;
+          visitedDocs.add(item.doc);
+          if (item.label) lines.push('## ' + item.label);
+          const beforeLen = lines.length;
+          walkTree(item.doc.body, item.doc.defaultView || window, lines, visitedDocs);
+          if (lines.length === beforeLen) {
+            const fallbackTxt = (item.doc.body.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+            if (fallbackTxt) lines.push(fallbackTxt);
+          }
+        }
+        const joined = lines.join('\\n\\n').trim();
+        if (joined) return joined;
+        return allDocs
+          .map((item) => (item.doc.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim())
+          .filter(Boolean)
+          .join('\\n\\n');
+      })()`,
+    );
+
+    let combined = text || '';
+    if (this.hasCrossOriginChildFrames(webContents)) {
+      const crossExpr = `(() => {
+        const sel = ${selectorJson};
+        const target = sel ? document.querySelector(sel) : (document.querySelector('main, article, [role="main"]') || document.body);
+        if (!target) return '';
+        if (${JSON.stringify(mode)} === 'text') {
+          return (target.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+        }
+        const lines = [];
+        const BLOCK_TAGS = new Set(['DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'P', 'BLOCKQUOTE', 'PRE', 'FORM', 'IFRAME', 'FRAME', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+        const hasBlockChild = (el) => Array.from(el.children || []).some((ch) => BLOCK_TAGS.has(ch.tagName));
+        const walk = (el) => {
+          if (!el || el.nodeType !== 1) return;
+          const tag = el.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'SVG' || tag === 'NAV') return;
+          const st = window.getComputedStyle(el);
+          if (st.display === 'none' || st.visibility === 'hidden') return;
+          if (/^H[1-6]$/.test(tag)) {
+            const t = (el.innerText || '').trim();
+            if (t) lines.push('#'.repeat(Number(tag[1])) + ' ' + t);
+            return;
+          }
+          if (tag === 'LI') {
+            const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+            if (t) lines.push('- ' + t);
+            return;
+          }
+          if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'PRE') {
+            const t = (el.innerText || '').trim();
+            if (t) lines.push(t);
+            return;
+          }
+          if (tag === 'TABLE') {
+            for (const row of Array.from(el.querySelectorAll('tr')).slice(0, 60)) {
+              if (row.classList?.contains('ant-table-measure-row') || row.getAttribute('aria-hidden')) continue;
               const cells = Array.from(row.querySelectorAll('th, td')).map((c) => (c.innerText || '').replace(/\\s+/g, ' ').trim());
               if (cells.some(Boolean)) lines.push('| ' + cells.join(' | ') + ' |');
             }
             return;
           }
-          for (const child of el.children) walk(child);
+          if ((tag === 'DIV' || tag === 'FOOTER' || tag === 'HEADER' || tag === 'SECTION' || tag === 'SPAN') && !hasBlockChild(el)) {
+            if (!el.closest('button, select, option')) {
+              const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+              if (t && t.length >= 2 && t.length <= 320 && lines[lines.length - 1] !== t) lines.push(t);
+            }
+            return;
+          }
+          for (const child of Array.from(el.children || [])) walk(child);
         };
-        walk(root);
-        const joined = lines.join('\\n\\n').trim();
-        return joined || (root.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
-      })()`,
-    );
+        walk(target);
+        return lines.join('\\n\\n').trim() || (target.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+      })()`;
+      const crossParts = await this.evaluateInCrossOriginFrames<string>(webContents, crossExpr);
+      const extra = crossParts
+        .filter((p) => typeof p.value === 'string' && p.value.trim())
+        .map((p) => (p.name || p.origin ? `## ${p.name || p.origin}\n\n${p.value.trim()}` : p.value.trim()));
+      if (extra.length > 0) {
+        combined = [combined.trim(), ...extra].filter(Boolean).join('\n\n');
+      }
+    }
 
     return {
       url,
       title,
-      content: (text || '').slice(0, maxChars),
+      content: combined.slice(0, maxChars),
     };
   }
 }

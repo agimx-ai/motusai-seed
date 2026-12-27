@@ -2440,6 +2440,11 @@ steps:
       name: 查询订单
     intent: 点击查询订单按钮
   - id: s4
+    action: wait_for
+    wait_for_selector: "#ordersTable tbody tr"
+    timeout_ms: 10000
+    intent: 等待异步订单明细表格渲染完成
+  - id: s5
     action: extract
     locator:
       fallback_css: "#ordersTable"
@@ -2453,17 +2458,7 @@ steps:
 ```ts
 import { readFile } from 'node:fs/promises';
 import { PluginService, SeedPluginError } from '@motus-ai/seed-sdk';
-
-type PlaybookRunResult = {
-  ok: boolean;
-  playbook_id: string;
-  playbook_name: string;
-  run_mode: 'deterministic' | 'healed';
-  outputs: Record<string, unknown>;
-  downloads: Array<{ filename: string; save_path: string; mime_type: string; url: string }>;
-  final_url: string;
-  error?: string;
-};
+import type { SeedBrowserPlaybookRunResult, SeedBrowserTableOutput } from '@motus-ai/seed-sdk/workbench/contracts';
 
 export default class ErpCollectorService extends PluginService {
   async fetchOrdersByMonth(month: string, signal: AbortSignal) {
@@ -2482,17 +2477,18 @@ export default class ErpCollectorService extends PluginService {
         params: { month },
       },
       signal,
-    })) as PlaybookRunResult;
+    })) as SeedBrowserPlaybookRunResult;
 
     if (!result.ok) {
       throw new SeedPluginError('collect_failed', result.error || '代劳采集未完成。');
     }
-    return result.outputs.orders_table;
+    const table = result.outputs.orders_table as SeedBrowserTableOutput | undefined;
+    return table?.rows ?? [];
   }
 }
 ```
 
-> 安全边界：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `extract` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。
+> 安全边界与执行特性：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `wait_for` / `extract` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。回放引擎原生支持同源及跨域 `<iframe>` 自动穿透、SPA 异步表格轮询等待（`wait_for` 与 `extract` 自动短轮询），以及同 URL 重复导航安全刷新。
 
 #### 2. 工作台随包代劳剧本（`playbooks/<slug>.yaml`）
 
@@ -2501,6 +2497,42 @@ export default class ErpCollectorService extends PluginService {
 - **不参与前端打包**：`verifyWorkbenchApp` 静态校验 YAML 安全性并禁止前端 TSX 直接 `import` `playbooks/` 目录；
 - **完整便携流转**：随工作台 Git 提交、`.seedapp` 导出/导入（`inspectSeedAppArchive` 自动输出 `bundledPlaybooks` 摘要）、云端分享与 Fork 自动流转，绝不携带原作者 Cookie 或密码；
 - **统一调用方式**：工作台业务助手与构建助手均可通过 `browser_run_playbook({ playbook_id: "workbench:<slug>", params })` 直接执行随包剧本（同时仍支持用户本机「代劳」库中通过 `@代劳剧本` 引用的个人剧本）。
+
+#### 3. 工作台前端强类型调用内置 `browser` 能力（`useSeedCapability`）
+
+工作台前端如需提供显式「立即同步」按钮，可通过 `useSeedCapability().invoke('browser', method, args)` 直接调用内置 `browser` 能力（需在 `meta.json` 的 `capabilities` 中声明 `"browser"`）。`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的 6 个方法（`tabs`、`navigate`、`snapshot`、`read`、`list_playbooks`、`run_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
+
+```tsx
+import { useItemMutation, useSeedCapability, toast, type SeedBrowserTableOutput } from '@workbench/sdk';
+
+export function SyncOrdersButton({ month }: { month: string }) {
+  const { invoke, busy } = useSeedCapability();
+  const ordersMut = useItemMutation<Record<string, unknown>>('orders');
+
+  const handleSync = async () => {
+    const res = await invoke('browser', 'run_playbook', {
+      playbook_id: 'workbench:sync-erp-orders',
+      params: { month },
+    });
+    if (!res.ok) {
+      toast.error(res.error || '代劳剧本执行未完成');
+      return;
+    }
+    const table = res.outputs.orders_table as SeedBrowserTableOutput | undefined;
+    const rows = table?.rows ?? [];
+    if (rows.length > 0) {
+      await ordersMut.upsertMany(rows, { upsertOn: ['order_no'] });
+    }
+    toast.success(`已同步 ${rows.length} 条订单`);
+  };
+
+  return (
+    <button onClick={() => void handleSync()} disabled={busy}>
+      {busy ? '正在采集…' : '立即同步 ERP 订单'}
+    </button>
+  );
+}
+```
 
 ### Node.js 编程接口（`@motus-ai/seed-sdk/workbench/tools`）
 

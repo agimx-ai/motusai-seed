@@ -37,6 +37,7 @@ import {
   type PreviewAssetMetaItem,
   type PreviewAssetOptions,
   type PreviewAssetWireItem,
+  type SeedCapabilityInvokeFn,
   type WorkbenchAudioTranscriptSegment,
   type WorkbenchAudioTranscriptionResult,
   type WorkbenchBadgeInput,
@@ -1231,16 +1232,19 @@ export function useKvState<T>(key: string, initialValue: T): [T, (next: T) => vo
   return [val, setVal, true];
 }
 
-export function useSeedCapability() {
+export function useSeedCapability(): {
+  invoke: SeedCapabilityInvokeFn;
+  busy: boolean;
+} {
   const [busy, setBusy] = useState(false);
-  const invoke = useCallback(async <T = unknown>(capability: string, method: string, args: Record<string, unknown> = {}) => {
+  const invoke = useCallback(async (capability: string, method: string, args: Record<string, unknown> = {}) => {
     setBusy(true);
     try {
-      return await invokeWorkbenchBridge<T>({ type: 'seed.invoke', capability, method, args });
+      return await invokeWorkbenchBridge({ type: 'seed.invoke', capability, method, args });
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, []) as SeedCapabilityInvokeFn;
   return { invoke, busy };
 }
 

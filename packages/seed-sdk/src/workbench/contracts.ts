@@ -1194,3 +1194,142 @@ export type WorkbenchDataInvalidationEvent = {
   scope: 'collection' | 'db' | 'kv' | 'cloud' | 'all';
   target?: string;
 };
+
+export type SeedBrowserTabSummary = {
+  id: string;
+  title: string;
+  url: string;
+  active: boolean;
+};
+
+export type SeedBrowserPlaybookInputSpec = {
+  key: string;
+  label: string;
+  type: 'string' | 'number' | 'date';
+  default?: string;
+  example?: string;
+};
+
+export type SeedBrowserPlaybookOutputSpec = {
+  key: string;
+  kind: 'table' | 'file' | 'receipt';
+  label: string;
+  accept?: string[];
+};
+
+export type SeedBrowserPlaybookSummary = {
+  id: string;
+  name: string;
+  description: string;
+  site_origin: string;
+  start_url: string;
+  risk_level: 'read' | 'write' | 'external_impact';
+  inputs: SeedBrowserPlaybookInputSpec[];
+  outputs: SeedBrowserPlaybookOutputSpec[];
+  step_count: number;
+  created_at: string;
+  updated_at: string;
+  last_run_at?: string;
+  run_count: number;
+};
+
+export type SeedBrowserTableOutput = {
+  title?: string;
+  columns: string[];
+  row_count: number;
+  rows: Array<Record<string, string>>;
+};
+
+export type SeedBrowserPlaybookDownload = {
+  filename: string;
+  save_path: string;
+  mime_type?: string;
+  url?: string;
+};
+
+export type SeedBrowserPlaybookRunResult = {
+  ok: boolean;
+  playbook_id: string;
+  playbook_name: string;
+  run_mode: 'deterministic' | 'healed';
+  steps_total: number;
+  steps_executed: number;
+  outputs: Record<
+    string,
+    | SeedBrowserTableOutput
+    | { item_count: number; items: string[] }
+    | { text: string }
+    | SeedBrowserPlaybookDownload
+    | SeedBrowserPlaybookDownload[]
+    | unknown
+  >;
+  downloads: SeedBrowserPlaybookDownload[];
+  final_url: string;
+  final_title: string;
+  error?: string;
+};
+
+export type SeedBrowserNavigateArgs = {
+  action?: 'goto' | 'back' | 'forward' | 'reload' | 'wait';
+  tab_id?: string;
+  url?: string;
+  wait_for_text?: string;
+  wait_for_selector?: string;
+  timeout_ms?: number;
+  required?: boolean;
+};
+
+export type SeedBrowserRunPlaybookArgs = {
+  playbook_id?: string;
+  yaml?: string;
+  params?: Record<string, unknown>;
+  tab_id?: string;
+};
+
+export type SeedBrowserCapabilityMethods = {
+  tabs: {
+    args: { action: 'list' | 'new' | 'switch' | 'close'; tab_id?: string; url?: string; background?: boolean };
+    result: { active_tab_id: string | null; tabs: SeedBrowserTabSummary[] };
+  };
+  navigate: {
+    args: SeedBrowserNavigateArgs;
+    result: { tab_id: string; url: string; title: string; loaded: boolean };
+  };
+  snapshot: {
+    args: { tab_id?: string; include_offscreen?: boolean; max_elements?: number };
+    result: {
+      tab_id: string;
+      url: string;
+      title: string;
+      is_login_page: boolean;
+      element_count: number;
+      elements: Array<{ ref: string; role: string; name: string; value?: string }>;
+      text_excerpt: string;
+    };
+  };
+  read: {
+    args: { tab_id?: string; mode?: 'markdown' | 'text' | 'console' | 'network'; selector?: string; max_chars?: number };
+    result: { tab_id: string; url: string; title: string; content: string; entries?: unknown[] };
+  };
+  list_playbooks: {
+    args: Record<string, never>;
+    result: { playbooks: SeedBrowserPlaybookSummary[] };
+  };
+  run_playbook: {
+    args: SeedBrowserRunPlaybookArgs;
+    result: SeedBrowserPlaybookRunResult;
+  };
+};
+
+export interface SeedCapabilityInvokeFn {
+  <M extends keyof SeedBrowserCapabilityMethods>(
+    capability: 'browser',
+    method: M,
+    args?: SeedBrowserCapabilityMethods[M]['args'],
+  ): Promise<SeedBrowserCapabilityMethods[M]['result']>;
+  <T = unknown, C extends string = string>(
+    capability: C extends 'browser' ? never : C,
+    method: string,
+    args?: Record<string, unknown>,
+  ): Promise<T>;
+}

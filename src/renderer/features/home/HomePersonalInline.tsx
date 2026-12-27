@@ -807,7 +807,7 @@ export function HomeInlineReplyCard({
               className={`space-y-2.5 px-4 pt-3.5 ${hasOverflow ? 'pb-12' : 'pb-4'}`}
             >
               {latest.reply || (awaitingUserAction && latest.liveNote) ? (
-                <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_table]:w-full [&_.seed-markdown_td]:align-top [&_.seed-markdown_td]:break-normal [&_.seed-markdown_td]:tabular-nums [&_.seed-markdown_td:not(:first-child)]:[word-break:keep-all] [&_.seed-markdown_th]:whitespace-nowrap [&_.seed-markdown_ul]:my-2">
+                <div className="max-w-none text-[13.5px] leading-relaxed text-foreground/95 select-text [&_.seed-markdown>*:first-child]:mt-0 [&_.seed-markdown>*:last-child]:mb-0 [&_.seed-markdown_li>p]:my-0.5 [&_.seed-markdown_ol]:my-2 [&_.seed-markdown_p]:my-2 [&_.seed-markdown_table]:w-full [&_.seed-markdown_td]:align-top [&_.seed-markdown_td]:break-normal [&_.seed-markdown_td]:tabular-nums [&_.seed-markdown_td:not(:first-child)]:[word-break:keep-all] [&_.seed-markdown_td_code]:whitespace-nowrap [&_.seed-markdown_td_code]:[word-break:keep-all] [&_.seed-markdown_th]:whitespace-nowrap [&_.seed-markdown_ul]:my-2">
                   <MarkdownContent streaming={running && !awaitingUserAction}>
                     {latest.reply || latest.liveNote || ''}
                   </MarkdownContent>

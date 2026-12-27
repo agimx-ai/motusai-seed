@@ -521,4 +521,38 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
     expect(() => mgr.setComposerExpanded(true)).not.toThrow();
     expect(() => mgr.dispose()).not.toThrow();
   });
+
+  it('reloads instead of throwing ERR_ABORTED (-3) when navigating repeatedly to the exact same URL', async () => {
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+    mgr.setHostVisibility(true);
+    const created = mgr.createTab('https://erp.company.test/orders', true);
+    const tabView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
+    tabView.webContents!.url = 'https://erp.company.test/orders';
+
+    // Same-URL navigate uses reload() cleanly without crashing
+    await expect(
+      mgr.navigate({ tabId: created.id, url: 'https://erp.company.test/orders' }),
+    ).resolves.toBeUndefined();
+    expect(tabView.webContents!.reload).toHaveBeenCalled();
+
+    // Navigating to a URL that triggers Electron ERR_ABORTED (-3) during SPA redirect is tolerated safely
+    tabView.webContents!.loadURL.mockRejectedValueOnce(
+      Object.assign(new Error('ERR_ABORTED (-3) loading https://erp.company.test/other'), {
+        code: 'ERR_ABORTED',
+        errno: -3,
+      }),
+    );
+    await expect(
+      mgr.navigate({ tabId: created.id, url: 'https://erp.company.test/other' }),
+    ).resolves.toBeUndefined();
+
+    mgr.dispose();
+  });
 });

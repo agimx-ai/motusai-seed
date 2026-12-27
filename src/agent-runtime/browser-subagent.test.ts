@@ -80,6 +80,72 @@ describe('resolveBrowserExecutorModel', () => {
     expect(res.model.id).toBe('qwen3.5-flash');
     expect(res.thinkingLevel).toBe('off');
   });
+
+  it('never auto-selects deepseek-flash or cross-provider text-only flash models when running on an org primary model', () => {
+    const orgLuna: Model<Api> = {
+      ...fakeModel('GPT-6-Luna', ['text', 'image'], true),
+      provider: 'seed-edge',
+      baseUrl: 'https://edge.company.local/v1',
+    };
+    const deepseekFlash: Model<Api> = {
+      ...fakeModel('deepseek-flash', ['text'], false),
+      provider: 'seed-edge',
+      baseUrl: 'https://edge.company.local/v1',
+    };
+    const unrelatedFlash: Model<Api> = {
+      ...fakeModel('gemini-2.5-flash', ['text', 'image'], true),
+      provider: 'google',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+    };
+    const runtime = {
+      getModel: (_provider: string, id: string) => {
+        if (id === 'GPT-6-Luna') return orgLuna;
+        if (id === 'deepseek-flash') return deepseekFlash;
+        if (id === 'gemini-2.5-flash') return unrelatedFlash;
+        return undefined;
+      },
+    } as unknown as ModelRuntime;
+
+    const cfg: BrainConfig = {
+      model_profiles: [
+        { id: 'p-ds', provider: 'seed-edge', api_key: 'k1', base_url: 'https://edge.company.local/v1', model: 'deepseek-flash' },
+        { id: 'p-gf', provider: 'google', api_key: 'k2', base_url: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash' },
+        { id: 'p-luna', provider: 'seed-edge', api_key: 'k3', base_url: 'https://edge.company.local/v1', model: 'GPT-6-Luna' },
+      ],
+      default_model_profile_id: 'p-luna',
+      dual_model_routing: { enabled: false, planner_model_profile_id: '', executor_model_profile_id: '' },
+      system_prompt: '',
+    };
+
+    const res = resolveBrowserExecutorModel({
+      config: cfg,
+      modelRuntime: runtime,
+      fallbackModel: orgLuna,
+      fallbackProfileId: 'p-luna',
+    });
+    expect(res.model.id).toBe('GPT-6-Luna');
+    expect(res.profileId).toBe('p-luna');
+  });
+
+  it('honors excludeProfileIds and forceFallback for degraded executor recovery', () => {
+    const res = resolveBrowserExecutorModel({
+      config: { ...baseConfig, browser_executor_model_profile_id: 'p-qwen' },
+      modelRuntime: mockRuntime,
+      fallbackModel: proModel,
+      fallbackProfileId: 'p-pro',
+      excludeProfileIds: new Set(['p-qwen']),
+    });
+    expect(res.model.id).toBe('gemini-2.5-flash');
+
+    const forced = resolveBrowserExecutorModel({
+      config: { ...baseConfig, browser_executor_model_profile_id: 'p-qwen' },
+      modelRuntime: mockRuntime,
+      fallbackModel: proModel,
+      fallbackProfileId: 'p-pro',
+      forceFallback: true,
+    });
+    expect(forced.model.id).toBe('gemini-2.5-pro');
+  });
 });
 
 describe('browser-context-hygiene & annotations', () => {

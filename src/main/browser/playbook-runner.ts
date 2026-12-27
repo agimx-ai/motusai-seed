@@ -118,6 +118,51 @@ async function waitForNewDownloads(
   return driver.listCompletedDownloadsSince(sinceMs);
 }
 
+function hasMeaningfulExtractedData(
+  data: unknown,
+  mode: 'auto' | 'table' | 'list' | 'text',
+): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const rec = data as Record<string, unknown>;
+  if (mode === 'table') {
+    return Array.isArray(rec.rows) && rec.rows.length > 0;
+  }
+  if (mode === 'list') {
+    return Array.isArray(rec.items) && rec.items.length > 0;
+  }
+  if (mode === 'auto') {
+    if (Array.isArray(rec.tables) && rec.tables.length > 0) return true;
+    if (Array.isArray(rec.rows) && rec.rows.length > 0) return true;
+    return typeof rec.text === 'string' && rec.text.trim().length > 40;
+  }
+  return typeof rec.text === 'string' && rec.text.trim().length > 0;
+}
+
+async function waitForSemanticLocator(
+  driver: PlaybookExecutionDriver,
+  locator: BrowserPlaybookLocator,
+  tabId: string | undefined,
+  timeoutMs: number,
+): Promise<{ matchedRef?: string; tabId?: string }> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let resolvedTabId = tabId;
+  for (let attempt = 0; ; attempt += 1) {
+    const snap = (await driver.invokeBrowserTool('snapshot', {
+      ...(resolvedTabId ? { tab_id: resolvedTabId } : {}),
+      max_elements: 160,
+    })) as BrowserPageSnapshotResult;
+    if (snap?.tab_id) resolvedTabId = snap.tab_id;
+    const match = matchSnapshotElement(snap?.elements ?? [], locator);
+    if (match) {
+      return { matchedRef: match.ref, tabId: resolvedTabId };
+    }
+    if (Date.now() >= deadline) {
+      return { tabId: resolvedTabId };
+    }
+    await new Promise((r) => setTimeout(r, attempt === 0 ? 350 : 450));
+  }
+}
+
 /**
  * Hybrid Playbook Runner:
  * Runs saved YAML playbooks along the 0-token deterministic CDP fast lane first,
@@ -161,10 +206,15 @@ export async function runBrowserPlaybook(
       if (step.action === 'navigate') {
         const targetUrl = resolvedUrl || playbook.start_url;
         assertSafeResolvedPlaybookUrl(targetUrl);
+        const waitForText = interpolateTemplate(step.wait_for_text, params).trim();
+        const waitForSelector = interpolateTemplate(step.wait_for_selector, params).trim();
         const navRes = (await driver.invokeBrowserTool('navigate', {
           action: 'goto',
           url: targetUrl,
           ...(activeTabId ? { tab_id: activeTabId } : {}),
+          ...(waitForText ? { wait_for_text: waitForText } : {}),
+          ...(waitForSelector ? { wait_for_selector: waitForSelector } : {}),
+          ...(step.timeout_ms ? { timeout_ms: step.timeout_ms } : {}),
         })) as { tab_id?: string; url?: string; title?: string };
         if (navRes?.tab_id) activeTabId = navRes.tab_id;
         if (navRes?.url) finalUrl = navRes.url;
@@ -184,6 +234,43 @@ export async function runBrowserPlaybook(
             });
           }
         }
+      } else if (step.action === 'wait_for') {
+        const waitForText = interpolateTemplate(
+          step.wait_for_text || step.locator?.text || (step.locator?.role ? '' : step.value),
+          params,
+        ).trim();
+        const waitForSelector = interpolateTemplate(
+          step.wait_for_selector || step.locator?.fallback_css,
+          params,
+        ).trim();
+        const timeoutMs = step.timeout_ms ?? 10_000;
+
+        if (waitForText || waitForSelector) {
+          const waitRes = (await driver.invokeBrowserTool('navigate', {
+            action: 'wait',
+            ...(activeTabId ? { tab_id: activeTabId } : {}),
+            ...(waitForText ? { wait_for_text: waitForText } : {}),
+            ...(waitForSelector ? { wait_for_selector: waitForSelector } : {}),
+            timeout_ms: timeoutMs,
+            required: true,
+          })) as { tab_id?: string; url?: string; title?: string };
+          if (waitRes?.tab_id) activeTabId = waitRes.tab_id;
+          if (waitRes?.url) finalUrl = waitRes.url;
+          if (waitRes?.title) finalTitle = waitRes.title;
+        } else if (step.locator && (step.locator.role || step.locator.name || step.locator.text)) {
+          const found = await waitForSemanticLocator(driver, step.locator, activeTabId, timeoutMs);
+          if (found.tabId) activeTabId = found.tabId;
+          if (!found.matchedRef) {
+            throw new Error(
+              `等待页面元素超时（${step.locator.name || step.locator.text || step.locator.role}）。`,
+            );
+          }
+        } else if (step.wait_ms && step.wait_ms > 0) {
+          await new Promise((r) => setTimeout(r, Math.min(30_000, step.wait_ms!)));
+        } else {
+          // Default SPA settle pause when no explicit selector/text is specified
+          await new Promise((r) => setTimeout(r, 1_200));
+        }
       } else if (step.action === 'handover_login') {
         const snap = (await driver.invokeBrowserTool('snapshot', {
           ...(activeTabId ? { tab_id: activeTabId } : {}),
@@ -198,11 +285,20 @@ export async function runBrowserPlaybook(
           });
         }
       } else if (step.action === 'extract') {
-        const extracted = await driver.extractStructuredData({
-          ...(activeTabId ? { tabId: activeTabId } : {}),
-          ...(step.locator?.fallback_css ? { selector: step.locator.fallback_css } : {}),
-          mode: step.extract_mode || 'table',
-        });
+        const extractMode = step.extract_mode || 'table';
+        const extractDeadline = Date.now() + (step.timeout_ms ?? 3_500);
+        let extracted: unknown = null;
+        for (let attempt = 0; ; attempt += 1) {
+          extracted = await driver.extractStructuredData({
+            ...(activeTabId ? { tabId: activeTabId } : {}),
+            ...(step.locator?.fallback_css ? { selector: step.locator.fallback_css } : {}),
+            mode: extractMode,
+          });
+          if (hasMeaningfulExtractedData(extracted, extractMode) || Date.now() >= extractDeadline) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 300 : 380));
+        }
         outputs[step.extract_key || 'extracted_data'] = extracted;
       } else if (step.action === 'wait_download') {
         const found = await waitForNewDownloads(driver, stepStartMs - 1_500);
@@ -219,13 +315,20 @@ export async function runBrowserPlaybook(
       ) {
         let matchedRef: string | undefined;
         if (step.locator && (step.locator.role || step.locator.name || step.locator.text)) {
-          const snap = (await driver.invokeBrowserTool('snapshot', {
-            ...(activeTabId ? { tab_id: activeTabId } : {}),
-            max_elements: 160,
-          })) as BrowserPageSnapshotResult;
-          if (snap?.tab_id) activeTabId = snap.tab_id;
-          const match = matchSnapshotElement(snap?.elements ?? [], step.locator);
-          if (match) matchedRef = match.ref;
+          // B-4: Retry semantic matching briefly for SPA async-rendered menus/buttons
+          const retryBudgetMs = step.timeout_ms ?? (step.locator.fallback_css ? 1_200 : 2_800);
+          const found = await waitForSemanticLocator(driver, step.locator, activeTabId, retryBudgetMs);
+          if (found.tabId) activeTabId = found.tabId;
+          matchedRef = found.matchedRef;
+        }
+
+        if (
+          step.action !== 'press_key' &&
+          !matchedRef &&
+          !step.locator?.fallback_css
+        ) {
+          const targetDesc = step.locator?.name || step.locator?.text || step.locator?.role || step.intent;
+          throw new Error(`未在页面中找到目标元素「${targetDesc}」（等待 SPA 渲染后仍未出现）。`);
         }
 
         const actArgs: Record<string, unknown> = {
