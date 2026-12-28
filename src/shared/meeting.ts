@@ -4,6 +4,19 @@ export type MeetingLanguage = 'auto' | 'zh' | 'en';
 export type MeetingTranslationLanguage = '' | 'en' | 'zh' | 'ja' | 'ko' | 'fr' | 'de' | 'es';
 export type MeetingOrigin = 'desktop' | 'obsidian' | 'import' | 'agent';
 
+const DEFAULT_MEETING_TITLE_PATTERNS = [
+  /^面聊记录(?:\s+(?:(?:今天|昨天|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2})(?:\s+周[日一二三四五六])?\s+)?\d{1,2}:\d{2})?$/,
+  /^Meeting(?:\s+(?:(?:Today|Yesterday|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2})(?:\s+(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat))?\s+)?\d{1,2}:\d{2})?$/i,
+  /^未命名面聊$/,
+  /^Untitled(?:\s+Meeting)?$/i,
+];
+
+export function isDefaultMeetingTitle(title: string | null | undefined): boolean {
+  const trimmed = typeof title === 'string' ? title.trim() : '';
+  if (!trimmed) return true;
+  return DEFAULT_MEETING_TITLE_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
 export type MeetingSummaryTopicItem = {
   label: string;
   detail: string;

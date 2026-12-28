@@ -6,7 +6,12 @@ import { useTranslation } from 'react-i18next';
 import type { MeetingExporterTarget, MeetingRecord } from '../../../shared/meeting';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
-import { formatMeetingDuration, formatMeetingListTime, resolveMeetingDayGroup } from './meeting-format';
+import {
+  formatMeetingDisplayTitleParts,
+  formatMeetingDuration,
+  formatMeetingListTime,
+  resolveMeetingDayGroup,
+} from './meeting-format';
 
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.webm']);
 
@@ -271,7 +276,14 @@ export function MeetingHistoryList({
                   {group.items.map((item) => {
                     const isLive = isMeetingLive(item);
                     const isSelected = selectedIds.has(item.id);
-                    const displayTitle = item.title || t('meeting.untitled');
+                    const titleParts = formatMeetingDisplayTitleParts(item.title, item.created_at, i18n.language, {
+                      today: t('meeting.groups.today'),
+                      yesterday: t('meeting.groups.yesterday'),
+                      untitled: t('meeting.untitled'),
+                    });
+                    const displayTitle = titleParts.timeSuffix
+                      ? `${titleParts.primary} ${titleParts.timeSuffix}`
+                      : titleParts.primary;
                     const timeLabel = formatMeetingListTime(item.created_at, { includeDate: false });
                     const fullDateTime = formatMeetingListTime(item.created_at, { includeDate: true });
                     const durationLabel =
@@ -355,9 +367,16 @@ export function MeetingHistoryList({
                                   event.stopPropagation();
                                   handleRowActivate(event.shiftKey);
                                 }}
-                                className="min-w-0 cursor-pointer truncate text-left text-[13.5px] font-medium text-foreground focus-visible:underline focus-visible:outline-none"
+                                className="inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 text-left focus-visible:underline focus-visible:outline-none"
                               >
-                                {displayTitle}
+                                <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">
+                                  {titleParts.primary}
+                                </span>
+                                {titleParts.timeSuffix && (
+                                  <span className="shrink-0 text-[12px] font-normal text-foreground/45 tabular-nums">
+                                    {titleParts.timeSuffix}
+                                  </span>
+                                )}
                               </button>
                               {isLive && (
                                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 text-[10.5px] font-medium text-blue-600 dark:text-blue-400">

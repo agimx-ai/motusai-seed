@@ -25,6 +25,7 @@ import {
   type MeetingTimeUpdateSource,
 } from './MeetingWaveform';
 import { getSpeakerBadgeClass } from './meeting-speaker-palette';
+import { formatMeetingDisplayTitle } from './meeting-format';
 import type {
   MeetingDetail,
   MeetingLanguage,
@@ -87,7 +88,7 @@ export function MeetingRecorderPane({
   onResume,
   onStop,
 }: MeetingRecorderPaneProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const glassAppearance = useResolvedGlassAppearance();
   const floatingGlassPillStyle = useMemo(
     () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
@@ -101,8 +102,13 @@ export function MeetingRecorderPane({
   const isRecording = meeting.status === 'recording';
   const isPaused = meeting.status === 'paused';
   const isLive = isRecording || isPaused || meeting.status === 'stopping';
+  const displayTitle = formatMeetingDisplayTitle(meeting.title, meeting.created_at, i18n.language, {
+    today: t('meeting.groups.today'),
+    yesterday: t('meeting.groups.yesterday'),
+    untitled: t('meeting.untitled'),
+  });
 
-  const [titleDraft, setTitleDraft] = useState(meeting.title);
+  const [titleDraft, setTitleDraft] = useState(displayTitle);
   const [editingSegmentId, setEditingSegmentId] = useState<string | null>(null);
   const [customSpeakerName, setCustomSpeakerName] = useState('');
   const [autoFollow, setAutoFollow] = useState(true);
@@ -116,8 +122,8 @@ export function MeetingRecorderPane({
   const lastScrolledSegmentIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setTitleDraft(meeting.title);
-  }, [meeting.id, meeting.title]);
+    setTitleDraft(displayTitle);
+  }, [meeting.id, displayTitle]);
 
   useEffect(() => {
     setSeekRequest(null);
@@ -245,10 +251,10 @@ export function MeetingRecorderPane({
           onChange={(e) => setTitleDraft(e.target.value)}
           onBlur={() => {
             const clean = titleDraft.trim();
-            if (clean && clean !== meeting.title) {
+            if (clean && clean !== displayTitle && clean !== meeting.title) {
               onUpdateTitle(clean);
             } else {
-              setTitleDraft(meeting.title);
+              setTitleDraft(displayTitle);
             }
           }}
           onKeyDown={(e) => {

@@ -3,7 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeetingRecord } from '../../../shared/meeting';
 import { SeedI18nProvider } from '../../i18n';
-import { formatMeetingDuration, formatMeetingListTime, resolveMeetingDayGroup } from './meeting-format';
+import {
+  formatMeetingDisplayTitle,
+  formatMeetingDisplayTitleParts,
+  formatMeetingDuration,
+  formatMeetingListTime,
+  resolveMeetingDayGroup,
+} from './meeting-format';
 import { MeetingHistoryList } from './MeetingHistoryList';
 
 function buildMeeting(id: string, title: string, status: MeetingRecord['status'] = 'completed'): MeetingRecord {
@@ -141,6 +147,32 @@ describe('MeetingHistoryList grouped cards and multi-select batch delete', () =>
       resolveMeetingDayGroup(prevYearIso, 'zh-CN', { today: '今天', yesterday: '昨天', earlier: '更早' }, refNow),
     ).toEqual({ key: '2025-12-24', label: '2025年12月24日 周三' });
 
+    const todayIso = new Date(2026, 11, 28, 14, 59, 0).toISOString();
+    const yesterdayIso = new Date(2026, 11, 27, 9, 30, 0).toISOString();
+    const titleLabels = { today: '今天', yesterday: '昨天', untitled: '未命名面聊' };
+    expect(formatMeetingDisplayTitle('面聊记录 14:59', todayIso, 'zh-CN', titleLabels, refNow)).toBe(
+      '面聊记录 今天 14:59',
+    );
+    expect(formatMeetingDisplayTitle('面聊记录 12-27 09:30', yesterdayIso, 'zh-CN', titleLabels, refNow)).toBe(
+      '面聊记录 昨天 09:30',
+    );
+    expect(formatMeetingDisplayTitle('面聊记录 14:08', sameYearIso, 'zh-CN', titleLabels, refNow)).toBe(
+      '面聊记录 12-24 周四 14:08',
+    );
+    expect(formatMeetingDisplayTitle('面聊记录 14:08', prevYearIso, 'zh-CN', titleLabels, refNow)).toBe(
+      '面聊记录 2025-12-24 周三 14:08',
+    );
+    expect(
+      formatMeetingDisplayTitle('Meeting 14:08', sameYearIso, 'en-US', {
+        today: 'Today',
+        yesterday: 'Yesterday',
+        untitled: 'Untitled Meeting',
+      }, refNow),
+    ).toBe('Meeting 12-24 Thu 14:08');
+    expect(formatMeetingDisplayTitle('自定义议题标题', sameYearIso, 'zh-CN', titleLabels, refNow)).toBe(
+      '自定义议题标题',
+    );
+
     const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000);
     threeDaysAgo.setHours(14, 8, 0, 0);
     const recentTitledItem: MeetingRecord = {
@@ -175,11 +207,21 @@ describe('MeetingHistoryList grouped cards and multi-select batch delete', () =>
       yesterday: '昨天',
       earlier: '更早',
     }).label;
+    const expectedOldTitleParts = formatMeetingDisplayTitleParts(
+      '面聊记录 14:08',
+      threeDaysAgo.toISOString(),
+      'zh-CN',
+      titleLabels,
+    );
     expect(await screen.findByText(expectedDayLabel)).toBeTruthy();
+    expect(screen.getByText(expectedOldTitleParts.primary)).toBeTruthy();
+    const suffixEl = screen.getByText(expectedOldTitleParts.timeSuffix!);
+    expect(suffixEl.className).toContain('text-foreground/45');
+    expect(suffixEl.className).toContain('font-normal');
     expect(screen.getByText('12秒')).toBeTruthy();
     expect(screen.getByText('1分40秒')).toBeTruthy();
     expect(screen.getByText('7秒')).toBeTruthy();
-    // Only the titled 14:08 item renders 14:08 on the secondary line; default "面聊记录 14:08" does not duplicate it
+    // Only the titled 14:08 item renders 14:08 on the secondary line; default fallback title does not duplicate it
     expect(screen.getAllByText('14:08')).toHaveLength(1);
   });
 

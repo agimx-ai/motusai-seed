@@ -1,5 +1,12 @@
-import type { MeetingDetail, MeetingSummary, MeetingSummaryTopic } from '../../shared/meeting';
+import {
+  isDefaultMeetingTitle,
+  type MeetingDetail,
+  type MeetingSummary,
+  type MeetingSummaryTopic,
+} from '../../shared/meeting';
 import { formatTimestampMs } from './meeting-markdown';
+
+export { isDefaultMeetingTitle };
 
 export type MeetingObjectGenerator = (input: {
   prompt: string;
@@ -53,13 +60,6 @@ const summaryJsonSchema: Record<string, unknown> = {
   },
 };
 
-const DEFAULT_MEETING_TITLE_PATTERNS = [
-  /^面聊记录(?:\s+\d{1,2}:\d{2})?$/,
-  /^Meeting(?:\s+\d{1,2}:\d{2})?$/i,
-  /^未命名面聊$/,
-  /^Untitled(?:\s+Meeting)?$/i,
-];
-
 const PLACEHOLDER_GENERATED_TITLES = new Set([
   '无标题',
   '暂无标题',
@@ -83,12 +83,6 @@ const WRAPPING_PAIRS: Array<[string, string]> = [
   ['"', '"'],
   ["'", "'"],
 ];
-
-export function isDefaultMeetingTitle(title: string | null | undefined): boolean {
-  const trimmed = typeof title === 'string' ? title.trim() : '';
-  if (!trimmed) return true;
-  return DEFAULT_MEETING_TITLE_PATTERNS.some((pattern) => pattern.test(trimmed));
-}
 
 export function sanitizeGeneratedMeetingTitle(raw: unknown): string {
   if (typeof raw !== 'string') return '';

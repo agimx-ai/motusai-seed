@@ -2,7 +2,12 @@ import { FileText, Loader2, Users } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SharedMeetingSummary } from '../../../shared/meeting';
-import { formatMeetingDuration, formatMeetingListTime, resolveMeetingDayGroup } from './meeting-format';
+import {
+  formatMeetingDisplayTitleParts,
+  formatMeetingDuration,
+  formatMeetingListTime,
+  resolveMeetingDayGroup,
+} from './meeting-format';
 
 type SharedMeetingListProps = {
   items: SharedMeetingSummary[];
@@ -85,6 +90,16 @@ export function SharedMeetingList({
                   {group.items.map((item) => {
                     const ownerLabel =
                       item.owner_display_name || item.owner_username || t('meeting.share.colleague');
+                    const titleParts = formatMeetingDisplayTitleParts(
+                      item.title,
+                      item.meeting_created_at || item.created_at,
+                      i18n.language,
+                      {
+                        today: t('meeting.groups.today'),
+                        yesterday: t('meeting.groups.yesterday'),
+                        untitled: t('meeting.untitled'),
+                      },
+                    );
                     const timeLabel = formatMeetingListTime(item.updated_at || item.created_at, {
                       includeDate: false,
                     });
@@ -106,8 +121,15 @@ export function SharedMeetingList({
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[13.5px] font-medium text-foreground">
-                                {item.title || t('meeting.untitled')}
+                              <span className="inline-flex min-w-0 items-baseline gap-1.5">
+                                <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">
+                                  {titleParts.primary}
+                                </span>
+                                {titleParts.timeSuffix && (
+                                  <span className="shrink-0 text-[12px] font-normal text-foreground/45 tabular-nums">
+                                    {titleParts.timeSuffix}
+                                  </span>
+                                )}
                               </span>
                               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/[0.045] px-1.5 py-0.5 text-[10px] font-medium text-foreground/60 dark:bg-white/[0.08]">
                                 <FileText size={9.5} />

@@ -119,7 +119,7 @@ describe('MeetingPage deep-link initialMeetingId', () => {
       expect(onClearSpy).toHaveBeenCalledTimes(1);
       expect(window.motusSeed.meetingGet).toHaveBeenCalledWith('meeting-0949');
       expect(onHeaderChange).toHaveBeenCalledWith(
-        expect.objectContaining({ title: '面聊记录 09:49' }),
+        expect.objectContaining({ title: expect.stringMatching(/^面聊记录 今天 \d{2}:\d{2}$/) }),
       );
       expect(screen.getByText(/组织拆分时要明确告知相关人员单据移转到哪个组织/)).toBeTruthy();
     });

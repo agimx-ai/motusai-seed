@@ -770,10 +770,17 @@ export class MeetingManager {
 
   private defaultMeetingTitle(): string {
     const now = new Date();
+    const mo = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
     const isEnglish = this.deps.getLocale() === 'en-US';
-    return isEnglish ? `Meeting ${hh}:${mm}` : `面聊记录 ${hh}:${mm}`;
+    const zhWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+    const enWeekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+    const weekday = isEnglish ? enWeekdays[now.getDay()] : zhWeekdays[now.getDay()];
+    return isEnglish
+      ? `Meeting ${mo}-${dd} ${weekday} ${hh}:${mm}`
+      : `面聊记录 ${mo}-${dd} ${weekday} ${hh}:${mm}`;
   }
 
   async start(input: {

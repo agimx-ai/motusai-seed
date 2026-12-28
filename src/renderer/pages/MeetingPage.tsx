@@ -17,6 +17,7 @@ import type {
 } from '../../shared/meeting';
 import type { LiquidGlassAnchor } from '../components/LiquidGlass';
 import { MeetingCloudModal } from '../features/meeting/MeetingCloudModal';
+import { formatMeetingDisplayTitle } from '../features/meeting/meeting-format';
 import { MeetingHistoryList } from '../features/meeting/MeetingHistoryList';
 import { MeetingHomeBar, type MeetingListTab } from '../features/meeting/MeetingHomeBar';
 import { MeetingRecorderPane } from '../features/meeting/MeetingRecorderPane';
@@ -72,7 +73,7 @@ export function MeetingPage({
   initialTab,
   onClearInitialTab,
 }: MeetingPageProps = {}) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [liveSnapshot, setLiveSnapshot] = useState<MeetingLiveSnapshot | null>(null);
   const [history, setHistory] = useState<MeetingRecord[]>([]);
@@ -418,9 +419,19 @@ export function MeetingPage({
   }, [drawerVisible, reducedMotion]);
 
   useEffect(() => {
+    const titleLabels = {
+      today: t('meeting.groups.today'),
+      yesterday: t('meeting.groups.yesterday'),
+      untitled: t('meeting.untitled'),
+    };
     if (activeOrSelected) {
       onHeaderChange?.({
-        title: activeOrSelected.meeting.title.trim() || t('meeting.untitled'),
+        title: formatMeetingDisplayTitle(
+          activeOrSelected.meeting.title,
+          activeOrSelected.meeting.created_at,
+          i18n.language,
+          titleLabels,
+        ),
         onBack: () => {
           setCloudModalOpen(false);
           setSelectedDetail(null);
@@ -428,7 +439,12 @@ export function MeetingPage({
       });
     } else if (selectedShared) {
       onHeaderChange?.({
-        title: selectedShared.title.trim() || t('meeting.untitled'),
+        title: formatMeetingDisplayTitle(
+          selectedShared.title,
+          selectedShared.meeting_created_at || selectedShared.created_at,
+          i18n.language,
+          titleLabels,
+        ),
         onBack: () => {
           setCloudModalOpen(false);
           setSelectedShared(null);
@@ -440,8 +456,12 @@ export function MeetingPage({
   }, [
     activeOrSelected?.meeting.id,
     activeOrSelected?.meeting.title,
+    activeOrSelected?.meeting.created_at,
     selectedShared?.id,
     selectedShared?.title,
+    selectedShared?.meeting_created_at,
+    selectedShared?.created_at,
+    i18n.language,
     onHeaderChange,
     t,
   ]);
