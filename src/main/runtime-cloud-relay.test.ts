@@ -1237,4 +1237,142 @@ describe('Runtime Cloud relay', () => {
       broker('seed.cloud.status', { capability_id: 'web_search', method: 'seed_search', refresh: true }),
     ).resolves.toMatchObject({ mode: 'enterprise_edge', available: true });
   });
+
+  it('preserves scoped Cloud hosted models on transient failure and clears across org switch or sign-out', async () => {
+    const diagnostics = { record: vi.fn() };
+    const cloudModels = vi
+      .fn()
+      .mockResolvedValueOnce([{ model_id: 'openai/gpt-5', display_name: 'GPT-5' }])
+      .mockRejectedValueOnce(new Error('network timeout'))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ model_id: 'anthropic/claude-4', display_name: 'Claude 4' }])
+      .mockRejectedValueOnce(new Error('org switch network timeout'));
+
+    let activeOrg: { id: string; name: string } | null = { id: 'org-a', name: 'Org A' };
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      diagnostics,
+      edgeModelProviders: new Map(),
+      findEnterpriseConnectorPlugins: () => [],
+      creditBilling: { models: cloudModels },
+      resolveActiveOrganization: () => activeOrg,
+    });
+    const fetchModels = () =>
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.cloud.models', {});
+
+    // 1. Successful fetch populates cache.
+    await expect(fetchModels()).resolves.toEqual([{ model_id: 'openai/gpt-5', display_name: 'GPT-5' }]);
+
+    // 2. Transient failure within the same (user, org, mode) scope preserves cached models and logs a warning.
+    await expect(fetchModels()).resolves.toEqual([{ model_id: 'openai/gpt-5', display_name: 'GPT-5' }]);
+    expect(diagnostics.record).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'warn', event: 'agent_runtime.hosted_models.fetch_failed' }),
+    );
+
+    // 3. Authoritative empty response from Cloud updates cache to [].
+    await expect(fetchModels()).resolves.toEqual([]);
+
+    // 4. Populate cache again, then switch organizations and fail -> must NOT leak Org A models into Org B.
+    await expect(fetchModels()).resolves.toEqual([{ model_id: 'anthropic/claude-4', display_name: 'Claude 4' }]);
+    activeOrg = { id: 'org-b', name: 'Org B' };
+    await expect(fetchModels()).resolves.toEqual([]);
+
+    // 5. Signed-out state clears cache and returns [] without hitting Cloud.
+    runtime.user = undefined;
+    await expect(fetchModels()).resolves.toEqual([]);
+    expect(cloudModels).toHaveBeenCalledTimes(5);
+  });
+
+  it('preserves Edge org models and provider routing on transient failure without leaking across orgs', async () => {
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.edge',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.2.15',
+      },
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [{ name: 'list_org_models', risk: 'read' }],
+      },
+    ]);
+    const invokePluginCapability = vi
+      .fn()
+      .mockResolvedValueOnce({ models: [{ model_id: 'edge:qwen', display_name: 'Edge Qwen' }] })
+      .mockRejectedValueOnce(new Error('edge temporary unavailable'))
+      .mockRejectedValueOnce(new Error('org b edge unavailable'));
+    const cloudModels = vi.fn();
+    const diagnostics = { record: vi.fn() };
+    let activeOrg = { id: 'org-a', name: 'Org A' };
+    const edgeModelProviders = new Map<string, string>();
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      diagnostics,
+      pluginCapabilityCatalog: catalog,
+      edgeModelProviders,
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling: { models: cloudModels },
+      resolveActiveOrganization: () => activeOrg,
+    });
+    const fetchModels = () =>
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.cloud.models', {});
+
+    // 1. Initial Edge load succeeds.
+    await expect(fetchModels()).resolves.toEqual([
+      expect.objectContaining({ model_id: 'edge:qwen', organization_id: 'org-a' }),
+    ]);
+    expect(edgeModelProviders.get('edge:qwen')).toBe('com.motusai.seed.edge');
+
+    // 2. Transient Edge failure preserves cached Edge models and provider mapping without falling back to Cloud.
+    await expect(fetchModels()).resolves.toEqual([
+      expect.objectContaining({ model_id: 'edge:qwen', organization_id: 'org-a' }),
+    ]);
+    expect(edgeModelProviders.get('edge:qwen')).toBe('com.motusai.seed.edge');
+    expect(cloudModels).not.toHaveBeenCalled();
+
+    // 3. Switching organizations must drop Org A cache and provider mapping on failure.
+    activeOrg = { id: 'org-b', name: 'Org B' };
+    await expect(fetchModels()).resolves.toEqual([]);
+    expect(edgeModelProviders.size).toBe(0);
+    expect(cloudModels).not.toHaveBeenCalled();
+  });
+
+  it('normalizes legacy agent-harness plugin navigation requests to agent-settings', async () => {
+    const publishSnapshot = vi.fn(async () => undefined);
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      publishSnapshot,
+    });
+
+    await runtime.requestNavigation({ destination: 'plugins', pluginId: LEGACY_AGENT_HARNESS_PLUGIN_ID });
+    expect(Reflect.get(runtime, 'navigationRequest')).toMatchObject({ destination: 'agent-settings' });
+
+    await runtime.requestNavigation({ destination: 'plugins', query: LEGACY_AGENT_HARNESS_PLUGIN_ID });
+    expect(Reflect.get(runtime, 'navigationRequest')).toMatchObject({ destination: 'agent-settings' });
+
+    await runtime.requestNavigation({ destination: 'plugins', pluginId: 'com.motusai.seed.web-search' });
+    expect(Reflect.get(runtime, 'navigationRequest')).toMatchObject({
+      destination: 'plugins',
+      pluginId: 'com.motusai.seed.web-search',
+    });
+  });
 });

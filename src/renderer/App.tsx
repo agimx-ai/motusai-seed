@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
+import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../shared/agent-runtime';
 import type { SeedCatalogPage } from '../shared/contracts';
 import { AppHeader } from './layouts/AppHeader';
 import { DiagnosticPackageDialog, type DiagnosticPackageMode } from './components/DiagnosticPackageDialog';
@@ -244,6 +245,10 @@ export default function App() {
   const openExperienceFeature = useCallback(
     async (target: import('../shared/experience-tips').ExperienceTagTarget) => {
       if (target.type === 'plugin') {
+        if (target.id === LEGACY_AGENT_HARNESS_PLUGIN_ID) {
+          dispatchHistory({ type: 'open', page: { view: 'agent-settings' } });
+          return;
+        }
         dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: target.id, query: '' } });
         return;
       }
@@ -574,8 +579,14 @@ export default function App() {
       openDiagnosticDialog(request.action);
       return;
     }
+    const isLegacyAgentHarnessTarget =
+      request.destination === 'plugins' &&
+      (request.pluginId === LEGACY_AGENT_HARNESS_PLUGIN_ID ||
+        (!request.pluginId && request.query === LEGACY_AGENT_HARNESS_PLUGIN_ID));
     if (
       (request.destination === 'home' ||
+        request.destination === 'agent-settings' ||
+        isLegacyAgentHarnessTarget ||
         request.destination === 'experience-tips' ||
         request.destination === 'shortcuts' ||
         request.destination === 'activity' ||
@@ -590,6 +601,8 @@ export default function App() {
     handledNavigationId.current = request.id;
     if (request.destination === 'home') {
       if (xiaoheiEnabled) dispatchHistory({ type: 'open', page: { view: 'home' } });
+    } else if (request.destination === 'agent-settings' || isLegacyAgentHarnessTarget) {
+      dispatchHistory({ type: 'open', page: { view: 'agent-settings' } });
     } else if (request.destination === 'plugins') {
       dispatchHistory({ type: 'open', page: { view: 'plugins', pluginId: request.pluginId || undefined, query: request.query || '' } });
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);

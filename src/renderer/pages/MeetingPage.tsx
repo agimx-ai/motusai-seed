@@ -1,6 +1,6 @@
 import { toast } from '@motus-ai/seed-sdk';
 import { Button, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
-import { Cloud, CloudUpload, Loader2, Users } from 'lucide-react';
+import { CloudUpload, FileAudio, Loader2, Mic, Users } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -535,18 +535,11 @@ export function MeetingPage({
                   className="text-[#007aff] dark:text-[#0a84ff]"
                   aria-hidden="true"
                 />
-              ) : selectedShared ? (
+              ) : (
                 <Users
                   size={14}
-                  strokeWidth={1.9}
-                  className="text-[#007aff] dark:text-[#0a84ff]"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Cloud
-                  size={16}
-                  strokeWidth={isPublished ? 1.9 : 1.8}
-                  className={isPublished ? 'text-[#007aff] dark:text-[#0a84ff]' : undefined}
+                  strokeWidth={selectedShared || isPublished ? 1.9 : 1.8}
+                  className={selectedShared || isPublished ? 'text-[#007aff] dark:text-[#0a84ff]' : undefined}
                   aria-hidden="true"
                 />
               )}
@@ -565,8 +558,54 @@ export function MeetingPage({
         )
       : null;
 
+  const showListHeaderActions = Boolean(
+    actionsContainer && !loadingSharedDetail && !selectedShared && !activeOrSelected,
+  );
+
+  const headerListActionsPortal = showListHeaderActions && actionsContainer
+    ? createPortal(
+        <>
+          <Tooltip content={t('meeting.importAudioDesc')} side="bottom">
+            <span className="inline-flex">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void handleImport()}
+              >
+                <FileAudio size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{t('meeting.importAudio')}</span>
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip
+            content={
+              hasActiveMeeting ? t('meeting.startMeetingDisabledActive') : t('meeting.startMeetingDesc')
+            }
+            side="bottom"
+          >
+            <span className="inline-flex">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy || hasActiveMeeting}
+                onClick={() => void handleStart()}
+              >
+                <Mic size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{t('meeting.startMeeting')}</span>
+              </Button>
+            </span>
+          </Tooltip>
+        </>,
+        actionsContainer,
+      )
+    : null;
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
+      {headerListActionsPortal}
       {headerPublishPortal}
 
       {loadingSharedDetail ? (
@@ -588,8 +627,6 @@ export function MeetingPage({
       ) : !activeOrSelected ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
           <MeetingHomeBar
-            busy={busy}
-            hasActiveMeeting={hasActiveMeeting}
             tab={listTab}
             sharedCount={sharedMeetings.length}
             onTabChange={(nextTab) => {
@@ -600,8 +637,6 @@ export function MeetingPage({
             }}
             query={searchQuery}
             onQueryChange={setSearchQuery}
-            onStartRecording={() => void handleStart()}
-            onImportAudio={() => void handleImport()}
           />
           {listTab === 'shared' ? (
             <SharedMeetingList

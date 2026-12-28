@@ -13,11 +13,11 @@ import {
 
 describe('Seed deep links', () => {
   it('round-trips a registered navigation target through the public SDK', () => {
-    const deepLink = createSeedDeepLink({ destination: 'plugins', query: 'com.motusai.seed.agent-harness' })
-    expect(deepLink).toBe('motusai-seed://open/plugins?query=com.motusai.seed.agent-harness')
+    const deepLink = createSeedDeepLink({ destination: 'plugins', query: 'com.motusai.seed.web-search' })
+    expect(deepLink).toBe('motusai-seed://open/plugins?query=com.motusai.seed.web-search')
     expect(parseSeedDeepLink(deepLink)).toEqual({
       destination: 'plugins',
-      query: 'com.motusai.seed.agent-harness',
+      query: 'com.motusai.seed.web-search',
     })
   })
 
@@ -26,12 +26,23 @@ describe('Seed deep links', () => {
   })
 
   it('opens a plugin detail target', () => {
-    const deepLink = createSeedDeepLink({ destination: 'plugins', pluginId: 'com.motusai.seed.agent-harness' })
-    expect(deepLink).toBe('motusai-seed://open/plugins?pluginId=com.motusai.seed.agent-harness')
+    const deepLink = createSeedDeepLink({ destination: 'plugins', pluginId: 'com.motusai.seed.web-search' })
+    expect(deepLink).toBe('motusai-seed://open/plugins?pluginId=com.motusai.seed.web-search')
     expect(parseSeedDeepLink(deepLink)).toEqual({
       destination: 'plugins',
-      pluginId: 'com.motusai.seed.agent-harness',
+      pluginId: 'com.motusai.seed.web-search',
     })
+  })
+
+  it('opens built-in agent settings directly and redirects legacy agent-harness plugin links', () => {
+    expect(parseSeedDeepLink('motusai-seed://open/agent-settings')).toEqual({ destination: 'agent-settings' })
+    expect(parseSeedDeepLink('motusai-seed://open/agent-settings?extra=1')).toBeNull()
+    expect(
+      parseSeedDeepLink(createSeedDeepLink({ destination: 'plugins', pluginId: 'com.motusai.seed.agent-harness' })),
+    ).toEqual({ destination: 'agent-settings' })
+    expect(
+      parseSeedDeepLink(createSeedDeepLink({ destination: 'plugins', query: 'com.motusai.seed.agent-harness' })),
+    ).toEqual({ destination: 'agent-settings' })
   })
 
   it('rejects unsupported or unsafe routes', () => {

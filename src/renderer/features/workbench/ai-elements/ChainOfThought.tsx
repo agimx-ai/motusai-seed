@@ -1,11 +1,11 @@
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import {
   AlertCircle,
+  ArrowUpRight,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
-  ExternalLink,
   Loader2,
   ShieldAlert,
   Sparkles,
@@ -601,7 +601,7 @@ export function ChainOfThought({
               className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-amber-500/15 px-2.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/25 dark:bg-amber-400/20 dark:text-amber-200 dark:hover:bg-amber-400/30"
             >
               <span>{t('workbench.tools.permission.openSettings')}</span>
-              <ExternalLink size={11} />
+              <ArrowUpRight size={12} />
             </button>
           )}
         </div>

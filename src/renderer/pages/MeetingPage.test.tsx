@@ -145,4 +145,28 @@ describe('MeetingPage deep-link initialMeetingId', () => {
     });
     expect(screen.queryByText(/Connection error/)).toBeNull();
   });
+
+  it('portals import and start actions into the window header and renders full-width search + SDK tabs in list view', async () => {
+    const actionsHost = document.createElement('div');
+    document.body.appendChild(actionsHost);
+    try {
+      render(
+        <SeedI18nProvider>
+          <TooltipProvider>
+            <MeetingPage actionsContainer={actionsHost} />
+          </TooltipProvider>
+        </SeedI18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(actionsHost.textContent).toContain('导入音频');
+        expect(actionsHost.textContent).toContain('开始面聊');
+      });
+      expect(screen.getByRole('tab', { name: '我的记录' })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: '与我共享' })).toBeTruthy();
+      expect(screen.getByPlaceholderText('搜索面聊、笔记或转写…')).toBeTruthy();
+    } finally {
+      actionsHost.remove();
+    }
+  });
 });

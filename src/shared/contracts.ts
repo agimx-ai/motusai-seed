@@ -173,6 +173,7 @@ export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
   | { destination: 'home'; signalId?: string }
+  | { destination: 'agent-settings' }
   | { destination: 'meeting'; meetingId?: string; provider?: 'edge' | 'cloud' }
   | { destination: 'workmate'; roomId?: string }
   | { destination: 'browser-work'; tabId?: string }

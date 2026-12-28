@@ -53,7 +53,7 @@ export function SharedMeetingList({
   }, [filtered, i18n.language, t]);
 
   return (
-    <div className="relative flex w-full min-w-0 flex-1 flex-col px-7 pt-5 pb-6">
+    <div className="relative flex w-full min-w-0 flex-1 flex-col px-7 pt-2.5 pb-6">
       <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-1 flex-col">
         {loading && items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center gap-2 py-24 text-[13px] text-muted-foreground">

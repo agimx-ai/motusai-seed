@@ -2,13 +2,13 @@ import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import {
   AlertCircle,
+  ArrowUpRight,
   BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
   Copy,
   Download,
-  ExternalLink,
   FolderSearch,
   GitBranch,
   List,
@@ -459,7 +459,7 @@ export function MeetingSummaryPane({
                             aria-label={t('meeting.export.openTarget')}
                             className="cursor-pointer rounded-full p-0.5 text-foreground/45 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
                           >
-                            <ExternalLink size={11} />
+                            <ArrowUpRight size={12} />
                           </button>
                         </Tooltip>
                       )}

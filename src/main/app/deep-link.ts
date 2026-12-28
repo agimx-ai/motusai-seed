@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { seedDeepLinkScheme } from '@motus-ai/seed-sdk'
 import { z } from 'zod'
+import { LEGACY_AGENT_HARNESS_PLUGIN_ID } from '../../shared/agent-runtime'
 import type { SeedAppNavigationTarget } from '../../shared/contracts'
 
 type SeedDeepLinkParser = (url: URL) => SeedAppNavigationTarget | null
@@ -11,10 +12,17 @@ const tipIdSchema = z.uuid()
 const meetingIdSchema = z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/)
 const meetingProviderSchema = z.enum(['edge', 'cloud'])
 const routes = new Map<string, SeedDeepLinkParser>([
+  ['/agent-settings', (url) => (url.searchParams.size === 0 ? { destination: 'agent-settings' } : null)],
   ['/plugins', (url) => {
     const pluginId = url.searchParams.get('pluginId')?.trim()
     const query = url.searchParams.get('query')?.trim()
     if ((pluginId && pluginId.length > 200) || (query && query.length > 200)) return null
+    if (
+      pluginId === LEGACY_AGENT_HARNESS_PLUGIN_ID ||
+      (!pluginId && query === LEGACY_AGENT_HARNESS_PLUGIN_ID)
+    ) {
+      return { destination: 'agent-settings' }
+    }
     return {
       destination: 'plugins',
       ...(pluginId ? { pluginId } : {}),

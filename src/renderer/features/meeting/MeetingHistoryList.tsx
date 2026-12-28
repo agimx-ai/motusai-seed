@@ -1,6 +1,6 @@
 import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Check, Cloud, ExternalLink, FileAudio, FileText, Mic, Plug, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Check, FileAudio, FileText, Mic, Plug, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MeetingExporterTarget, MeetingRecord } from '../../../shared/meeting';
@@ -237,7 +237,7 @@ export function MeetingHistoryList({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`relative flex w-full min-w-0 flex-1 flex-col px-7 pt-5 ${selectionMode ? 'pb-24' : 'pb-6'}`}
+      className={`relative flex w-full min-w-0 flex-1 flex-col px-7 pt-2.5 ${selectionMode ? 'pb-24' : 'pb-6'}`}
     >
       {dragActive && (
         <div className="pointer-events-none absolute inset-4 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-blue-500/45 bg-blue-500/[0.06] backdrop-blur-xs">
@@ -368,7 +368,7 @@ export function MeetingHistoryList({
                               {!isLive && item.cloud?.is_actively_shared && (
                                 <Tooltip content={t('meeting.share.publishedBadgeTooltip')}>
                                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#007aff]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
-                                    <Cloud size={10} />
+                                    <Users size={10} />
                                     <span>{t('meeting.share.publishedShort')}</span>
                                   </span>
                                 </Tooltip>
@@ -413,7 +413,7 @@ export function MeetingHistoryList({
                                             <Plug size={10.5} className="shrink-0 text-foreground/50" />
                                           )}
                                           <span className="max-w-[84px] truncate">{exp.target_label}</span>
-                                          {canOpen && <ExternalLink size={9.5} className="shrink-0 text-foreground/40" />}
+                                          {canOpen && <ArrowUpRight size={11} className="shrink-0 text-foreground/45" />}
                                         </button>
                                       </span>
                                     </Tooltip>
