@@ -57,6 +57,8 @@ describe('Seed Cloud native authorization', () => {
   it('distinguishes a rejected Cloud session from a temporary outage', () => {
     expect(cloudSessionWasRejected(new CloudAuthHttpError('invalid grant', 400))).toBe(true)
     expect(cloudSessionWasRejected(new CloudAuthHttpError('unauthorized', 401))).toBe(true)
+    expect(cloudSessionWasRejected(new CloudAuthHttpError('该账号已被平台禁用。', 403, 'account_disabled'))).toBe(true)
+    expect(cloudSessionWasRejected(new CloudAuthHttpError('forbidden', 403, 'forbidden'))).toBe(false)
     expect(cloudSessionWasRejected(new CloudAuthHttpError('unavailable', 503))).toBe(false)
     expect(cloudSessionWasRejected(new TypeError('fetch failed'))).toBe(false)
   })

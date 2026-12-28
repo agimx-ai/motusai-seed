@@ -35,7 +35,7 @@ export type CloudAuthorizationStart = {
 }
 
 export class CloudAuthHttpError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message)
     this.name = 'CloudAuthHttpError'
   }
@@ -54,16 +54,23 @@ function equalText(left: string, right: string) {
 async function responseJson(response: Response) {
   const value = await response.json().catch(() => null) as Record<string, unknown> | null
   if (!response.ok) {
+    const code = typeof value?.code === 'string'
+      ? value.code
+      : typeof value?.error === 'string'
+        ? value.error
+        : undefined
     throw new CloudAuthHttpError(
       String(value?.message || value?.error_description || `登录请求失败（${response.status}）。`),
       response.status,
+      code,
     )
   }
   return value
 }
 
 export function cloudSessionWasRejected(error: unknown) {
-  return error instanceof CloudAuthHttpError && (error.status === 400 || error.status === 401)
+  if (!(error instanceof CloudAuthHttpError)) return false
+  return error.status === 400 || error.status === 401 || (error.status === 403 && error.code === 'account_disabled')
 }
 
 function userProfile(value: z.infer<typeof userResponseSchema>): TerminalUserProfile {

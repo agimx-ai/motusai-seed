@@ -2417,7 +2417,7 @@ describe('Runtime plugin catalog loading', () => {
 
   it('reconciles profile/catalog/entitlements on /api/v1/ws plugin.catalog.changed and reconnect, and validates session on account.session.revoked', async () => {
     const runtime = setup()
-    let listener: ((type: string | null) => void) | undefined
+    let listener: ((type: string | null, payload?: Record<string, unknown>) => void) | undefined
     const readProfile = vi.fn(async () => ({ id: 'u-1', displayName: 'User', username: 'user', role: 'user' as const }))
     const refreshPluginCatalog = vi.fn(async () => [])
     const cloudAccessToken = vi.fn(async () => 'fresh-token')
@@ -2431,7 +2431,7 @@ describe('Runtime plugin catalog loading', () => {
       startupCloudStateInFlight: Promise.resolve(),
       store: { cloudSession: () => ({ accessToken: 'active-token' }) },
       cloudResources: {
-        watchAccountEvents: (cb: (type: string | null) => void) => {
+        watchAccountEvents: (cb: (type: string | null, payload?: Record<string, unknown>) => void) => {
           listener = cb
         },
       },
@@ -2467,10 +2467,84 @@ describe('Runtime plugin catalog loading', () => {
     })
 
     // account.session.revoked immediately re-validates the active access token so revoked sessions sign out
-    listener!('account.session.revoked')
+    listener!('account.session.revoked', { type: 'account.session.revoked', reason: 'account_disabled' })
     await vi.waitFor(() => {
       expect(cloudAccessToken).toHaveBeenCalledWith('active-token')
     })
+    expect(Reflect.get(runtime, 'pendingRevokedReason')).toBe('account_disabled')
+  })
+
+  it('surfaces a clear account-disabled message on LoginPage when token refresh is rejected for a disabled account', async () => {
+    const runtime = setup()
+    const clearCloudSession = vi.fn(async () => undefined)
+    const publishSnapshot = vi.fn(async () => undefined)
+    const resetCloudResources = vi.fn()
+    const clearPluginEntitlements = vi.fn(async () => undefined)
+    const fetchMock = vi.fn(async () =>
+      Response.json(
+        { code: 'account_disabled', message: '该账号已被平台禁用。' },
+        { status: 403 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const session = {
+      accessToken: 'expired-access',
+      refreshToken: 'revoked-refresh-token-123456789012345678901234567890',
+      accessExpiresAt: new Date(Date.now() - 10_000).toISOString(),
+      refreshExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      user: { id: 'u-1', displayName: 'dzj', username: 'dzj', role: 'user' as const },
+    }
+    Object.assign(runtime, {
+      user: session.user,
+      store: {
+        cloudSession: () => session,
+        clearCloudSession,
+        languagePreference: () => 'zh-CN',
+      },
+      currentDistribution: vi.fn(async () => ({
+        ver: 3,
+        dist_id: 'motusai',
+        auth: {
+          issuer: 'https://cloud.example.com',
+          client_id: 'seed-desktop',
+          redirect_uri: 'com.motusai.seed:/oauth/callback',
+          authorization_endpoint: 'https://cloud.example.com/api/v1/oauth2/authorize',
+          token_endpoint: 'https://cloud.example.com/api/v1/oauth2/token',
+          userinfo_endpoint: 'https://cloud.example.com/api/v1/oauth2/userinfo',
+          revocation_endpoint: 'https://cloud.example.com/api/v1/oauth2/revoke',
+        },
+        market_url: null,
+        update_url: null,
+        events_url: 'https://cloud.example.com/api/v1/distributions/motusai/events',
+        exp: Math.floor(Date.now() / 1000) + 300,
+      })),
+      cloudResources: { reset: resetCloudResources },
+      announcements: { clear: vi.fn() },
+      featureFlags: { clear: vi.fn(async () => undefined) },
+      errorTelemetry: { clear: vi.fn() },
+      clearPluginEntitlements,
+      publishSnapshot,
+      pendingRevokedReason: 'account_disabled',
+    })
+
+    try {
+      await expect(
+        (Reflect.get(runtime, 'refreshCloudAccessToken').bind(runtime) as (s: typeof session) => Promise<string>)(session),
+      ).rejects.toThrow('该账号已被平台禁用。')
+
+      expect(clearCloudSession).toHaveBeenCalledTimes(1)
+      expect(resetCloudResources).toHaveBeenCalledTimes(1)
+      expect(Reflect.get(runtime, 'user')).toBeUndefined()
+      expect(Reflect.get(runtime, 'authStatus')).toEqual({
+        status: 'error',
+        error: '该账号已被平台禁用。',
+      })
+      expect(Reflect.get(runtime, 'pendingRevokedReason')).toBeNull()
+      expect(publishSnapshot).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('refreshes experience tips after plugin services settle on org switch and when an org tips provider publishes capabilities', async () => {

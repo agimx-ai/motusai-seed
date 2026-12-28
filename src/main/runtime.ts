@@ -201,6 +201,7 @@ import {
   type ObsidianBridgeToolMeta,
 } from './plugins/obsidian-agent-bridge';
 import {
+  CloudAuthHttpError,
   createCloudAuthorization,
   cloudSessionWasRejected,
   exchangeCloudAuthorizationCode,
@@ -382,6 +383,7 @@ export class SeedRuntime {
   private user: TerminalUserProfile | undefined;
   private startupStatus: SeedSnapshot['startup']['status'] = 'initializing';
   private authStatus: SeedSnapshot['auth'] = { status: 'signed_out' };
+  private pendingRevokedReason: 'account_disabled' | null = null;
   private pendingCloudAuthorization: {
     state: string;
     verifier: string;
@@ -2197,9 +2199,12 @@ export class SeedRuntime {
   }
 
   private watchCloudAccountEvents() {
-    this.cloudResources.watchAccountEvents((type) => {
+    this.cloudResources.watchAccountEvents((type, payload) => {
       if (!this.user) return;
       if (type === 'account.session.revoked') {
+        if (payload?.reason === 'account_disabled') {
+          this.pendingRevokedReason = 'account_disabled';
+        }
         const currentAccessToken = this.store.cloudSession()?.accessToken;
         void this.cloudAccessToken(currentAccessToken).catch(() => undefined);
         return;
@@ -2587,6 +2592,7 @@ export class SeedRuntime {
 
   async signIn() {
     if (this.pendingCloudAuthorization) return;
+    this.pendingRevokedReason = null;
     const distribution = await this.currentDistribution();
     const authorization = createCloudAuthorization(distribution);
     this.authStatus = { status: 'authorizing' };
@@ -2688,7 +2694,15 @@ export class SeedRuntime {
     if (!stateMatches(callback.state, pending.state)) {
       pending.reject(new Error('登录状态无效，请重新登录。'));
     } else if (callback.error) {
-      pending.reject(new Error(callback.error === 'access_denied' ? '登录已取消。' : '登录授权失败。'));
+      pending.reject(
+        new Error(
+          callback.error === 'access_denied'
+            ? '登录已取消。'
+            : callback.error === 'account_disabled'
+              ? this.accountDisabledMessage()
+              : '登录授权失败。',
+        ),
+      );
     } else if (!callback.code) {
       pending.reject(new Error('登录回调缺少授权码。'));
     } else {
@@ -2751,6 +2765,7 @@ export class SeedRuntime {
     await pluginUpdatesStopped;
     await this.reloadPlugins(Boolean(this.developmentPlugins));
     this.authStatus = { status: 'signed_out' };
+    this.pendingRevokedReason = null;
     this.activeTasks.clear();
     this.activeTaskIds.clear();
     this.activeAgentRuns.clear();
@@ -3719,6 +3734,15 @@ export class SeedRuntime {
     }
   }
 
+  private accountDisabledMessage(serverMessage?: string): string {
+    const trimmed = typeof serverMessage === 'string' ? serverMessage.trim() : '';
+    if (trimmed) return trimmed;
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    return locale === 'en-US'
+      ? 'Your account access has been suspended. Please contact our support team if you need assistance.'
+      : '您的账号访问权限已暂停，如有疑问请联系支持团队。';
+  }
+
   private async refreshCloudAccessToken(session: NonNullable<ReturnType<SeedStore['cloudSession']>>): Promise<string> {
     try {
       const refreshed = await refreshCloudCredential(
@@ -3728,11 +3752,15 @@ export class SeedRuntime {
       );
       if (this.store.cloudSession()?.refreshToken !== session.refreshToken) throw new Error('登录会话已改变。');
       await this.store.setCloudSession(refreshed);
+      this.pendingRevokedReason = null;
       this.user = refreshed.user;
       this.authStatus = { status: 'signed_in' };
       return refreshed.accessToken;
     } catch (error) {
       if (cloudSessionWasRejected(error) && this.store.cloudSession()?.refreshToken === session.refreshToken) {
+        const disabledByServer = error instanceof CloudAuthHttpError && error.code === 'account_disabled';
+        const isAccountDisabled = disabledByServer || this.pendingRevokedReason === 'account_disabled';
+        this.pendingRevokedReason = null;
         await this.store.clearCloudSession();
         this.bumpCloudSessionGeneration();
         this.user = undefined;
@@ -3740,7 +3768,12 @@ export class SeedRuntime {
         this.announcements.clear();
         await this.featureFlags.clear();
         this.errorTelemetry.clear();
-        this.authStatus = { status: 'signed_out' };
+        this.authStatus = isAccountDisabled
+          ? {
+              status: 'error',
+              error: this.accountDisabledMessage(disabledByServer ? error.message : undefined),
+            }
+          : { status: 'signed_out' };
         this.entitlementsConfirmed = false;
         this.entitlementsLoadedScopeKey = null;
         await this.clearPluginEntitlements();

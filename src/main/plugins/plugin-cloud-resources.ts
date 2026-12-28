@@ -80,7 +80,7 @@ async function boundedJson(response: Response) {
 export class PluginCloudResourceBroker {
   private readonly requests = new Map<string, { plugin: SeedPluginRuntimeDefinition; controller: AbortController }>();
   private readonly watches = new Map<string, Watch>();
-  private accountEvents?: (type: string | null) => void;
+  private accountEvents?: (type: string | null, payload?: Record<string, unknown>) => void;
   private epoch = 0;
   private connecting = false;
   private socket?: WebSocket;
@@ -265,7 +265,7 @@ export class PluginCloudResourceBroker {
     if (socket?.readyState === WebSocket.CONNECTING) socket.terminate();
     else socket?.close();
   }
-  watchAccountEvents(listener: (type: string | null) => void) {
+  watchAccountEvents(listener: (type: string | null, payload?: Record<string, unknown>) => void) {
     this.accountEvents = listener;
     if (this.socket?.readyState === WebSocket.OPEN) listener(null);
     this.connect();
@@ -328,6 +328,8 @@ export class PluginCloudResourceBroker {
             if (event.ver !== 1 || typeof event.type !== 'string') return;
             const match = /^plugin-resource\.([a-z][a-z0-9-]{0,63})\.changed$/.exec(event.type);
             if (match) this.changed(match[1]);
+            else if (event.type === 'account.session.revoked' && event.reason === 'account_disabled')
+              this.accountEvents?.(event.type, { reason: 'account_disabled' });
             else this.accountEvents?.(event.type);
           } catch {
             /* Invalid hints never substitute for authoritative resource reads. */
