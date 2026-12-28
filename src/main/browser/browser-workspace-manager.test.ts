@@ -555,4 +555,91 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
 
     mgr.dispose();
   });
+
+  it('detaches native WebContentsViews while save-playbook modal is open, blocks focus theft, and restores cleanly on cancel/save', async () => {
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    mgr.setHostVisibility(true);
+    mgr.createTab('https://afu.company.test/workbench', true);
+    mgr.syncPageBounds({
+      x: 241,
+      y: 89,
+      width: 950,
+      height: 702,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+    });
+
+    const activeTabView = mgr.getActiveTab()!.view as unknown as MockWebContentsViewInstance;
+    const composerView = (mgr as unknown as { composerView: MockWebContentsViewInstance }).composerView;
+    const popoverView = (mgr as unknown as { popoverView: MockWebContentsViewInstance }).popoverView;
+
+    expect(win.contentView.children).toContain(activeTabView);
+    expect(win.contentView.children).toContain(composerView);
+
+    await mgr.openPlaybookDraftForSave({
+      yaml: [
+        'version: 1',
+        'name: AFU 库存查询',
+        'site_origin: https://afu.company.test',
+        'start_url: https://afu.company.test/workbench',
+        'risk_level: read',
+        'steps:',
+        '  - id: s1',
+        '    action: navigate',
+        '    url: https://afu.company.test/workbench',
+        '    intent: 打开 AFU',
+      ].join('\n'),
+    });
+
+    // Native child views must be fully detached so they can never occlude SavePlaybookDialog on macOS/Windows.
+    expect(mgr.getState().modalPanel).toBe('save-playbook');
+    expect(mgr.getState().recording.draftPlaybook?.name).toBe('AFU 库存查询');
+    expect(win.contentView.children).not.toContain(activeTabView);
+    expect(win.contentView.children).not.toContain(composerView);
+    expect(win.contentView.children).not.toContain(popoverView);
+    expect(win.webContents.focus).toHaveBeenCalled();
+
+    // Stray onMouseDown -> focusOverlay('composer') during modal must not steal focus back to hidden overlay.
+    composerView.webContents!.focus.mockClear();
+    mgr.focusOverlay('composer');
+    expect(composerView.webContents!.focus).not.toHaveBeenCalled();
+
+    // Cancelling restores active tab and composer cleanly with fresh visibility sync.
+    mgr.cancelRecording();
+    expect(mgr.getState().modalPanel).toBeNull();
+    expect(win.contentView.children).toContain(activeTabView);
+    expect(win.contentView.children).toContain(composerView);
+    expect(activeTabView.getVisible()).toBe(true);
+    expect(composerView.getVisible()).toBe(true);
+
+    // Scope switch or leaving Delegate while modalPanel is open clears modalPanel & draftPlaybook cleanly.
+    await mgr.openPlaybookDraftForSave({
+      yaml: [
+        'version: 1',
+        'name: AFU 临时草稿',
+        'site_origin: https://afu.company.test',
+        'start_url: https://afu.company.test/workbench',
+        'risk_level: read',
+        'steps:',
+        '  - id: s1',
+        '    action: navigate',
+        '    url: https://afu.company.test/workbench',
+        '    intent: 打开 AFU',
+      ].join('\n'),
+    });
+    expect(mgr.getState().modalPanel).toBe('save-playbook');
+    mgr.setHostVisibility(false);
+    expect(mgr.getState().modalPanel).toBeNull();
+    expect(mgr.getState().recording.draftPlaybook).toBeNull();
+
+    mgr.dispose();
+  });
 });

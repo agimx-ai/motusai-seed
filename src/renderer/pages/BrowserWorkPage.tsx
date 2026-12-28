@@ -236,7 +236,7 @@ export function BrowserWorkPage({
           )}
       </div>
 
-      {state && <BrowserWorkModals state={state} />}
+      {active && state && <BrowserWorkModals state={state} />}
     </div>
   );
 }

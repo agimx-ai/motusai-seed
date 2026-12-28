@@ -1297,4 +1297,83 @@ describe('HomePage (Today-only Bloub + Stacked Carousel + Mutually Exclusive Inl
     await waitFor(() => expect(mockVoiceStop).toHaveBeenCalledWith('voice-1'));
     await waitFor(() => expect(mockRun).toHaveBeenCalled());
   });
+
+  it('offers a clickable microphone button inside the expanded Home typing pill for live dictation', async () => {
+    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    (window.motusSeed.subscribe as ReturnType<typeof vi.fn>).mockImplementation(
+      (fn: (event: Record<string, unknown>) => void) => {
+        listeners.add(fn);
+        return () => {
+          listeners.delete(fn);
+        };
+      },
+    );
+
+    render(
+      <SeedI18nProvider>
+        <HomePage
+          snapshot={buildSnapshot()}
+          resolvedTheme="light"
+          onOpenWorkbench={vi.fn()}
+          onOpenWorkmate={vi.fn()}
+          onOpenMeeting={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('展开 3')).toBeTruthy();
+    });
+
+    // Click the bottom whisper to enter typing mode (pure mouse flow)
+    const whisper = screen.getByTitle('按住说话，短按打字');
+    await act(async () => {
+      fireEvent.pointerDown(whisper, { button: 0 });
+      fireEvent.pointerUp(whisper);
+    });
+
+    const input = (await screen.findByPlaceholderText(
+      '想问什么或交代什么，直接说（Esc 取消）…',
+    )) as HTMLInputElement;
+    const micBtn = screen.getByRole('button', { name: '语音输入' });
+    expect(micBtn).toBeTruthy();
+
+    // Type a prefix, then click microphone to append live streaming dictation
+    fireEvent.change(input, { target: { value: '请先' } });
+    fireEvent.click(micBtn);
+    await waitFor(() => expect(mockVoiceStart).toHaveBeenCalledTimes(1));
+
+    const stopMicBtn = await screen.findByRole('button', { name: '停止语音输入' });
+    expect(stopMicBtn.getAttribute('aria-pressed')).toBe('true');
+
+    act(() => {
+      for (const listener of listeners) {
+        listener({
+          type: 'workbench.voice_transcript',
+          sessionId: 'voice-1',
+          text: '帮我查一下延期订单',
+          confirmedText: '帮我查一下',
+          delta: '帮我查一下',
+          interimText: '延期订单',
+        });
+      }
+    });
+
+    await waitFor(() => {
+      expect(input.value).toBe('请先帮我查一下延期订单');
+    });
+
+    // Clicking stop finalizes dictation while staying in typing pill ready to send
+    fireEvent.click(stopMicBtn);
+    await waitFor(() => expect(mockVoiceStop).toHaveBeenCalledWith('voice-1'));
+    await waitFor(() => {
+      expect(input.value).toBe('请先帮我查一下延期订单');
+    });
+
+    // Submit sends the combined text to Home Personal Agent
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() => {
+      expect(mockRun).toHaveBeenCalledWith({ prompt: '请先帮我查一下延期订单' });
+    });
+  });
 });

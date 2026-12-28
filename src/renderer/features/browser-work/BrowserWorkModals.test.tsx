@@ -180,4 +180,28 @@ describe('BrowserWorkModals save-playbook dialog', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(window.motusSeed.browserWorkSetModalPanel).toHaveBeenCalledWith(null);
   });
+
+  it('deduplicates repeated output kind pills while keeping distinct output types visible', async () => {
+    const base = buildState();
+    const draft = {
+      ...base.recording.draftPlaybook!,
+      outputs: [
+        { key: 'extracted_table', kind: 'table' as const, label: '抓取的网页表格' },
+        { key: 'extracted_table_2', kind: 'table' as const, label: '抓取的网页表格' },
+        { key: 'downloaded_file', kind: 'file' as const, label: '导出文件' },
+      ],
+    };
+    render(
+      <BrowserWorkModals
+        state={{
+          ...base,
+          recording: { ...base.recording, draftPlaybook: draft },
+        }}
+      />,
+    );
+
+    await screen.findByRole('dialog', { name: '保存代劳剧本' });
+    expect(screen.getAllByText('输出 · 结构化表格')).toHaveLength(1);
+    expect(screen.getAllByText('输出 · 下载文件')).toHaveLength(1);
+  });
 });

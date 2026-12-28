@@ -232,7 +232,7 @@ export function useTextareaVoiceDictation({
   valueRef,
   onValueChange,
 }: {
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  textareaRef: RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
   valueRef: MutableRefObject<string>;
   onValueChange: (next: string) => void;
 }) {

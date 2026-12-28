@@ -347,8 +347,20 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
   }
 
+  private detachViewFromWindow(win: BrowserWindow, view: WebContentsView | null | undefined): void {
+    if (!view) return;
+    if (win.contentView.children.includes(view)) {
+      try {
+        win.contentView.removeChildView(view);
+      } catch {
+        // Ignore if already removed
+      }
+      this.appliedViewVisible.delete(view);
+    }
+  }
+
   private preSizeIdlePopoverView(win: BrowserWindow): void {
-    if (!this.isViewAlive(this.popoverView) || !this.hostVisible || this.popover !== null) return;
+    if (!this.isViewAlive(this.popoverView) || !this.hostVisible || this.modalPanel || this.modalOccluded || this.popover !== null) return;
     // Keep popoverView pre-sized to the top-header popover area so opening a LiquidGlass
     // popover never triggers a frame-1 horizontal width jump.
     const full = this.getFullContentBounds(win);
@@ -475,7 +487,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.popover = null;
       this.popoverAnchor = null;
     }
+    if (this.modalPanel) {
+      this.modalPanel = null;
+      if (!this.modalOccluded) {
+        this.pagePlaceholderDataUrl = null;
+      }
+    }
     this.resetRecordingState();
+    this.syncZOrderAndVisibility();
     this.emitState();
   }
 
@@ -620,9 +639,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const children = win.contentView.children;
     if (this.isViewAlive(this.composerView) && !children.includes(this.composerView)) {
       win.contentView.addChildView(this.composerView);
+      this.appliedViewVisible.delete(this.composerView);
     }
     if (this.isViewAlive(this.popoverView) && !children.includes(this.popoverView)) {
       win.contentView.addChildView(this.popoverView);
+      this.appliedViewVisible.delete(this.popoverView);
     }
   }
 
@@ -634,6 +655,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       win.contentView.removeChildView(child);
     }
     win.contentView.addChildView(child);
+    this.appliedViewVisible.delete(child);
   }
 
   private syncZOrderAndVisibility(options?: { deferHiddenPopoverResize?: boolean }): void {
@@ -641,11 +663,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (!win || win.isDestroyed()) return;
     this.ensureWindowListenersBound(win);
 
+    const modalActive = Boolean(this.modalPanel || this.modalOccluded);
     const activeTab = this.getActiveTab();
     const shouldShowPage =
       this.hostVisible &&
-      !this.modalOccluded &&
-      !this.modalPanel &&
+      !modalActive &&
       Boolean(activeTab) &&
       !activeTab!.isBlank &&
       this.isViewAlive(activeTab!.view) &&
@@ -660,6 +682,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       if (isCurrent) {
         if (!win.contentView.children.includes(tab.view)) {
           win.contentView.addChildView(tab.view);
+          this.appliedViewVisible.delete(tab.view);
           attachedNewPage = true;
         }
         const tabBounds = this.computeTabViewBounds(tab.devicePreset);
@@ -675,27 +698,26 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         }
       } else {
         this.applyViewVisible(tab.view, false);
+        if (modalActive) {
+          this.detachViewFromWindow(win, tab.view);
+        }
       }
     }
 
-    if (this.hostVisible) {
+    if (this.hostVisible && !modalActive) {
       this.ensureOverlayViewsAttached(win);
     }
 
     // Ensure strict Z-order: pageView (bottom) -> composerView (middle) -> popoverView (top).
     // When the composer opens a full-window attachment lightbox preview, elevate composerView on top.
     if (this.isViewAlive(this.composerView)) {
-      if (attachedNewPage || this.composerFullscreen) {
-        this.bringChildToFront(win, this.composerView);
-      }
       const hasActiveComposerFlow =
         this.composer.expanded ||
         Boolean(this.composer.activeRunId) ||
         this.agentActivity.status !== 'idle';
       const showComposer =
         this.hostVisible &&
-        !this.modalOccluded &&
-        !this.modalPanel &&
+        !modalActive &&
         !this.recording.active &&
         this.composer.visible &&
         Boolean(activeTab) &&
@@ -704,6 +726,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.pageBounds.width > 200 &&
         this.pageBounds.height > 120;
       if (showComposer) {
+        if (attachedNewPage || this.composerFullscreen) {
+          this.bringChildToFront(win, this.composerView);
+        }
         this.applyViewBounds(
           this.composerView,
           this.composerFullscreen ? this.getFullContentBounds(win) : this.computeClampedComposerBounds(),
@@ -712,15 +737,18 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       } else {
         this.composerFullscreen = false;
         this.applyViewVisible(this.composerView, false);
+        if (modalActive) {
+          this.detachViewFromWindow(win, this.composerView);
+        }
       }
     }
 
     if (this.isViewAlive(this.popoverView)) {
-      if (!this.composerFullscreen && (attachedNewPage || this.popover !== null)) {
-        this.bringChildToFront(win, this.popoverView);
-      }
-      const showPopover = this.hostVisible && !this.modalOccluded && !this.modalPanel && this.popover !== null;
+      const showPopover = this.hostVisible && !modalActive && this.popover !== null;
       if (showPopover) {
+        if (!this.composerFullscreen && (attachedNewPage || this.popover !== null)) {
+          this.bringChildToFront(win, this.popoverView);
+        }
         this.clearPopoverIdlePreSizeTimer();
         if (this.popover === 'find' || this.popover === 'omnibox') {
           this.applyViewBounds(this.popoverView, this.popoverBounds);
@@ -739,11 +767,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       } else {
         this.clearPopoverCloseTimer();
         this.popoverClosing = false;
-        if (this.hostVisible && !options?.deferHiddenPopoverResize) {
+        if (this.hostVisible && !modalActive && !options?.deferHiddenPopoverResize) {
           this.clearPopoverIdlePreSizeTimer();
           this.preSizeIdlePopoverView(win);
         }
         this.applyViewVisible(this.popoverView, false);
+        if (modalActive) {
+          this.detachViewFromWindow(win, this.popoverView);
+        }
       }
     }
 
@@ -1620,6 +1651,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.popoverAnchor = null;
       this.omnibox = null;
       this.activeAnnotationId = null;
+      if (this.modalPanel) {
+        if (this.modalPanel === 'save-playbook' && this.recording.draftPlaybook) {
+          this.resetRecordingState();
+        }
+        this.modalPanel = null;
+        if (!this.modalOccluded) {
+          this.pagePlaceholderDataUrl = null;
+        }
+      }
     }
     this.syncZOrderAndVisibility();
     if (visible && this.pendingPreviewWaveOnModalClose) {
@@ -1772,7 +1812,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
     try {
       const img = await wc.capturePage();
-      this.pagePlaceholderDataUrl = img.toDataURL();
+      if (typeof img.toJPEG === 'function') {
+        this.pagePlaceholderDataUrl = `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}`;
+      } else {
+        this.pagePlaceholderDataUrl = img.toDataURL();
+      }
     } catch {
       this.pagePlaceholderDataUrl = null;
     }
@@ -2307,6 +2351,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   focusOverlay(target: 'page' | 'composer' | 'popover'): void {
+    if (!this.hostVisible || this.modalOccluded || this.modalPanel) {
+      return;
+    }
     if (target === 'composer') {
       this.getLiveWebContents(this.composerView)?.focus();
     } else if (target === 'popover') {
@@ -3380,6 +3427,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (win && !win.isDestroyed()) {
       if (!win.contentView.children.includes(tab.view)) {
         win.contentView.addChildView(tab.view, 0);
+        this.appliedViewVisible.delete(tab.view);
       }
       const effectiveBounds =
         this.pageBounds.width > 10 && this.pageBounds.height > 10

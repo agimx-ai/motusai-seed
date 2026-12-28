@@ -1,5 +1,12 @@
 import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from 'react';
-import { Streamdown, defaultRehypePlugins, type Components, type StreamdownProps } from 'streamdown';
+import {
+  Streamdown,
+  defaultRehypePlugins,
+  defaultRemarkPlugins,
+  type Components,
+  type StreamdownProps,
+} from 'streamdown';
+import { createStripCjkSentinelRemarkPlugin, prepareCjkFriendlyMarkdown } from './cjk-markdown';
 import { MarkdownTableHeader } from './MarkdownTableHeader';
 
 export type MarkdownImage = { src: string; alt: string; title?: string };
@@ -48,6 +55,17 @@ export function MarkdownContent({
   /** Additional link-only protocols passed to renderLink, never activated by this component. */
   linkProtocols?: readonly string[];
 }) {
+  const normalizedMarkdown = useMemo(
+    () => prepareCjkFriendlyMarkdown(children, { streaming }),
+    [children, streaming],
+  );
+  const remarkPlugins = useMemo<StreamdownProps['remarkPlugins']>(() => {
+    if (!normalizedMarkdown.sentinel) return undefined;
+    return [
+      ...Object.values(defaultRemarkPlugins),
+      createStripCjkSentinelRemarkPlugin(normalizedMarkdown.sentinel),
+    ];
+  }, [normalizedMarkdown.sentinel]);
   const rehypePlugins = useMemo<StreamdownProps['rehypePlugins']>(() => {
     if (!renderImage && !renderLink) return undefined;
     const sanitize = defaultRehypePlugins.sanitize;
@@ -83,6 +101,7 @@ export function MarkdownContent({
             controls={{ table: { copy: true, download: false, fullscreen: false } }}
             tableMaxHeight={0}
             skipHtml
+            remarkPlugins={remarkPlugins}
             rehypePlugins={rehypePlugins}
             components={{
               ...resourceComponents,
@@ -106,7 +125,7 @@ export function MarkdownContent({
               ),
             }}
           >
-            {children}
+            {normalizedMarkdown.text}
           </Streamdown>
         </div>
       </LinkRendererContext.Provider>

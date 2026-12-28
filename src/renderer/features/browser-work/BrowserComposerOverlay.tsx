@@ -24,6 +24,7 @@ import {
   type DragEvent,
   type MouseEvent,
 } from 'react';
+import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BrowserExplorationPlaybookDraft } from '../../../shared/browser-exploration-playbook';
 import type { BuiltinAgentQuestionResponseItem } from '../../../shared/agent-runtime';
@@ -1008,12 +1009,16 @@ function BrowserComposerOverlayInner({
                     type="button"
                     data-testid="browser-save-exploration-playbook"
                     disabled={openingDraftSave}
+                    onMouseDown={(event) => event.stopPropagation()}
                     onClick={() => {
                       setOpeningDraftSave(true);
                       void window.motusSeed
                         .browserWorkPlaybookOpenDraft({
                           playbook: latestExplorationDraft.playbook,
                           yaml: latestExplorationDraft.yaml,
+                        })
+                        .catch((err) => {
+                          toast.error(err instanceof Error ? err.message : '打开保存剧本弹窗失败，请重试。');
                         })
                         .finally(() => setOpeningDraftSave(false));
                     }}

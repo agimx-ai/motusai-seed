@@ -3,6 +3,8 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Loader2,
+  Mic,
   Paperclip,
   Square,
   Volume2,
@@ -366,6 +368,7 @@ export function HomeComposerBeamPill({
   hasAttachments = false,
   onInputChange,
   onPickFiles,
+  onToggleTypingVoice,
   onSubmitText,
   onDismiss,
   inputRef,
@@ -382,13 +385,15 @@ export function HomeComposerBeamPill({
   hasAttachments?: boolean;
   onInputChange: (val: string) => void;
   onPickFiles?: () => void;
+  onToggleTypingVoice?: () => void;
   onSubmitText: (e: FormEvent) => void;
   onDismiss: () => void;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
   const beamId = resolvedTheme === 'dark' ? 'home-composer-dark' : 'home-composer-light';
-  const isListening = mode === 'voice' && (voiceState === 'starting' || voiceState === 'listening');
-  const isTranscribing = mode === 'voice' && voiceState === 'transcribing';
+  const isListening = (mode === 'voice' || mode === 'typing') && (voiceState === 'starting' || voiceState === 'listening');
+  const isTranscribing = (mode === 'voice' || mode === 'typing') && voiceState === 'transcribing';
+  const isTypingVoiceActive = mode === 'typing' && (isListening || isTranscribing);
   const hasLiveTranscript = mode === 'voice' && Boolean(voiceConfirmedText || voiceInterimText);
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
 
@@ -417,7 +422,7 @@ export function HomeComposerBeamPill({
       {mode === 'typing' ? (
         <form
           onSubmit={onSubmitText}
-          className="relative z-[2] flex min-h-[46px] items-center gap-2 px-3.5 py-2"
+          className="relative z-[2] flex min-h-[46px] items-center gap-1.5 px-3.5 py-2"
         >
           {onPickFiles && (
             <button
@@ -425,7 +430,7 @@ export function HomeComposerBeamPill({
               onClick={onPickFiles}
               title="添加文件或图片"
               aria-label="添加文件或图片"
-              className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <Paperclip size={14} strokeWidth={1.9} />
             </button>
@@ -436,18 +441,44 @@ export function HomeComposerBeamPill({
             value={inputValue}
             onChange={(e) => onInputChange(e.target.value)}
             placeholder={
-              hasAttachments
-                ? '想让小黑怎么看这份文件？直接回车提炼重点…'
-                : '想问什么或交代什么，直接说（Esc 取消）…'
+              isListening
+                ? '正在聆听，可直接说话…'
+                : hasAttachments
+                  ? '想让小黑怎么看这份文件？直接回车提炼重点…'
+                  : '想问什么或交代什么，直接说（Esc 取消）…'
             }
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/75"
+            className="min-w-0 flex-1 bg-transparent px-0.5 text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/75"
           />
+          {onToggleTypingVoice && (
+            <button
+              type="button"
+              disabled={isTranscribing}
+              aria-pressed={isListening}
+              aria-label={isTypingVoiceActive ? '停止语音输入' : '语音输入'}
+              title={isTypingVoiceActive ? '停止语音输入' : '语音输入'}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onToggleTypingVoice}
+              className={`grid size-7 shrink-0 cursor-pointer place-items-center rounded-full transition-colors disabled:opacity-45 ${
+                isListening
+                  ? 'bg-rose-500/12 text-rose-600 hover:bg-rose-500/20 dark:bg-rose-500/20 dark:text-rose-400 dark:hover:bg-rose-500/28'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              {voiceState === 'starting' || isTranscribing ? (
+                <Loader2 size={13.5} className="animate-spin" />
+              ) : voiceState === 'listening' ? (
+                <Square size={9.5} className="fill-current" strokeWidth={0} />
+              ) : (
+                <Mic size={14.5} strokeWidth={1.85} />
+              )}
+            </button>
+          )}
           <button
             type="submit"
-            disabled={!inputValue.trim() && !hasAttachments}
+            disabled={!inputValue.trim() && !voiceInterimText.trim() && !hasAttachments}
             aria-label="发给小黑"
             title="发给小黑（回车）"
-            className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:opacity-30"
+            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background transition-all hover:opacity-88 active:scale-95 disabled:opacity-30"
           >
             <ArrowUp size={15} strokeWidth={2.2} />
           </button>
@@ -487,8 +518,9 @@ export function HomeComposerBeamPill({
     </div>
   );
 
-  // Layer native WorkbenchVoiceBeam during active microphone capture / transcription so real audio levels drive glow
-  if (mode === 'voice') {
+  // Always keep WorkbenchVoiceBeam mounted across voice & typing modes so toggling live dictation
+  // never remounts the input or drops focus/caret position.
+  if (mode === 'voice' || mode === 'typing') {
     return (
       <div className="flex w-full justify-center">
         <WorkbenchVoiceBeam

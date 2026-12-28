@@ -67,6 +67,7 @@ function SavePlaybookDialog({
     draftPlaybook.inputs.length > 0 ||
     draftPlaybook.outputs.length > 0 ||
     draftPlaybook.steps.some((s) => s.action === 'handover_login');
+  const uniqueOutputKinds = Array.from(new Set(draftPlaybook.outputs.map((out) => out.kind)));
 
   const handleDiscard = () => {
     if (saving) return;
@@ -202,13 +203,13 @@ function SavePlaybookDialog({
                     <code className="font-mono text-[10.5px]">{`{{${param.key}}}`}</code>
                   </span>
                 ))}
-                {draftPlaybook.outputs.map((out) => (
+                {uniqueOutputKinds.map((kind) => (
                   <span
-                    key={out.key}
+                    key={kind}
                     className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300"
                   >
                     <span>
-                      输出 · {out.kind === 'file' ? '下载文件' : out.kind === 'table' ? '结构化表格' : '文本/回执'}
+                      输出 · {kind === 'file' ? '下载文件' : kind === 'table' ? '结构化表格' : '文本/回执'}
                     </span>
                   </span>
                 ))}

@@ -35,7 +35,7 @@ import { HomeStackedCarousel } from '../features/home/HomeStackedCarousel';
 import { MemoryDrawer, parseRecentEpisodeContent } from '../features/home/MemoryDrawer';
 import type { BuiltinAgentMemoryEntry } from '../../shared/agent-runtime';
 import { usePersonalSpeech } from '../features/home/use-personal-speech';
-import { useWorkbenchVoice } from '../features/workbench/use-workbench-voice';
+import { useTextareaVoiceDictation, useWorkbenchVoice } from '../features/workbench/use-workbench-voice';
 import {
   isFileDragEvent,
   modelSupportsImageInput,
@@ -419,6 +419,12 @@ export function HomePage({
     },
   });
 
+  const { voice: typingVoice, markManualEdit: markTypingManualEdit } = useTextareaVoiceDictation({
+    textareaRef: inputRef,
+    valueRef: commandInputRef,
+    onValueChange: setCommandInput,
+  });
+
   const latestTurn = personal.turns[personal.turns.length - 1];
 
   // If voice stopped with no speech or failed while in voice mode, return gracefully to previous view
@@ -492,16 +498,21 @@ export function HomePage({
     }
     pressActiveRef.current = false;
     void voice.cancel();
+    void typingVoice.cancel();
+    markTypingManualEdit();
     personal.reset();
+    commandInputRef.current = '';
     setCommandInput('');
     setContinueFollowUp(false);
     setTransientMode(null);
-  }, [personal, speech, voice]);
+  }, [markTypingManualEdit, personal, speech, typingVoice, voice]);
 
   const startVoiceMode = useCallback(
     (asFollowUp = false) => {
       if (voice.state !== 'idle') return;
       speech.stop();
+      void typingVoice.cancel();
+      markTypingManualEdit();
       if (personal.running) {
         personal.stop();
       }
@@ -512,7 +523,7 @@ export function HomePage({
       setTransientMode('voice');
       void voice.start();
     },
-    [personal, speech, voice],
+    [markTypingManualEdit, personal, speech, typingVoice, voice],
   );
 
   const openTypingMode = useCallback(
@@ -522,15 +533,18 @@ export function HomePage({
         personal.stop();
       }
       void voice.cancel();
+      void typingVoice.cancel();
+      markTypingManualEdit();
       if (!asFollowUp) {
         personal.reset();
       }
       setContinueFollowUp(asFollowUp);
+      commandInputRef.current = '';
       setCommandInput('');
       setTransientMode('typing');
       window.setTimeout(() => inputRef.current?.focus(), 24);
     },
-    [personal, speech, voice],
+    [markTypingManualEdit, personal, speech, typingVoice, voice],
   );
 
   const beginHoldOrTap = useCallback(
@@ -650,6 +664,15 @@ export function HomePage({
           speech.stop();
           return;
         }
+        if (mode === 'typing' && typingVoice.state !== 'idle') {
+          event.preventDefault();
+          if (typingVoice.state === 'listening') {
+            void typingVoice.stop();
+          } else {
+            void typingVoice.cancel();
+          }
+          return;
+        }
         if (mode !== 'idle') {
           event.preventDefault();
           dismissToHome();
@@ -680,7 +703,9 @@ export function HomePage({
         matchesShortcut(event, shortcutBindings.voiceInput, snapshot.platform)
       ) {
         event.preventDefault();
-        if (voice.state === 'idle') {
+        if (mode === 'typing') {
+          typingVoice.toggle();
+        } else if (voice.state === 'idle') {
           startVoiceMode(mode === 'reply');
         } else if (voice.state === 'listening') {
           void voice.stop();
@@ -747,13 +772,44 @@ export function HomePage({
     snapshot.platform,
     speech,
     startVoiceMode,
+    typingVoice,
     voice,
   ]);
 
-  const handleTypingSubmit = (event: FormEvent) => {
+  const handleTypingInputChange = useCallback(
+    (val: string) => {
+      markTypingManualEdit();
+      commandInputRef.current = val;
+      setCommandInput(val);
+    },
+    [markTypingManualEdit],
+  );
+
+  const handleToggleTypingVoice = useCallback(() => {
+    speech.stop();
+    if (typingVoice.state === 'idle') {
+      const el = inputRef.current;
+      if (el && document.activeElement !== el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    }
+    typingVoice.toggle();
+  }, [speech, typingVoice]);
+
+  const handleTypingSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!commandInput.trim() && attachedFilesRef.current.length === 0) return;
-    dispatchPersonalPrompt(commandInput, continueFollowUp);
+    if (typingVoice.state === 'listening') {
+      await typingVoice.stop();
+    } else if (typingVoice.state === 'starting') {
+      await typingVoice.cancel();
+    } else if (typingVoice.state === 'transcribing') {
+      return;
+    }
+    const textToSend = commandInputRef.current;
+    if (!textToSend.trim() && attachedFilesRef.current.length === 0) return;
+    markTypingManualEdit();
+    dispatchPersonalPrompt(textToSend, continueFollowUp);
   };
 
   // Drive native Bloub BotEngine strictly from Personal Agent's own interaction state
@@ -766,7 +822,7 @@ export function HomePage({
       return voice.state === 'transcribing' ? 'processing' : 'listening';
     }
     if (mode === 'typing') {
-      return 'listening';
+      return typingVoice.state === 'transcribing' ? 'processing' : 'listening';
     }
     if (mode === 'reply' && awaitingDecision) {
       return 'waiting';
@@ -778,7 +834,7 @@ export function HomePage({
       return 'waiting';
     }
     return 'idle';
-  }, [awaitingDecision, briefing, mode, personal.running, voice.state]);
+  }, [awaitingDecision, briefing, mode, personal.running, typingVoice.state, voice.state]);
 
   // Glance up-left toward the floating file snapshot held at Bloub's upper-left shoulder
   const mascotLook: Look | null = useMemo(() => {
@@ -1265,10 +1321,10 @@ export function HomePage({
                   mode={mode}
                   resolvedTheme={resolvedTheme}
                   reducedMotion={reducedMotion}
-                  voiceState={voice.state}
-                  voiceConfirmedText={voice.confirmedText}
-                  voiceInterimText={voice.interimText}
-                  levelRef={voice.levelRef}
+                  voiceState={mode === 'typing' ? typingVoice.state : voice.state}
+                  voiceConfirmedText={mode === 'typing' ? typingVoice.confirmedText : voice.confirmedText}
+                  voiceInterimText={mode === 'typing' ? typingVoice.interimText : voice.interimText}
+                  levelRef={mode === 'typing' ? typingVoice.levelRef : voice.levelRef}
                   statusText={
                     mode === 'thinking'
                       ? '正在帮你看最新情况…'
@@ -1276,9 +1332,10 @@ export function HomePage({
                   }
                   inputValue={commandInput}
                   hasAttachments={attachedFiles.length > 0}
-                  onInputChange={setCommandInput}
+                  onInputChange={handleTypingInputChange}
                   onPickFiles={() => fileInputRef.current?.click()}
-                  onSubmitText={handleTypingSubmit}
+                  onToggleTypingVoice={handleToggleTypingVoice}
+                  onSubmitText={(e) => void handleTypingSubmit(e)}
                   onDismiss={dismissToHome}
                   inputRef={inputRef}
                 />
