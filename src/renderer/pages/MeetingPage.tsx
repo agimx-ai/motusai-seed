@@ -570,8 +570,9 @@ export function MeetingPage({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="xs"
                 disabled={busy}
+                className="h-7 gap-1.5 rounded-[8px] px-2 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => void handleImport()}
               >
                 <FileAudio size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -589,11 +590,12 @@ export function MeetingPage({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="xs"
                 disabled={busy || hasActiveMeeting}
+                className="h-7 gap-1.5 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
                 onClick={() => void handleStart()}
               >
-                <Mic size={14} strokeWidth={1.8} aria-hidden="true" />
+                <Mic size={14} strokeWidth={1.9} aria-hidden="true" />
                 <span>{t('meeting.startMeeting')}</span>
               </Button>
             </span>
