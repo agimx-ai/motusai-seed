@@ -2,6 +2,7 @@ import { Pause, Play } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -9,6 +10,17 @@ import {
   type RefObject,
 } from 'react';
 import WaveSurfer from 'wavesurfer.js';
+import {
+  buildWaveformColorRuns,
+  findSpeakerAtTime,
+  getSpeakerTooltipDotColor,
+  getSpeakerWaveformColor,
+  MEETING_WAVEFORM_NEUTRAL,
+  normalizeSpeakerIntervals,
+  resolveWaveformBarSpeakers,
+  type MeetingWaveformSegmentInput,
+  type NormalizedSpeakerInterval,
+} from './meeting-speaker-palette';
 
 const BAR_WIDTH = 2;
 const BAR_GAP = 2;
@@ -202,16 +214,103 @@ export type MeetingTimeUpdateSource = 'playback' | 'scrub' | 'seek';
 export type MeetingWaveformPlayerProps = {
   audioUrl: string;
   durationMs: number;
+  segments?: readonly MeetingWaveformSegmentInput[];
   seekRequest?: { ms: number; nonce: number } | null;
   onTimeUpdate?: (ms: number, meta?: { source: MeetingTimeUpdateSource }) => void;
   onPlayingChange?: (playing: boolean) => void;
   onScrubStateChange?: (scrubbing: boolean) => void;
 };
 
+let gradientCtxCache: CanvasRenderingContext2D | null | undefined;
+
+function getGradientContext(): CanvasRenderingContext2D | null {
+  if (gradientCtxCache !== undefined) return gradientCtxCache;
+  if (typeof document === 'undefined') {
+    gradientCtxCache = null;
+    return null;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 1;
+  gradientCtxCache = canvas.getContext('2d');
+  return gradientCtxCache;
+}
+
 function waveThemeColors(dark: boolean) {
   return dark
-    ? { waveColor: 'rgba(255, 255, 255, 0.22)', progressColor: '#F4F4F5', cursorColor: 'transparent' }
-    : { waveColor: 'rgba(24, 24, 27, 0.20)', progressColor: '#18181B', cursorColor: 'transparent' };
+    ? {
+        waveColor: MEETING_WAVEFORM_NEUTRAL.monochromeDark.wave,
+        progressColor: MEETING_WAVEFORM_NEUTRAL.monochromeDark.progress,
+        cursorColor: 'transparent',
+      }
+    : {
+        waveColor: MEETING_WAVEFORM_NEUTRAL.monochromeLight.wave,
+        progressColor: MEETING_WAVEFORM_NEUTRAL.monochromeLight.progress,
+        cursorColor: 'transparent',
+      };
+}
+
+function buildWaveSurferColors(
+  intervals: readonly NormalizedSpeakerInterval[],
+  totalMs: number,
+  cssWidth: number,
+  dpr: number,
+  dark: boolean,
+): {
+  waveColor: string | CanvasGradient;
+  progressColor: string | CanvasGradient;
+  cursorColor: string;
+} {
+  const fallback = waveThemeColors(dark);
+  if (intervals.length === 0 || totalMs <= 0 || cssWidth <= 0) {
+    return fallback;
+  }
+
+  const safeDpr = Math.max(1, dpr || 1);
+  const canvasWidthPx = Math.round(cssWidth * safeDpr);
+  if (canvasWidthPx <= 0) return fallback;
+
+  const barWidthPx = BAR_WIDTH * safeDpr;
+  const barGapPx = BAR_GAP * safeDpr;
+  const barSpeakers = resolveWaveformBarSpeakers(
+    intervals,
+    totalMs,
+    canvasWidthPx,
+    barWidthPx,
+    barGapPx,
+  );
+  if (!barSpeakers.some((speaker) => speaker !== null)) {
+    return fallback;
+  }
+
+  const ctx = getGradientContext();
+  if (!ctx) return fallback;
+
+  const runs = buildWaveformColorRuns(barSpeakers, canvasWidthPx, barWidthPx, barGapPx);
+  const waveGradient = ctx.createLinearGradient(0, 0, canvasWidthPx, 0);
+  const progressGradient = ctx.createLinearGradient(0, 0, canvasWidthPx, 0);
+
+  for (const run of runs) {
+    const waveColor = getSpeakerWaveformColor(run.speakerIndex, dark, false);
+    const progressColor = getSpeakerWaveformColor(run.speakerIndex, dark, true);
+    waveGradient.addColorStop(run.startRatio, waveColor);
+    waveGradient.addColorStop(run.endRatio, waveColor);
+    progressGradient.addColorStop(run.startRatio, progressColor);
+    progressGradient.addColorStop(run.endRatio, progressColor);
+  }
+
+  return {
+    waveColor: waveGradient,
+    progressColor: progressGradient,
+    cursorColor: 'transparent',
+  };
+}
+
+function buildIntervalsKey(intervals: readonly NormalizedSpeakerInterval[]): string {
+  if (intervals.length === 0) return '';
+  return intervals
+    .map((item) => `${item.speakerIndex}:${Math.round(item.startMs)}-${Math.round(item.endMs)}`)
+    .join('|');
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
@@ -232,10 +331,11 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-/** Interactive wavesurfer.js (v7) playback bar sharing exact geometry with MeetingLiveWaveformCanvas. */
+/** Interactive wavesurfer.js playback bar sharing exact geometry with MeetingLiveWaveformCanvas. */
 export function MeetingWaveformPlayer({
   audioUrl,
   durationMs,
+  segments,
   seekRequest,
   onTimeUpdate,
   onPlayingChange,
@@ -250,6 +350,8 @@ export function MeetingWaveformPlayer({
   onPlayingChangeRef.current = onPlayingChange;
   const onScrubStateChangeRef = useRef(onScrubStateChange);
   onScrubStateChangeRef.current = onScrubStateChange;
+  const segmentsRef = useRef(segments);
+  segmentsRef.current = segments;
 
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -259,17 +361,51 @@ export function MeetingWaveformPlayer({
   const [currentMs, setCurrentMs] = useState(0);
   const [totalMs, setTotalMs] = useState(durationMs);
   const [rateIndex, setRateIndex] = useState(0);
+  const [darkMode, setDarkMode] = useState<boolean>(() => isDarkMode());
+  const [trackWidth, setTrackWidth] = useState(0);
   const rateIndexRef = useRef(0);
   rateIndexRef.current = rateIndex;
   const totalMsRef = useRef(durationMs);
   totalMsRef.current = totalMs;
   const readyRef = useRef(false);
   readyRef.current = ready;
+  const lastColorKeyRef = useRef('');
   const dragRef = useRef<{
     pointerId: number;
     wasPlaying: boolean;
     lastRatio: number;
   } | null>(null);
+
+  const normalizedIntervals = useMemo(
+    () => normalizeSpeakerIntervals(segments, totalMs),
+    [segments, totalMs],
+  );
+  const intervalsKey = useMemo(
+    () => buildIntervalsKey(normalizedIntervals),
+    [normalizedIntervals],
+  );
+  const normalizedIntervalsRef = useRef(normalizedIntervals);
+  normalizedIntervalsRef.current = normalizedIntervals;
+
+  const syncWaveColors = useCallback((durationOverrideMs?: number) => {
+    const ws = wsRef.current;
+    const container = containerRef.current;
+    if (!ws || !container) return;
+
+    const effectiveTotalMs = durationOverrideMs ?? totalMsRef.current;
+    const effectiveIntervals =
+      durationOverrideMs !== undefined
+        ? normalizeSpeakerIntervals(segmentsRef.current, durationOverrideMs)
+        : normalizedIntervalsRef.current;
+    const cssWidth = Math.round(ws.getRenderer().getWidth() || container.clientWidth);
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const dark = isDarkMode();
+    const colorKey = `${dark ? 1 : 0}:${cssWidth}:${dpr}:${Math.round(effectiveTotalMs)}:${buildIntervalsKey(effectiveIntervals)}`;
+    if (lastColorKeyRef.current === colorKey) return;
+    lastColorKeyRef.current = colorKey;
+
+    ws.setOptions(buildWaveSurferColors(effectiveIntervals, effectiveTotalMs, cssWidth, dpr, dark));
+  }, []);
 
   useEffect(() => {
     setTotalMs(durationMs);
@@ -278,6 +414,15 @@ export function MeetingWaveformPlayer({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+
+    const initialDark = isDarkMode();
+    const initialWidth = Math.round(container.clientWidth);
+    const initialDpr = Math.max(1, window.devicePixelRatio || 1);
+    const initialTotalMs = totalMsRef.current;
+    const initialIntervals = normalizeSpeakerIntervals(segmentsRef.current, initialTotalMs);
+    lastColorKeyRef.current = `${initialDark ? 1 : 0}:${initialWidth}:${initialDpr}:${Math.round(initialTotalMs)}:${buildIntervalsKey(initialIntervals)}`;
+    setDarkMode(initialDark);
+    setTrackWidth(initialWidth);
 
     const ws = WaveSurfer.create({
       container,
@@ -289,7 +434,7 @@ export function MeetingWaveformPlayer({
       cursorWidth: 0,
       interact: false,
       dragToSeek: false,
-      ...waveThemeColors(isDarkMode()),
+      ...buildWaveSurferColors(initialIntervals, initialTotalMs, initialWidth, initialDpr, initialDark),
     });
     wsRef.current = ws;
     setReady(false);
@@ -299,12 +444,24 @@ export function MeetingWaveformPlayer({
     setHoverRatio(null);
     setCurrentMs(0);
 
+    ws.on('decode', (durationSec) => {
+      if (Number.isFinite(durationSec) && durationSec > 0) {
+        const ms = Math.round(durationSec * 1000);
+        totalMsRef.current = ms;
+        syncWaveColors(ms);
+      } else {
+        syncWaveColors();
+      }
+    });
     ws.on('ready', (durationSec) => {
       setReady(true);
       if (Number.isFinite(durationSec) && durationSec > 0) {
         const ms = Math.round(durationSec * 1000);
         setTotalMs(ms);
         totalMsRef.current = ms;
+        syncWaveColors(ms);
+      } else {
+        syncWaveColors();
       }
       ws.setPlaybackRate(PLAYBACK_RATES[rateIndexRef.current]!);
     });
@@ -333,24 +490,54 @@ export function MeetingWaveformPlayer({
     });
 
     const observer = new MutationObserver(() => {
-      ws.setOptions(waveThemeColors(isDarkMode()));
+      setDarkMode(isDarkMode());
+      syncWaveColors();
     });
     observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['class', 'data-theme'],
     });
 
+    const resizeObserver = new ResizeObserver(() => {
+      setTrackWidth(Math.round(container.clientWidth));
+      syncWaveColors();
+    });
+    resizeObserver.observe(container);
+
+    let unbindDpr: (() => void) | undefined;
+    const bindDprListener = () => {
+      unbindDpr?.();
+      unbindDpr = undefined;
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+      const currentDpr = Math.max(1, window.devicePixelRatio || 1);
+      const mq = window.matchMedia(`(resolution: ${currentDpr}dppx)`);
+      const onDprChange = () => {
+        syncWaveColors();
+        bindDprListener();
+      };
+      mq.addEventListener?.('change', onDprChange);
+      unbindDpr = () => mq.removeEventListener?.('change', onDprChange);
+    };
+    bindDprListener();
+
     return () => {
       observer.disconnect();
+      resizeObserver.disconnect();
+      unbindDpr?.();
       if (dragRef.current) {
         dragRef.current = null;
         onScrubStateChangeRef.current?.(false);
       }
       onPlayingChangeRef.current?.(false);
       wsRef.current = null;
+      lastColorKeyRef.current = '';
       ws.destroy();
     };
-  }, [audioUrl]);
+  }, [audioUrl, syncWaveColors]);
+
+  useEffect(() => {
+    syncWaveColors();
+  }, [intervalsKey, totalMs, syncWaveColors]);
 
   useEffect(() => {
     if (!seekRequest || !wsRef.current) return;
@@ -487,8 +674,26 @@ export function MeetingWaveformPlayer({
   const activeRatio = scrubRatio ?? playbackRatio;
   const showPlayhead = ready && (playing || scrubbing || currentMs > 0);
   const bubbleRatio = scrubbing ? activeRatio : hoverRatio;
-  const bubbleLeftPct = bubbleRatio !== null ? Math.min(94, Math.max(6, bubbleRatio * 100)) : 0;
   const bubbleMs = bubbleRatio !== null ? Math.round(bubbleRatio * totalMs) : 0;
+  const bubbleSpeaker = useMemo(() => {
+    if (bubbleRatio === null) return null;
+    const found = findSpeakerAtTime(normalizedIntervals, bubbleMs);
+    if (!found) return null;
+    const trimmedName = found.speakerName.trim();
+    return trimmedName ? { speakerIndex: found.speakerIndex, speakerName: trimmedName } : null;
+  }, [bubbleRatio, normalizedIntervals, bubbleMs]);
+  const bubbleLeftStyle = (() => {
+    if (bubbleRatio === null) return '0%';
+    if (trackWidth > 0) {
+      const rawPx = bubbleRatio * trackWidth;
+      const edgePad = bubbleSpeaker ? Math.min(36, trackWidth / 2) : Math.min(18, trackWidth / 2);
+      const clampedPx = Math.min(Math.max(rawPx, edgePad), Math.max(edgePad, trackWidth - edgePad));
+      return `${clampedPx}px`;
+    }
+    const minPct = bubbleSpeaker ? 14 : 6;
+    const maxPct = bubbleSpeaker ? 86 : 94;
+    return `${Math.min(maxPct, Math.max(minPct, bubbleRatio * 100))}%`;
+  })();
 
   return (
     <div className="flex items-center gap-3">
@@ -550,10 +755,24 @@ export function MeetingWaveformPlayer({
         {ready && bubbleRatio !== null && (
           <span
             aria-hidden="true"
-            style={{ left: `${bubbleLeftPct}%` }}
-            className="pointer-events-none absolute -top-8 -translate-x-1/2 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-background shadow-xs"
+            style={{ left: bubbleLeftStyle }}
+            className={`pointer-events-none absolute -top-8 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md bg-foreground py-0.5 text-[10.5px] font-medium text-background shadow-xs ${
+              bubbleSpeaker ? 'px-2' : 'px-1.5'
+            }`}
           >
-            {formatClock(bubbleMs)}
+            {bubbleSpeaker && (
+              <>
+                <span
+                  style={{
+                    backgroundColor: getSpeakerTooltipDotColor(bubbleSpeaker.speakerIndex, darkMode),
+                  }}
+                  className="size-1.5 shrink-0 rounded-full"
+                />
+                <span className="max-w-[108px] truncate">{bubbleSpeaker.speakerName}</span>
+                <span className="opacity-40">·</span>
+              </>
+            )}
+            <span className="font-mono tabular-nums">{formatClock(bubbleMs)}</span>
           </span>
         )}
       </div>

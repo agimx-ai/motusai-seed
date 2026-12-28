@@ -24,6 +24,7 @@ import {
   MeetingWaveformPlayer,
   type MeetingTimeUpdateSource,
 } from './MeetingWaveform';
+import { getSpeakerBadgeClass } from './meeting-speaker-palette';
 import type {
   MeetingDetail,
   MeetingLanguage,
@@ -40,14 +41,6 @@ function formatClock(ms: number): string {
   const rem = sec % 60;
   return `${String(min).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
-
-const SPEAKER_COLORS = [
-  'bg-blue-500/15 text-blue-600 dark:bg-blue-400/20 dark:text-blue-300',
-  'bg-teal-500/15 text-teal-600 dark:bg-teal-400/20 dark:text-teal-300',
-  'bg-violet-500/15 text-violet-600 dark:bg-violet-400/20 dark:text-violet-300',
-  'bg-amber-500/15 text-amber-600 dark:bg-amber-400/20 dark:text-amber-300',
-  'bg-rose-500/15 text-rose-600 dark:bg-rose-400/20 dark:text-rose-300',
-];
 
 type MeetingRecorderPaneProps = {
   detail: MeetingDetail;
@@ -386,7 +379,7 @@ export function MeetingRecorderPane({
           {segments.map((seg, idx) => {
             const prevSeg = segments[idx - 1];
             const showHeader = !prevSeg || prevSeg.speaker_index !== seg.speaker_index;
-            const colorClass = SPEAKER_COLORS[(seg.speaker_index - 1) % SPEAKER_COLORS.length]!;
+            const colorClass = getSpeakerBadgeClass(seg.speaker_index);
             const suggestion = suggestionsBySpeaker.get(seg.speaker_index);
             const showSuggestionAbove = suggestion && showHeader;
             const canSeek = !isLive && Boolean(audioUrl);
@@ -647,6 +640,7 @@ export function MeetingRecorderPane({
               <MeetingWaveformPlayer
                 audioUrl={audioUrl}
                 durationMs={meeting.duration_ms}
+                segments={segments}
                 seekRequest={seekRequest}
                 onTimeUpdate={handleTimeUpdate}
                 onScrubStateChange={setIsScrubbing}
