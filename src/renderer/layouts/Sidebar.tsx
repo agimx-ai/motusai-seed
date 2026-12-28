@@ -29,10 +29,12 @@ type SidebarProps = {
   loggingOut: boolean;
   pluginUpdateCount: number;
   experienceTipCount?: number;
+  meetingShareCount?: number;
   onNavigate: (view: Exclude<View, 'plugin-view'>) => void;
   onBackFromSettings?: () => void;
   onOpenPlugin: (entry: PluginSidebarEntry) => void;
   onShowPluginUpdates: () => void;
+  onShowSharedMeetings?: () => void;
   activeOrganization?: { id: string; name: string } | null;
   organizations?: SeedDebugCatalogOrganization[];
   switchingOrganization?: boolean;
@@ -61,10 +63,12 @@ export function Sidebar({
   loggingOut,
   pluginUpdateCount,
   experienceTipCount,
+  meetingShareCount,
   onNavigate,
   onBackFromSettings,
   onOpenPlugin,
   onShowPluginUpdates,
+  onShowSharedMeetings,
   activeOrganization,
   organizations,
   switchingOrganization = false,
@@ -350,10 +354,12 @@ export function Sidebar({
             <SidebarNotificationBell
               pluginUpdateCount={pluginUpdateCount}
               experienceTipCount={experienceTipCount}
+              meetingShareCount={meetingShareCount}
               collapsed={collapsed}
               plugins={snapshot.plugins}
               onShowPluginUpdates={onShowPluginUpdates}
               onShowExperienceTips={() => navigate('experience-tips')}
+              onShowSharedMeetings={onShowSharedMeetings}
             />
             <SidebarQuickActions collapsed={collapsed} />
             {window.motusWindow.platform !== 'darwin' && window.motusWindow.platform !== 'win32' && (

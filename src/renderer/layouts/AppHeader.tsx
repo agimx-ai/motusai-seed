@@ -54,6 +54,7 @@ type AppHeaderProps = {
   activityActions?: ReactNode;
   homeActionsRef?: Ref<HTMLDivElement>;
   workmateActionsRef?: Ref<HTMLDivElement>;
+  meetingActionsRef?: Ref<HTMLDivElement>;
   browserWorkHeaderRef?: Ref<HTMLDivElement>;
   experienceTipsActionsRef?: Ref<HTMLDivElement>;
   experienceArticle?: { onBack: () => void };
@@ -77,6 +78,7 @@ export function AppHeader({
   activityActions,
   homeActionsRef,
   workmateActionsRef,
+  meetingActionsRef,
   browserWorkHeaderRef,
   experienceTipsActionsRef,
   experienceArticle,
@@ -476,6 +478,8 @@ export function AppHeader({
         ? <div ref={homeActionsRef} className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag] ms-auto ps-3" />
       : view === 'workmate'
         ? <div ref={workmateActionsRef} className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag] ms-auto ps-3" />
+      : view === 'meeting'
+        ? <div ref={meetingActionsRef} className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag] ms-auto ps-3" />
       : view === 'plugins' && !selectedPlugin
       ? refreshButton
       : view === 'activity'

@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type {
+  MeetingCloudBinding,
+  MeetingCloudProvider,
+  MeetingContentScope,
   MeetingDetail,
   MeetingExportRecord,
   MeetingLanguage,
@@ -13,6 +16,7 @@ import type {
   MeetingStatus,
   MeetingSummary,
   MeetingTranslationLanguage,
+  SharedMeetingDetail,
 } from '../../shared/meeting';
 
 type Statement = {
@@ -139,6 +143,31 @@ function rowToExportRecord(row: Record<string, unknown>): MeetingExportRecord {
   };
 }
 
+function parseCloudBinding(row: Record<string, unknown>): MeetingCloudBinding | null {
+  const provider = row.cloud_provider === 'edge' || row.cloud_provider === 'cloud' ? (row.cloud_provider as MeetingCloudProvider) : null;
+  const remoteId = typeof row.cloud_meeting_id === 'string' && row.cloud_meeting_id.trim() ? row.cloud_meeting_id.trim() : null;
+  if (!provider || !remoteId) return null;
+  const contentScope: MeetingContentScope =
+    row.cloud_content_scope === 'summary_and_transcript' ? 'summary_and_transcript' : 'summary_only';
+  return {
+    provider,
+    provider_plugin_id:
+      typeof row.cloud_provider_plugin_id === 'string' && row.cloud_provider_plugin_id.trim()
+        ? row.cloud_provider_plugin_id.trim()
+        : null,
+    remote_id: remoteId,
+    content_scope: contentScope,
+    content_version: Math.max(1, Number(row.cloud_content_version ?? 1)),
+    content_hash: typeof row.cloud_content_hash === 'string' ? row.cloud_content_hash : '',
+    web_url: typeof row.cloud_web_url === 'string' && row.cloud_web_url.trim() ? row.cloud_web_url.trim() : null,
+    published_at:
+      typeof row.cloud_published_at === 'string' && row.cloud_published_at.trim()
+        ? row.cloud_published_at.trim()
+        : String(row.updated_at ?? new Date().toISOString()),
+    is_actively_shared: Number(row.cloud_shared_active ?? 0) !== 0,
+  };
+}
+
 function rowToMeetingRecord(row: Record<string, unknown>, exports: MeetingExportRecord[] = []): MeetingRecord {
   return {
     id: String(row.id),
@@ -153,6 +182,7 @@ function rowToMeetingRecord(row: Record<string, unknown>, exports: MeetingExport
     duration_ms: Number(row.duration_ms ?? 0),
     summary: parseSummary(row.summary_json),
     exports,
+    cloud: parseCloudBinding(row),
     error_message: typeof row.error_message === 'string' && row.error_message ? row.error_message : null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -298,6 +328,29 @@ export class MeetingStore {
       CREATE INDEX IF NOT EXISTS idx_meeting_exports_meeting
         ON meeting_exports(meeting_id, exported_at DESC);
     `);
+
+    const existingColumns = new Set(
+      db
+        .prepare(`PRAGMA table_info(meetings)`)
+        .all()
+        .map((row) => String(row.name)),
+    );
+    const cloudColumns: Array<[string, string]> = [
+      ['cloud_provider', 'TEXT'],
+      ['cloud_provider_plugin_id', 'TEXT'],
+      ['cloud_meeting_id', 'TEXT'],
+      ['cloud_content_scope', 'TEXT'],
+      ['cloud_content_version', 'INTEGER'],
+      ['cloud_content_hash', 'TEXT'],
+      ['cloud_web_url', 'TEXT'],
+      ['cloud_published_at', 'TEXT'],
+      ['cloud_shared_active', 'INTEGER NOT NULL DEFAULT 0'],
+    ];
+    for (const [colName, colType] of cloudColumns) {
+      if (!existingColumns.has(colName)) {
+        db.exec(`ALTER TABLE meetings ADD COLUMN ${colName} ${colType}`);
+      }
+    }
     this.db = db;
   }
 
@@ -532,6 +585,140 @@ export class MeetingStore {
     values.push(id);
     this.conn().prepare(`UPDATE meetings SET ${sets.join(', ')} WHERE id = ?`).run(...values);
     return this.getRecord(id);
+  }
+
+  updateCloudBinding(id: string, binding: MeetingCloudBinding | null): MeetingRecord | null {
+    const existing = this.getRecord(id);
+    if (!existing) return null;
+    if (!binding) {
+      this.conn()
+        .prepare(
+          `UPDATE meetings
+           SET cloud_provider = NULL,
+               cloud_provider_plugin_id = NULL,
+               cloud_meeting_id = NULL,
+               cloud_content_scope = NULL,
+               cloud_content_version = NULL,
+               cloud_content_hash = NULL,
+               cloud_web_url = NULL,
+               cloud_published_at = NULL,
+               cloud_shared_active = 0
+           WHERE id = ?`,
+        )
+        .run(id);
+    } else {
+      this.conn()
+        .prepare(
+          `UPDATE meetings
+           SET cloud_provider = ?,
+               cloud_provider_plugin_id = ?,
+               cloud_meeting_id = ?,
+               cloud_content_scope = ?,
+               cloud_content_version = ?,
+               cloud_content_hash = ?,
+               cloud_web_url = ?,
+               cloud_published_at = ?,
+               cloud_shared_active = ?
+           WHERE id = ?`,
+        )
+        .run(
+          binding.provider,
+          binding.provider_plugin_id ?? null,
+          binding.remote_id,
+          binding.content_scope,
+          Math.max(1, Math.round(binding.content_version)),
+          binding.content_hash,
+          binding.web_url ?? null,
+          binding.published_at,
+          binding.is_actively_shared ? 1 : 0,
+          id,
+        );
+    }
+    return this.getRecord(id);
+  }
+
+  updateCloudSharedActive(id: string, active: boolean): boolean {
+    const existing = this.getRecord(id);
+    if (!existing?.cloud) return false;
+    const prev = Boolean(existing.cloud.is_actively_shared);
+    if (prev === active) return false;
+    this.conn()
+      .prepare(`UPDATE meetings SET cloud_shared_active = ? WHERE id = ?`)
+      .run(active ? 1 : 0, id);
+    return true;
+  }
+
+  createFromShared(shared: SharedMeetingDetail): MeetingDetail {
+    const db = this.conn();
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const source: MeetingSource =
+      shared.source === 'microphone' || shared.source === 'system' || shared.source === 'mixed'
+        ? shared.source
+        : 'mixed';
+    const createdAt = shared.meeting_created_at || shared.created_at || now;
+    const tx = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO meetings (
+          id, title, source, status, language, translation_language, keep_audio, origin,
+          audio_file_path, duration_ms, summary_json, obsidian_note_path,
+          error_message, created_at, updated_at, ended_at
+        ) VALUES (?, ?, ?, 'completed', 'auto', '', 0, 'import', NULL, ?, ?, NULL, NULL, ?, ?, ?)`,
+      ).run(
+        id,
+        shared.title || '共享面聊',
+        source,
+        Math.max(0, Math.round(shared.duration_ms ?? 0)),
+        shared.summary ? JSON.stringify(shared.summary) : null,
+        createdAt,
+        now,
+        now,
+      );
+
+      if (Array.isArray(shared.segments) && shared.segments.length > 0) {
+        const seenSpeakers = new Set<number>();
+        const insertSpeaker = db.prepare(
+          `INSERT OR IGNORE INTO meeting_speakers (meeting_id, speaker_index, display_name, user_id, confirmed, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        );
+        const insertSegment = db.prepare(
+          `INSERT INTO meeting_segments (
+            id, meeting_id, seq, speaker_index, speaker_user_id, speaker_name,
+            start_ms, end_ms, text, translated_text, is_final, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        shared.segments.forEach((seg, idx) => {
+          const speakerIdx = Number.isFinite(seg.speaker_index) ? seg.speaker_index : 1;
+          if (!seenSpeakers.has(speakerIdx)) {
+            seenSpeakers.add(speakerIdx);
+            insertSpeaker.run(
+              id,
+              speakerIdx,
+              seg.speaker_name || `发言人 ${speakerIdx}`,
+              seg.speaker_user_id ?? null,
+              seg.speaker_user_id ? 1 : 0,
+              now,
+            );
+          }
+          insertSegment.run(
+            randomUUID(),
+            id,
+            Number.isFinite(seg.seq) ? seg.seq : idx + 1,
+            speakerIdx,
+            seg.speaker_user_id ?? null,
+            seg.speaker_name || `发言人 ${speakerIdx}`,
+            Math.max(0, Math.round(seg.start_ms ?? 0)),
+            Math.max(0, Math.round(seg.end_ms ?? 0)),
+            seg.text ?? '',
+            seg.translated_text ?? null,
+            seg.is_final === false ? 0 : 1,
+            now,
+          );
+        });
+      }
+    });
+    tx();
+    return this.get(id)!;
   }
 
   delete(id: string): boolean {

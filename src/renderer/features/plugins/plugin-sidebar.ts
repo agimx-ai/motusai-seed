@@ -25,6 +25,7 @@ export class PluginSidebarRegistry {
   private readonly routeListeners = new Set<(route: PluginSidebarRoute) => void>();
   private readonly settingsListeners = new Set<(pluginId: string, target: PluginSettingsTarget) => void>();
   private readonly workbenchListeners = new Set<(workbenchId: string) => boolean | Promise<boolean>>();
+  private readonly meetingListeners = new Set<(meetingId: string) => boolean | Promise<boolean>>();
   private readonly removalListeners = new Set<(key: string) => void>();
   private entries: readonly PluginSidebarEntry[] = empty;
   readonly subscribe = (listener: () => void) => {
@@ -50,6 +51,12 @@ export class PluginSidebarRegistry {
       this.workbenchListeners.delete(listener);
     };
   }
+  onOpenMeeting(listener: (meetingId: string) => boolean | Promise<boolean>) {
+    this.meetingListeners.add(listener);
+    return () => {
+      this.meetingListeners.delete(listener);
+    };
+  }
 
   /** An item was explicitly removed, rather than temporarily withdrawn during frontend replacement. */
   onRemove(listener: (key: string) => void) {
@@ -63,6 +70,7 @@ export class PluginSidebarRegistry {
     api: PluginSidebar;
     openSettings(params?: Readonly<Record<string, string>>): boolean;
     openWorkbench(workbenchId: string): Promise<boolean>;
+    openMeeting(meetingId: string): Promise<boolean>;
     dispose(): void;
   } {
     const owner: Owner = { items: new Map(), resolveResource };
@@ -129,6 +137,17 @@ export class PluginSidebarRegistry {
         if (!this.workbenchListeners.size) return false;
         let opened = false;
         for (const listener of this.workbenchListeners) {
+          if (await listener(normalized)) opened = true;
+        }
+        return opened;
+      },
+      openMeeting: async (meetingId) => {
+        assertCurrent();
+        const normalized = typeof meetingId === 'string' ? meetingId.trim() : '';
+        if (!workbenchIdPattern.test(normalized)) throw new Error('Invalid meeting identifier.');
+        if (!this.meetingListeners.size) return false;
+        let opened = false;
+        for (const listener of this.meetingListeners) {
           if (await listener(normalized)) opened = true;
         }
         return opened;

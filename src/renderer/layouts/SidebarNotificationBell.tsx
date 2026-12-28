@@ -1,5 +1,5 @@
 import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Bell, Blocks, BookOpen, ChevronRight } from 'lucide-react';
+import { Bell, Blocks, BookOpen, ChevronRight, Mic } from 'lucide-react';
 import { animate, AnimatePresence, motion, useMotionValue } from 'motion/react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -21,17 +21,21 @@ const digitRoll = {
 export function SidebarNotificationBell({
   pluginUpdateCount,
   experienceTipCount = 0,
+  meetingShareCount = 0,
   collapsed = false,
   plugins,
   onShowPluginUpdates,
   onShowExperienceTips,
+  onShowSharedMeetings,
 }: {
   pluginUpdateCount: number;
   experienceTipCount?: number;
+  meetingShareCount?: number;
   collapsed?: boolean;
   plugins?: readonly Pick<SeedInstalledPlugin, 'id' | 'organization' | 'name'>[];
   onShowPluginUpdates: () => void;
   onShowExperienceTips: () => void;
+  onShowSharedMeetings?: () => void;
 }) {
   const { t } = useTranslation();
   const sidebarEntries = useSyncExternalStore(pluginSidebar.subscribe, pluginSidebar.snapshot);
@@ -54,7 +58,7 @@ export function SidebarNotificationBell({
     titleCounts.set(entry.title, (titleCounts.get(entry.title) ?? 0) + 1);
   }
   const pluginNotificationCount = pluginNotifications.reduce((sum, entry) => sum + (entry.badge ?? 0), 0);
-  const count = pluginUpdateCount + experienceTipCount + pluginNotificationCount;
+  const count = pluginUpdateCount + experienceTipCount + meetingShareCount + pluginNotificationCount;
   const label = count > 0 ? t('nav.notificationsCount', { count }) : t('nav.notifications');
   const reducedMotion = useReducedMotion();
   const swing = useMotionValue(0);
@@ -237,6 +241,34 @@ export function SidebarNotificationBell({
                       className={`grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[10.5px] font-semibold leading-none ${notificationCountColors}`}
                     >
                       {experienceTipCount > 99 ? '99+' : experienceTipCount}
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                )}
+                {meetingShareCount > 0 && onShowSharedMeetings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onShowSharedMeetings();
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left transition-colors hover:bg-black/[0.04] focus-visible:bg-black/[0.04] focus-visible:outline-none dark:hover:bg-white/[0.08] dark:focus-visible:bg-white/[0.08]"
+                  >
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info">
+                      <Mic size={14} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-medium text-foreground">
+                        {t('notificationCenter.meetingSharesTitle')}
+                      </span>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {t('notificationCenter.meetingSharesDescription', { count: meetingShareCount })}
+                      </span>
+                    </span>
+                    <span
+                      className={`grid h-5 min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[10.5px] font-semibold leading-none ${notificationCountColors}`}
+                    >
+                      {meetingShareCount > 99 ? '99+' : meetingShareCount}
                     </span>
                     <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>

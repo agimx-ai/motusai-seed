@@ -34,7 +34,8 @@ import { LoginPage } from './pages/LoginPage';
 import { HomePage } from './pages/HomePage';
 import { WorkmatePage } from './pages/WorkmatePage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
-import { MeetingPage } from './pages/MeetingPage';
+import { MeetingPage, type InitialSharedMeetingTarget } from './pages/MeetingPage';
+import type { MeetingListTab } from './features/meeting/MeetingHomeBar';
 import { BrowserWorkPage } from './pages/BrowserWorkPage';
 import { WorkbenchHomeSkeleton } from './features/workbench/WorkbenchHomeSkeleton';
 import { PluginToolDisplayNamesProvider } from './features/workbench/ai-elements/tool-presentation';
@@ -121,6 +122,7 @@ export default function App() {
   const [canReturnFromPersonal, setCanReturnFromPersonal] = useState(false);
   const { bindings: shortcutBindings } = useKeyboardShortcuts(snapshot?.platform);
   const [workmateActions, setWorkmateActions] = useState<HTMLDivElement | null>(null);
+  const [meetingActions, setMeetingActions] = useState<HTMLDivElement | null>(null);
   const [browserWorkHeader, setBrowserWorkHeader] = useState<HTMLDivElement | null>(null);
   const [experienceTipsActions, setExperienceTipsActions] = useState<HTMLDivElement | null>(null);
   const [experienceArticle, setExperienceArticle] = useState<{ onBack: () => void }>();
@@ -128,6 +130,12 @@ export default function App() {
     { title: string; onBack: () => void } | undefined
   >(undefined);
   const [meetingInitialId, setMeetingInitialId] = useState<string | undefined>(undefined);
+  const [meetingInitialShared, setMeetingInitialShared] = useState<InitialSharedMeetingTarget | undefined>(undefined);
+  const [meetingInitialTab, setMeetingInitialTab] = useState<MeetingListTab | undefined>(undefined);
+  const [cloudMeetingNotifications, setCloudMeetingNotifications] = useState<{
+    unreadCount: number;
+    firstUnreadMeetingId: string | null;
+  }>({ unreadCount: 0, firstUnreadMeetingId: null });
   const [workmateHeader, setWorkmateHeader] = useState<
     { title: string; scope?: 'internal' | 'cross_org' } | undefined
   >(undefined);
@@ -367,6 +375,60 @@ export default function App() {
     workbenchSidebar.dispatchAction({ type: 'select', appId: res.appId });
     return true;
   }), []);
+  useEffect(() => pluginSidebar.onOpenMeeting(async (meetingId) => {
+    if (!meetingEnabled) return false;
+    setMeetingInitialId(undefined);
+    setMeetingInitialShared({ provider: 'edge', remoteId: meetingId });
+    dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+    return true;
+  }), [meetingEnabled]);
+  useEffect(() => {
+    const onOpenSharedMeeting = (event: Event) => {
+      if (!meetingEnabled) return;
+      const detail = (event as CustomEvent<{ provider?: 'edge' | 'cloud'; meetingId?: string }>).detail;
+      const meetingId = typeof detail?.meetingId === 'string' ? detail.meetingId.trim() : '';
+      if (!meetingId) return;
+      const provider = detail?.provider === 'cloud' ? 'cloud' : 'edge';
+      setMeetingInitialId(undefined);
+      setMeetingInitialShared({ provider, remoteId: meetingId });
+      dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+    };
+    window.addEventListener('seed:open-shared-meeting', onOpenSharedMeeting);
+    return () => window.removeEventListener('seed:open-shared-meeting', onOpenSharedMeeting);
+  }, [meetingEnabled]);
+
+  const refreshCloudMeetingNotifications = useCallback(async () => {
+    if (!snapshot?.user || !meetingEnabled || !window.motusSeed?.meetingCloud) {
+      setCloudMeetingNotifications({ unreadCount: 0, firstUnreadMeetingId: null });
+      return;
+    }
+    try {
+      const res = await window.motusSeed.meetingCloud<{
+        items?: Array<{ id: string; meeting_id: string; read_at: string | null }>;
+        unread_count?: number;
+      }>({ type: 'notifications.list', limit: 20 });
+      const unreadItems = (Array.isArray(res?.items) ? res.items : []).filter((item) => !item.read_at);
+      setCloudMeetingNotifications({
+        unreadCount: Number(res?.unread_count ?? unreadItems.length),
+        firstUnreadMeetingId: unreadItems.length === 1 ? unreadItems[0]!.meeting_id : null,
+      });
+    } catch {
+      // Ignore offline/network errors
+    }
+  }, [meetingEnabled, snapshot?.user?.id]);
+
+  useEffect(() => {
+    void refreshCloudMeetingNotifications();
+  }, [refreshCloudMeetingNotifications]);
+
+  useEffect(() => {
+    if (!window.motusSeed || !snapshot?.user || !meetingEnabled) return;
+    return window.motusSeed.subscribe((event) => {
+      if (event.type === 'meeting.shared.changed') {
+        void refreshCloudMeetingNotifications();
+      }
+    });
+  }, [meetingEnabled, refreshCloudMeetingNotifications, snapshot?.user?.id]);
   useEffect(() => pluginSidebar.onRemove((key) => {
     dispatchHistory({ type: 'remove', matches: (page) => page.view === 'plugin-view' && page.pluginRoute.key === key });
   }), []);
@@ -533,7 +595,13 @@ export default function App() {
       if (!request.pluginId) window.setTimeout(() => pluginSearchRef.current?.focus(), 0);
     } else if (request.destination === 'meeting') {
       if (meetingEnabled) {
-        if (request.meetingId) setMeetingInitialId(request.meetingId);
+        if (request.meetingId && request.provider) {
+          setMeetingInitialId(undefined);
+          setMeetingInitialShared({ provider: request.provider, remoteId: request.meetingId });
+        } else if (request.meetingId) {
+          setMeetingInitialShared(undefined);
+          setMeetingInitialId(request.meetingId);
+        }
         dispatchHistory({ type: 'open', page: { view: 'meeting' } });
       }
     } else if (request.destination === 'workmate') {
@@ -870,6 +938,7 @@ export default function App() {
       onAddCredits={() => void run('open-personal-wallet', (api) => api.openPersonalWallet())}
       homeActionsRef={setHomeActions}
       workmateActionsRef={setWorkmateActions}
+      meetingActionsRef={setMeetingActions}
       browserWorkHeaderRef={setBrowserWorkHeader}
       experienceTipsActionsRef={setExperienceTipsActions}
       experienceArticle={experienceArticle}
@@ -939,10 +1008,25 @@ export default function App() {
           loggingOut={busy === 'logout'}
           pluginUpdateCount={pluginUpdateCount + Number(obsidian.updateAvailable)}
           experienceTipCount={experienceTipCounts ? experienceTipCounts.articles + experienceTipCounts.my_submissions : undefined}
+          meetingShareCount={cloudMeetingNotifications.unreadCount}
           onNavigate={navigate}
           onBackFromSettings={backFromSettings}
           onOpenPlugin={(entry) => pluginSidebar.open(entry.key)}
           onShowPluginUpdates={() => dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } })}
+          onShowSharedMeetings={() => {
+            if (cloudMeetingNotifications.firstUnreadMeetingId) {
+              setMeetingInitialId(undefined);
+              setMeetingInitialShared({
+                provider: 'cloud',
+                remoteId: cloudMeetingNotifications.firstUnreadMeetingId,
+              });
+            } else {
+              setMeetingInitialTab('shared');
+            }
+            dispatchHistory({ type: 'open', page: { view: 'meeting' } });
+            setCloudMeetingNotifications({ unreadCount: 0, firstUnreadMeetingId: null });
+            void window.motusSeed?.meetingCloud?.({ type: 'notifications.mark_read' }).catch(() => undefined);
+          }}
           activeOrganization={activeOrganization}
           organizations={isPlatformStaff ? snapshot.catalogOrganizations : undefined}
           switchingOrganization={switchingOrganization}
@@ -1144,9 +1228,14 @@ export default function App() {
             {view === 'meeting' && meetingEnabled && (
               <main className="relative z-10 flex flex-1 min-h-0 min-w-0 overflow-hidden bg-[var(--seed-canvas-bg)]">
                 <MeetingPage
+                  actionsContainer={meetingActions}
                   onHeaderChange={setMeetingHeader}
                   initialMeetingId={meetingInitialId}
                   onClearInitialMeetingId={() => setMeetingInitialId(undefined)}
+                  initialSharedMeeting={meetingInitialShared}
+                  onClearInitialSharedMeeting={() => setMeetingInitialShared(undefined)}
+                  initialTab={meetingInitialTab}
+                  onClearInitialTab={() => setMeetingInitialTab(undefined)}
                   onOpenPlugin={(pluginId) =>
                     dispatchHistory({
                       type: 'open',

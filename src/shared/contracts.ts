@@ -173,7 +173,7 @@ export type AuthStatus = 'signed_out' | 'authorizing' | 'signed_in' | 'error';
 export type SeedAppNavigationTarget =
   | SeedNavigationTarget
   | { destination: 'home'; signalId?: string }
-  | { destination: 'meeting'; meetingId?: string }
+  | { destination: 'meeting'; meetingId?: string; provider?: 'edge' | 'cloud' }
   | { destination: 'workmate'; roomId?: string }
   | { destination: 'browser-work'; tabId?: string }
   | { destination: 'experience-tips'; tipId: string }
@@ -1083,6 +1083,7 @@ export type SeedApi = {
   meetingDeleteOwnVoiceprint(): Promise<MeetingVoiceprintState>;
   meetingSetOverlayMode(mode: MeetingOverlayMode): Promise<MeetingOverlayState>;
   meetingShowMainWindow(): Promise<void>;
+  meetingCloud<T = unknown>(operation: import('./meeting').MeetingCloudOperation): Promise<T>;
   homeBriefing(options?: { forceRefresh?: boolean }): Promise<import('./home-contracts').HomeBriefingSnapshot>;
   homeSignalAction(input: import('./home-contracts').HomeSignalActionInput): Promise<{ ok: boolean }>;
   homeRecordEvent(input: import('./home-contracts').HomeBehaviorEventInput): Promise<{ ok: boolean }>;
@@ -1575,6 +1576,7 @@ export const ipcChannels = {
   meetingDeleteOwnVoiceprint: 'seed:meeting:delete-own-voiceprint',
   meetingSetOverlayMode: 'seed:meeting:set-overlay-mode',
   meetingShowMainWindow: 'seed:meeting:show-main-window',
+  meetingCloud: 'seed:meeting:cloud',
   homeBriefing: 'seed:home:briefing',
   homeSignalAction: 'seed:home:signal-action',
   homeRecordEvent: 'seed:home:record-event',

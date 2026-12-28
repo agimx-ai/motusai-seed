@@ -1297,6 +1297,7 @@ export class SeedPluginHost {
   invokeConsumedByPackage(packageId: string, invocation: SeedPluginCapabilityInvocation, _chain: string[], scopeId?: string) {
     const isBuiltinWorkbench = packageId === 'builtin.workbench' || packageId.startsWith('workbench:');
     const isBuiltinExperienceTips = packageId === 'builtin.experience-tips';
+    const isBuiltinMeeting = packageId === 'builtin.meeting';
     const plugin: SeedPluginRuntimeDefinition | undefined =
       packageId === BUILTIN_AGENT_STORAGE_ID
         ? {
@@ -1352,6 +1353,33 @@ export class SeedPluginHost {
               ],
               capabilities: [],
             }
+          : isBuiltinMeeting
+            ? {
+                api_version: 2,
+                has_service: true,
+                resources: [],
+                sdk_manifest: {
+                  id: 'builtin.meeting',
+                  name: 'MotusAI Meeting',
+                  version: '1.0.0',
+                  minAppVersion: '0.0.0',
+                  description: 'Built-in Meeting org-provider bridge',
+                  author: 'MotusAI',
+                },
+                package_id: 'builtin.meeting',
+                version: '1.0.0',
+                publisher_type: 'official',
+                runtime_kind: 'native-host',
+                root_path: '',
+                entry_path: '',
+                sidecars: [],
+                permissions: [],
+                consumes: [
+                  { match: { method_annotation: 'meeting.org_provider', equals: true } },
+                  { capability: 'workbench_cloud', methods: ['get_org_directory'] },
+                ],
+                capabilities: [],
+              }
           : isBuiltinWorkbench
           ? {
               api_version: 2,

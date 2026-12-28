@@ -2,6 +2,7 @@ import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import {
   AlertCircle,
+  BookmarkPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -101,6 +102,9 @@ function buildCopyText(detail: MeetingDetail): string {
 type MeetingSummaryPaneProps = {
   detail: MeetingDetail;
   summarizing: boolean;
+  readOnly?: boolean;
+  onSaveToLocal?: () => void;
+  savingToLocal?: boolean;
   exporters: MeetingExporterTarget[];
   exportingTargetKey: string | null;
   preferredExportTarget: string;
@@ -117,6 +121,9 @@ type MeetingSummaryPaneProps = {
 export function MeetingSummaryPane({
   detail,
   summarizing,
+  readOnly = false,
+  onSaveToLocal,
+  savingToLocal = false,
   exporters,
   exportingTargetKey,
   preferredExportTarget,
@@ -192,7 +199,7 @@ export function MeetingSummaryPane({
   const exportRecordByKey = new Map(meeting.exports.map((item) => [item.target_key, item]));
 
   const toggleActionDone = (idx: number) => {
-    if (!meeting.summary) return;
+    if (readOnly || !meeting.summary) return;
     const nextSummary: MeetingSummary = {
       ...meeting.summary,
       action_items: meeting.summary.action_items.map((item, i) =>
@@ -243,26 +250,28 @@ export function MeetingSummaryPane({
             </div>
           )}
 
-          <Tooltip
-            content={meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}
-            side="bottom"
-          >
-            <span className="inline-flex">
-              <button
-                type="button"
-                disabled={summarizing || meeting.status === 'stopping'}
-                onClick={onGenerateSummary}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.1] dark:bg-zinc-900"
-              >
-                {summarizing || meeting.status === 'stopping' ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <RefreshCw size={13} />
-                )}
-                <span>{meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}</span>
-              </button>
-            </span>
-          </Tooltip>
+          {!readOnly && (
+            <Tooltip
+              content={meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}
+              side="bottom"
+            >
+              <span className="inline-flex">
+                <button
+                  type="button"
+                  disabled={summarizing || meeting.status === 'stopping'}
+                  onClick={onGenerateSummary}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-black/[0.08] bg-white px-2.5 text-[12px] font-medium text-foreground/80 transition-colors hover:bg-black/[0.03] disabled:opacity-50 dark:border-white/[0.1] dark:bg-zinc-900"
+                >
+                  {summarizing || meeting.status === 'stopping' ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <RefreshCw size={13} />
+                  )}
+                  <span>{meeting.summary ? t('meeting.summary.regenerate') : t('meeting.summary.generateNow')}</span>
+                </button>
+              </span>
+            </Tooltip>
+          )}
         </div>
       </div>
 
@@ -322,13 +331,14 @@ export function MeetingSummaryPane({
                     {meeting.summary.action_items.map((item, idx) => (
                       <label
                         key={idx}
-                        className="flex cursor-pointer items-start gap-2.5 text-[13px] text-foreground/85"
+                        className={`flex items-start gap-2.5 text-[13px] text-foreground/85 ${readOnly ? '' : 'cursor-pointer'}`}
                       >
                         <input
                           type="checkbox"
+                          disabled={readOnly}
                           checked={Boolean(item.done)}
                           onChange={() => toggleActionDone(idx)}
-                          className="mt-1 h-4 w-4 accent-teal-600"
+                          className="mt-1 h-4 w-4 accent-teal-600 disabled:cursor-default"
                         />
                         <span className={item.done ? 'line-through text-foreground/45' : ''}>
                           {item.text}
@@ -374,12 +384,13 @@ export function MeetingSummaryPane({
                     {t('meeting.summary.actionItems')}
                   </h3>
                   {meeting.summary.action_items.map((item, idx) => (
-                    <label key={idx} className="flex cursor-pointer items-start gap-2 text-[13px]">
+                    <label key={idx} className={`flex items-start gap-2 text-[13px] ${readOnly ? '' : 'cursor-pointer'}`}>
                       <input
                         type="checkbox"
+                        disabled={readOnly}
                         checked={Boolean(item.done)}
                         onChange={() => toggleActionDone(idx)}
-                        className="mt-1 h-4 w-4 accent-blue-600"
+                        className="mt-1 h-4 w-4 accent-blue-600 disabled:cursor-default"
                       />
                       <span className={item.done ? 'line-through text-foreground/45' : ''}>
                         {item.text}
@@ -503,7 +514,19 @@ export function MeetingSummaryPane({
             <span>{copied ? t('meeting.export.copied') : t('meeting.export.copy')}</span>
           </button>
 
-          {(() => {
+          {readOnly ? (
+            onSaveToLocal ? (
+              <button
+                type="button"
+                disabled={savingToLocal}
+                onClick={onSaveToLocal}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-60"
+              >
+                {savingToLocal ? <Loader2 size={13} className="animate-spin" /> : <BookmarkPlus size={13} />}
+                <span>{t('meeting.share.saveToLocal')}</span>
+              </button>
+            ) : null
+          ) : (() => {
             const activeTarget = resolveActiveExportTarget(meeting.exports, exporters, preferredExportTarget);
             const selectedExporter =
               activeTarget === 'markdown'

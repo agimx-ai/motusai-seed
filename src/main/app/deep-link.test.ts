@@ -54,9 +54,21 @@ describe('Seed deep links', () => {
     expect(parseSeedDeepLink('motusai-seed://open/experience-tips?tipId=invalid')).toBeNull()
   })
 
-  it('opens built-in meeting workspace in ready state only', () => {
+  it('opens built-in meeting workspace in ready state or targets a shared/local meeting', () => {
     expect(parseSeedDeepLink('motusai-seed://open/meeting')).toEqual({ destination: 'meeting' })
     expect(parseSeedDeepLink('motusai-seed://open/meeting?autoStart=1')).toBeNull()
+    expect(parseSeedDeepLink('motusai-seed://open/meeting?provider=edge&meetingId=mtg-123')).toEqual({
+      destination: 'meeting',
+      provider: 'edge',
+      meetingId: 'mtg-123',
+    })
+    expect(parseSeedDeepLink('motusai-seed://open/meeting?provider=cloud&meetingId=abc_01')).toEqual({
+      destination: 'meeting',
+      provider: 'cloud',
+      meetingId: 'abc_01',
+    })
+    expect(parseSeedDeepLink('motusai-seed://open/meeting?provider=unknown&meetingId=mtg-1')).toBeNull()
+    expect(parseSeedDeepLink('motusai-seed://open/meeting?provider=edge')).toBeNull()
   })
 })
 

@@ -720,6 +720,114 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.meetingSetOverlayMode(z.enum(['pill', 'ball']).parse(mode)),
   );
   handle(ipcChannels.meetingShowMainWindow, () => runtime.meetingShowMainWindow());
+  handle(ipcChannels.meetingCloud, (_event, operation) => {
+    const providerEnum = z.enum(['edge', 'cloud']);
+    const contentScopeEnum = z.enum(['summary_only', 'summary_and_transcript']);
+    const idStr = z.string().min(1).max(160);
+    const parsed = z
+      .discriminatedUnion('type', [
+        z.object({ type: z.literal('status'), localMeetingId: idStr.optional() }).strict(),
+        z
+          .object({
+            type: z.literal('publish'),
+            localMeetingId: idStr,
+            contentScope: contentScopeEnum,
+            recreate: z.boolean().optional(),
+          })
+          .strict(),
+        z.object({ type: z.literal('unpublish'), localMeetingId: idStr }).strict(),
+        z.object({ type: z.literal('unbind'), localMeetingId: idStr }).strict(),
+        z
+          .object({
+            type: z.literal('directory'),
+            provider: providerEnum.optional(),
+            providerPluginId: z.string().max(160).nullable().optional(),
+          })
+          .strict(),
+        z.object({ type: z.literal('shares.list'), localMeetingId: idStr }).strict(),
+        z
+          .object({
+            type: z.literal('shares.sync'),
+            localMeetingId: idStr,
+            targets: z
+              .array(
+                z
+                  .object({
+                    target_type: z.enum(['user', 'department', 'org']),
+                    target_value: z.string().min(1).max(160),
+                  })
+                  .strict(),
+              )
+              .max(500),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('shares.delete'),
+            localMeetingId: idStr,
+            shareId: idStr,
+          })
+          .strict(),
+        z.object({ type: z.literal('views.list'), localMeetingId: idStr }).strict(),
+        z.object({ type: z.literal('snapshots.list'), localMeetingId: idStr }).strict(),
+        z
+          .object({
+            type: z.literal('snapshots.set_enabled'),
+            localMeetingId: idStr,
+            enabled: z.boolean(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('snapshots.create'),
+            localMeetingId: idStr,
+            accessMode: z.enum(['public', 'passcode']),
+            passcode: z.string().max(32).optional(),
+            expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
+            contentScope: contentScopeEnum.optional(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('snapshots.revoke'),
+            localMeetingId: idStr,
+            snapshotId: idStr,
+          })
+          .strict(),
+        z.object({ type: z.literal('shared.list') }).strict(),
+        z
+          .object({
+            type: z.literal('shared.get'),
+            provider: providerEnum,
+            remoteId: idStr,
+            providerPluginId: z.string().max(160).nullable().optional(),
+            recordView: z.boolean().optional(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('shared.save_local'),
+            provider: providerEnum,
+            remoteId: idStr,
+            providerPluginId: z.string().max(160).nullable().optional(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('notifications.list'),
+            limit: z.number().int().min(1).max(100).optional(),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('notifications.mark_read'),
+            id: idStr.optional(),
+          })
+          .strict(),
+      ])
+      .parse(operation);
+    return runtime.meetingCloud(parsed);
+  });
   handle(ipcChannels.homeBriefing, (_event, options) => {
     const parsed = z
       .object({

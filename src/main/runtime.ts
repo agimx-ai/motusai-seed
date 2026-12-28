@@ -162,6 +162,7 @@ import type {
   MeetingExportPayload,
   MeetingExportResult,
   MeetingExporterTarget,
+  MeetingCloudOperation,
   MeetingLanguage,
   MeetingLiveSnapshot,
   MeetingOverlayMode,
@@ -174,6 +175,7 @@ import type {
   MeetingTranslationLanguage,
   MeetingVoiceprintState,
 } from '../shared/meeting';
+import { MeetingCloudService, type MeetingEdgeProviderRef } from './meeting/meeting-cloud';
 import { MeetingManager, type MeetingLifecycleEventData } from './meeting/meeting-manager';
 import { ConnectorManager } from './system/connector-manager';
 import { AgentRuntimeManager } from './system/agent-runtime-manager';
@@ -469,6 +471,7 @@ export class SeedRuntime {
   private readonly workbenchLocalFiles = new WorkbenchLocalFileReader();
   private readonly workbenchExporter = new WorkbenchExportRunner();
   private readonly meetingManager: MeetingManager;
+  private readonly meetingCloudService: MeetingCloudService;
   private readonly workmateManager: WorkmateManager;
   private readonly browserWorkspace: BrowserWorkspaceManager;
   private activeBrowserWorkRunId: string | null = null;
@@ -1108,6 +1111,7 @@ export class SeedRuntime {
           packageId === BUILTIN_AGENT_STORAGE_ID ||
           packageId === 'builtin.workbench' ||
           packageId === 'builtin.experience-tips' ||
+          packageId === 'builtin.meeting' ||
           packageId.startsWith('workbench:');
         const plugin = this.runtimePlugins.find(
           (candidate) => candidate.package_id === packageId && candidate.version === pluginVersion,
@@ -1724,6 +1728,37 @@ export class SeedRuntime {
       },
     });
     this.builtinCapabilities.setRecordingBridge(this.meetingManager);
+    this.meetingCloudService = new MeetingCloudService({
+      meetingStore: this.meetingManager.meetingStore,
+      seedCloudUrl: this.seedCloudUrl,
+      getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
+      getCurrentUser: () =>
+        this.user ? { id: this.user.id, displayName: this.user.displayName || this.user.username || 'User' } : null,
+      getActiveOrganization: () => {
+        const orgId = this.activeWorkbenchScopeId();
+        if (!orgId) return null;
+        const catalogOrg = this.debugCatalogOrganizations?.find((item) => item.id === orgId);
+        if (catalogOrg) return { id: catalogOrg.id, name: catalogOrg.name };
+        const installedOrg = this.installedPlugins?.find((item) => item.organization?.id === orgId)?.organization;
+        if (installedOrg) return { id: installedOrg.id, name: installedOrg.name };
+        return { id: orgId, name: orgId };
+      },
+      findEdgeMeetingProvider: (preferredPluginId) => this.findMeetingEdgeProvider(preferredPluginId),
+      findEdgeDirectoryProvider: (preferredPluginId) => this.findMeetingEdgeDirectoryProvider(preferredPluginId),
+      invokeEdgeProvider: (provider, args) =>
+        this.connector.invokePluginCapability(
+          'builtin.meeting',
+          {
+            provider_plugin_id: provider.provider_plugin_id,
+            capability: provider.capability,
+            method: provider.method,
+            arguments: args,
+            request_id: randomUUID(),
+          },
+          ['builtin.meeting'],
+        ),
+      emitEvent: (event) => this.emit(event),
+    });
     this.browserWorkspace = new BrowserWorkspaceManager(
       this.window,
       (hashRoute) =>
@@ -2230,6 +2265,9 @@ export class SeedRuntime {
       if (type === null || type === 'workmate.changed') {
         this.emit({ type: 'workmate.changed' });
         void this.refreshWorkmateNotifications();
+      }
+      if (type === null || type === 'meeting.share.changed') {
+        this.emit({ type: 'meeting.shared.changed' });
       }
     });
   }
@@ -4431,6 +4469,14 @@ export class SeedRuntime {
     if (providesOrgModels) {
       void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
       this.emit?.({ type: 'org.models.changed' });
+    }
+    const providesOrgMeetings = capabilities.some(
+      (cap) =>
+        cap.exposure !== 'local' &&
+        cap.methods.some((method) => method.annotations?.['meeting.org_provider'] === true),
+    );
+    if (providesOrgMeetings) {
+      this.emit?.({ type: 'meeting.shared.changed' });
     }
   }
 
@@ -10863,6 +10909,80 @@ export class SeedRuntime {
 
   meetingSummarize(id: string): Promise<MeetingDetail | null> {
     return this.meetingManager.summarize(id);
+  }
+
+  meetingCloud(operation: MeetingCloudOperation): Promise<unknown> {
+    return this.meetingCloudService.execute(operation);
+  }
+
+  private findMeetingEdgeProvider(preferredPluginId?: string | null): MeetingEdgeProviderRef | null {
+    const scopeOrgId = typeof this.activeWorkbenchScopeId === 'function' ? this.activeWorkbenchScopeId() : null;
+    const locale = resolveSeedLocale(this.store.languagePreference());
+    const candidates: MeetingEdgeProviderRef[] = [];
+    for (const plugin of this.runtimePlugins ?? []) {
+      if (!this.pluginIsAuthorized(plugin.package_id)) continue;
+      if (isBuiltinCapabilityPlugin(plugin.package_id)) continue;
+      const managed = this.pluginManagedEntitlements?.get(plugin.package_id);
+      const installed = this.installedPlugins?.find((item) => item.id === plugin.package_id);
+      const pluginOrgId =
+        managed?.organizationId ??
+        installed?.organization?.id ??
+        parseOrgPluginInstanceId(plugin.package_id)?.organizationId ??
+        null;
+      const pluginOrgName = managed?.organizationName ?? installed?.organization?.name ?? null;
+      if (!preferredPluginId && scopeOrgId && pluginOrgId !== scopeOrgId) continue;
+      for (const capability of this.pluginCapabilityCatalog.capabilities(plugin)) {
+        if (capability.exposure === 'local') continue;
+        for (const method of capability.methods) {
+          if (method.annotations?.['meeting.org_provider'] === true) {
+            const rawName = plugin.name ?? plugin.sdk_manifest?.name;
+            const displayName =
+              typeof rawName === 'string'
+                ? rawName.trim() || plugin.package_id
+                : resolveSeedLocalizedText(rawName, locale, plugin.package_id) || plugin.package_id;
+            candidates.push({
+              provider_plugin_id: plugin.package_id,
+              capability: capability.id,
+              method: method.name,
+              display_name: displayName,
+              organization_id: pluginOrgId,
+              organization_name: pluginOrgName,
+            });
+          }
+        }
+      }
+    }
+    if (preferredPluginId) {
+      const exact = candidates.find((item) => item.provider_plugin_id === preferredPluginId);
+      if (exact) return exact;
+    }
+    return candidates[0] ?? null;
+  }
+
+  private findMeetingEdgeDirectoryProvider(preferredPluginId?: string | null): {
+    provider_plugin_id: string;
+    capability: string;
+    method: string;
+  } | null {
+    const plugins =
+      typeof this.findEnterpriseConnectorPlugins === 'function'
+        ? this.findEnterpriseConnectorPlugins('workbench_cloud')
+        : [];
+    const matching = plugins.filter((plugin) =>
+      this.pluginCapabilityCatalog
+        ?.capabilities(plugin)
+        .find((item) => item.id === 'workbench_cloud')
+        ?.methods.some((method) => method.name === 'get_org_directory'),
+    );
+    const chosen =
+      (preferredPluginId ? matching.find((p) => p.package_id === preferredPluginId) : undefined) ??
+      matching[0];
+    if (!chosen) return null;
+    return {
+      provider_plugin_id: chosen.package_id,
+      capability: 'workbench_cloud',
+      method: 'get_org_directory',
+    };
   }
 
   private listMeetingExporters(): MeetingExporterTarget[] {

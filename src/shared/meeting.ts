@@ -107,6 +107,200 @@ export type MeetingExportResult = {
   message?: string;
 };
 
+export type MeetingCloudProvider = 'edge' | 'cloud';
+export type MeetingContentScope = 'summary_only' | 'summary_and_transcript';
+export type MeetingShareTargetType = 'user' | 'department' | 'org';
+export type MeetingSnapshotAccessMode = 'public' | 'passcode';
+
+export type MeetingCloudBinding = {
+  provider: MeetingCloudProvider;
+  provider_plugin_id?: string | null;
+  remote_id: string;
+  content_scope: MeetingContentScope;
+  content_version: number;
+  content_hash: string;
+  web_url?: string | null;
+  published_at: string;
+  is_actively_shared?: boolean;
+};
+
+export type MeetingCloudStatus = {
+  available: boolean;
+  provider: MeetingCloudProvider | null;
+  providerPluginId?: string | null;
+  providerName?: string | null;
+  connected: boolean;
+  edgeUnsupported?: boolean;
+  probeError?: string | null;
+  hasOrg: boolean;
+  organizationName?: string | null;
+  webOrigin?: string | null;
+  remoteMissing?: boolean;
+  hasLocalChanges?: boolean;
+  remoteVersion?: number | null;
+  viewerCount?: number;
+  shareCount?: number;
+  activeSnapshotCount?: number;
+  webUrl?: string | null;
+};
+
+export type SharedMeetingSummary = {
+  id: string;
+  provider: MeetingCloudProvider;
+  provider_plugin_id?: string | null;
+  local_meeting_id: string;
+  title: string;
+  source: string;
+  duration_ms: number;
+  content_scope: MeetingContentScope;
+  content_version: number;
+  content_hash: string;
+  owner_user_id: string;
+  owner_display_name: string;
+  owner_username: string;
+  role: 'owner' | 'shared';
+  share_count: number;
+  viewer_count: number;
+  web_snapshots_enabled: boolean;
+  web_url?: string | null;
+  meeting_created_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SharedMeetingDetail = SharedMeetingSummary & {
+  summary: MeetingSummary | null;
+  segments: MeetingSegment[];
+  markdown: string;
+};
+
+export type MeetingShareRule = {
+  id: string;
+  target_type: MeetingShareTargetType;
+  target_value: string;
+  target_display_name?: string;
+  target_username?: string;
+  target_department?: string;
+  created_at?: string;
+};
+
+export type MeetingViewerRecord = {
+  user_id: string;
+  username: string;
+  display_name: string;
+  department: string;
+  view_count: number;
+  first_viewed_at: string;
+  last_viewed_at: string;
+};
+
+export type MeetingViewStats = {
+  viewer_count: number;
+  view_count: number;
+  viewers: MeetingViewerRecord[];
+};
+
+export type MeetingWebSnapshot = {
+  id: string;
+  meeting_id: string;
+  title: string;
+  content_scope: MeetingContentScope;
+  size_bytes: number;
+  access_mode: MeetingSnapshotAccessMode;
+  passcode: string | null;
+  expires_at: string | null;
+  expired: boolean;
+  view_count: number;
+  created_at: string;
+  share_path: string;
+  share_url?: string | null;
+};
+
+export type CloudMeetingNotification = {
+  id: string;
+  meeting_id: string;
+  kind: 'meeting_shared';
+  title: string;
+  body: string;
+  actor_display_name: string;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type MeetingOrgDirectoryMember = {
+  id: string;
+  username: string;
+  display_name: string;
+  department: string;
+  role: string;
+  is_self?: boolean;
+};
+
+export type MeetingOrgDirectory = {
+  organization_name: string;
+  current_user_id: string;
+  departments: Array<{
+    id?: string;
+    name: string;
+    full_path?: string;
+    parent_id?: string | null;
+    member_count?: number;
+    members: MeetingOrgDirectoryMember[];
+  }>;
+  unassigned_members: MeetingOrgDirectoryMember[];
+};
+
+export type MeetingCloudOperation =
+  | { type: 'status'; localMeetingId?: string }
+  | {
+      type: 'publish';
+      localMeetingId: string;
+      contentScope: MeetingContentScope;
+      recreate?: boolean;
+    }
+  | { type: 'unpublish'; localMeetingId: string }
+  | { type: 'unbind'; localMeetingId: string }
+  | {
+      type: 'directory';
+      provider?: MeetingCloudProvider;
+      providerPluginId?: string | null;
+    }
+  | { type: 'shares.list'; localMeetingId: string }
+  | {
+      type: 'shares.sync';
+      localMeetingId: string;
+      targets: Array<{ target_type: MeetingShareTargetType; target_value: string }>;
+    }
+  | { type: 'shares.delete'; localMeetingId: string; shareId: string }
+  | { type: 'views.list'; localMeetingId: string }
+  | { type: 'snapshots.list'; localMeetingId: string }
+  | { type: 'snapshots.set_enabled'; localMeetingId: string; enabled: boolean }
+  | {
+      type: 'snapshots.create';
+      localMeetingId: string;
+      accessMode: MeetingSnapshotAccessMode;
+      passcode?: string;
+      expiresInDays?: number | null;
+      contentScope?: MeetingContentScope;
+    }
+  | { type: 'snapshots.revoke'; localMeetingId: string; snapshotId: string }
+  | { type: 'shared.list' }
+  | {
+      type: 'shared.get';
+      provider: MeetingCloudProvider;
+      remoteId: string;
+      providerPluginId?: string | null;
+      recordView?: boolean;
+    }
+  | {
+      type: 'shared.save_local';
+      provider: MeetingCloudProvider;
+      remoteId: string;
+      providerPluginId?: string | null;
+    }
+  | { type: 'notifications.list'; limit?: number }
+  | { type: 'notifications.mark_read'; id?: string };
+
 export type MeetingRecord = {
   id: string;
   title: string;
@@ -120,6 +314,7 @@ export type MeetingRecord = {
   duration_ms: number;
   summary: MeetingSummary | null;
   exports: MeetingExportRecord[];
+  cloud?: MeetingCloudBinding | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -209,4 +404,5 @@ export type MeetingEvent =
   | { type: 'meeting.live'; snapshot: MeetingLiveSnapshot }
   | { type: 'meeting.audio_level'; meetingId: string; level: number }
   | { type: 'meeting.list.changed' }
+  | { type: 'meeting.shared.changed' }
   | { type: 'meeting.overlay'; overlay: MeetingOverlayState };

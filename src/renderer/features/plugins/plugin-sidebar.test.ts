@@ -193,4 +193,19 @@ describe('plugin sidebar ownership and routing', () => {
     owner.dispose();
     await expect(owner.openWorkbench('wb-123')).rejects.toThrow('no longer active');
   });
+
+  it('validates and dispatches openMeeting requests only when a listener is registered', async () => {
+    const registry = new PluginSidebarRegistry();
+    const owner = registry.attach('com.example.notify');
+    expect(await owner.openMeeting('mtg-123')).toBe(false);
+    await expect(owner.openMeeting('bad id with spaces')).rejects.toThrow('Invalid meeting identifier.');
+
+    const listener = vi.fn(async () => true);
+    const off = registry.onOpenMeeting(listener);
+    expect(await owner.openMeeting('  mtg_share-01  ')).toBe(true);
+    expect(listener).toHaveBeenCalledExactlyOnceWith('mtg_share-01');
+    off();
+    owner.dispose();
+    await expect(owner.openMeeting('mtg-123')).rejects.toThrow('no longer active');
+  });
 });

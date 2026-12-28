@@ -1,6 +1,6 @@
 import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Check, CheckCircle2, ExternalLink, FileAudio, Mic, Trash2 } from 'lucide-react';
+import { Check, CheckCircle2, Cloud, ExternalLink, FileAudio, Mic, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MeetingRecord } from '../../../shared/meeting';
@@ -344,6 +344,14 @@ export function MeetingHistoryList({
                                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
                                     {t(`meeting.status.${item.status}`)}
                                   </span>
+                                )}
+                                {!isLive && item.cloud?.is_actively_shared && (
+                                  <Tooltip content={t('meeting.share.publishedBadgeTooltip')}>
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#007aff]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
+                                      <Cloud size={10} />
+                                      <span>{t('meeting.share.publishedShort')}</span>
+                                    </span>
+                                  </Tooltip>
                                 )}
                               </div>
                               {item.summary?.overview && (

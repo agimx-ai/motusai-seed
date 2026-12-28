@@ -95,6 +95,8 @@ export class PluginViewController {
         openSettings: (params) => this.visible && !!this.tabs.length && this.sidebar?.openSettings(params) === true,
         openWorkbench: (workbenchId) =>
           this.visible && this.sidebar ? this.sidebar.openWorkbench(workbenchId) : Promise.resolve(false),
+        openMeeting: (meetingId) =>
+          this.visible && this.sidebar ? this.sidebar.openMeeting(meetingId) : Promise.resolve(false),
       },
       ...appearance,
       managedConfig: appearance.managedConfig ?? null,

@@ -1,49 +1,99 @@
 import { toast } from '@motus-ai/seed-sdk';
-import { useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { Button, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
+import { Cloud, CloudUpload, Loader2, Users } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { SeedEvent } from '../../shared/contracts';
 import type {
+  MeetingCloudProvider,
+  MeetingCloudStatus,
   MeetingDetail,
   MeetingLanguage,
   MeetingLiveSnapshot,
   MeetingRecord,
+  SharedMeetingDetail,
+  SharedMeetingSummary,
 } from '../../shared/meeting';
+import type { LiquidGlassAnchor } from '../components/LiquidGlass';
+import { MeetingCloudModal } from '../features/meeting/MeetingCloudModal';
 import { MeetingHistoryList } from '../features/meeting/MeetingHistoryList';
-import { MeetingHomeBar } from '../features/meeting/MeetingHomeBar';
-import { MeetingSummaryPane } from '../features/meeting/MeetingSummaryPane';
+import { MeetingHomeBar, type MeetingListTab } from '../features/meeting/MeetingHomeBar';
 import { MeetingRecorderPane } from '../features/meeting/MeetingRecorderPane';
+import { MeetingSummaryPane } from '../features/meeting/MeetingSummaryPane';
+import { SharedMeetingList } from '../features/meeting/SharedMeetingList';
+import { SharedMeetingViewer } from '../features/meeting/SharedMeetingViewer';
 import { userFacingErrorMessage } from '../lib/errors';
 
+export type InitialSharedMeetingTarget = {
+  provider: MeetingCloudProvider;
+  remoteId: string;
+  providerPluginId?: string | null;
+};
+
 type MeetingPageProps = {
+  actionsContainer?: HTMLDivElement | null;
   onHeaderChange?: (header: { title: string; onBack: () => void } | undefined) => void;
   onOpenPlugin?: (pluginId?: string) => void;
   initialMeetingId?: string;
   onClearInitialMeetingId?: () => void;
+  initialSharedMeeting?: InitialSharedMeetingTarget;
+  onClearInitialSharedMeeting?: () => void;
+  initialTab?: MeetingListTab;
+  onClearInitialTab?: () => void;
 };
 
 function computeSummaryWidth(containerWidth: number): number {
   return Math.round(Math.min(560, Math.max(320, containerWidth * 0.46)));
 }
 
+function snapshotAnchor(el: HTMLElement | null | undefined): LiquidGlassAnchor | null {
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  return {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+    element: el,
+  };
+}
+
 export function MeetingPage({
+  actionsContainer = null,
   onHeaderChange,
   onOpenPlugin,
   initialMeetingId,
   onClearInitialMeetingId,
+  initialSharedMeeting,
+  onClearInitialSharedMeeting,
+  initialTab,
+  onClearInitialTab,
 }: MeetingPageProps = {}) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const [liveSnapshot, setLiveSnapshot] = useState<MeetingLiveSnapshot | null>(null);
   const [history, setHistory] = useState<MeetingRecord[]>([]);
+  const [sharedMeetings, setSharedMeetings] = useState<SharedMeetingSummary[]>([]);
+  const [loadingSharedList, setLoadingSharedList] = useState(false);
+  const [listTab, setListTab] = useState<MeetingListTab>('mine');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDetail, setSelectedDetail] = useState<MeetingDetail | null>(null);
+  const [selectedShared, setSelectedShared] = useState<SharedMeetingDetail | null>(null);
+  const [loadingSharedDetail, setLoadingSharedDetail] = useState(false);
+  const [savingSharedToLocal, setSavingSharedToLocal] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportingTargetKey, setExportingTargetKey] = useState<string | null>(null);
   const [summaryWidth, setSummaryWidth] = useState(440);
   const [drawerEntered, setDrawerEntered] = useState(false);
   const [drawerAnimating, setDrawerAnimating] = useState(false);
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [cloudModalAnchor, setCloudModalAnchor] = useState<LiquidGlassAnchor | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<MeetingCloudStatus | null>(null);
+
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const prevDrawerVisibleRef = useRef(false);
   const audioLevelRef = useRef(0);
@@ -61,8 +111,54 @@ export function MeetingPage({
     const api = window.motusSeed;
     if (!api) return;
     const [snap, list] = await Promise.all([api.meetingSnapshot(), api.meetingList(query)]);
+    if (!mountedRef.current) return;
     setLiveSnapshot(snap);
     setHistory(list);
+  }, []);
+
+  const loadSharedList = useCallback(async () => {
+    const api = window.motusSeed;
+    if (!api?.meetingCloud) return;
+    setLoadingSharedList(true);
+    try {
+      const res = await api.meetingCloud<{ items?: SharedMeetingSummary[] }>({
+        type: 'shared.list',
+      });
+      if (mountedRef.current) {
+        setSharedMeetings(Array.isArray(res?.items) ? res.items : []);
+      }
+    } catch {
+      // Ignore offline/disconnected errors when loading shared list
+    } finally {
+      if (mountedRef.current) setLoadingSharedList(false);
+    }
+  }, []);
+
+  const openSharedMeeting = useCallback(async (target: InitialSharedMeetingTarget) => {
+    const api = window.motusSeed;
+    if (!api?.meetingCloud) return;
+    setLoadingSharedDetail(true);
+    setSelectedDetail(null);
+    setCloudModalOpen(false);
+    try {
+      const res = await api.meetingCloud<{ meeting: SharedMeetingDetail }>({
+        type: 'shared.get',
+        provider: target.provider,
+        remoteId: target.remoteId,
+        providerPluginId: target.providerPluginId ?? null,
+        recordView: true,
+      });
+      if (mountedRef.current && res?.meeting) {
+        setSelectedShared(res.meeting);
+        setListTab('shared');
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        toast.error(userFacingErrorMessage(error));
+      }
+    } finally {
+      if (mountedRef.current) setLoadingSharedDetail(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -70,9 +166,20 @@ export function MeetingPage({
   }, [loadSnapshotAndList, searchQuery]);
 
   useEffect(() => {
+    void loadSharedList();
+  }, [loadSharedList]);
+
+  useEffect(() => {
+    if (!initialTab) return;
+    setListTab(initialTab);
+    onClearInitialTab?.();
+  }, [initialTab, onClearInitialTab]);
+
+  useEffect(() => {
     if (!initialMeetingId || !window.motusSeed) return;
     const targetId = initialMeetingId;
     onClearInitialMeetingId?.();
+    setSelectedShared(null);
     void window.motusSeed
       .meetingGet(targetId)
       .then((detail) => {
@@ -84,6 +191,13 @@ export function MeetingPage({
         if (mountedRef.current) toast.error(userFacingErrorMessage(error));
       });
   }, [initialMeetingId, onClearInitialMeetingId]);
+
+  useEffect(() => {
+    if (!initialSharedMeeting) return;
+    const target = initialSharedMeeting;
+    onClearInitialSharedMeeting?.();
+    void openSharedMeeting(target);
+  }, [initialSharedMeeting, onClearInitialSharedMeeting, openSharedMeeting]);
 
   useEffect(() => {
     const api = window.motusSeed;
@@ -118,10 +232,39 @@ export function MeetingPage({
             })
             .catch(() => undefined);
         }
+      } else if (event.type === 'meeting.shared.changed') {
+        void loadSharedList();
       }
     });
     return () => unsubscribe();
-  }, [searchQuery]);
+  }, [loadSharedList, searchQuery]);
+
+  // Keep cloud dirty status synchronized when viewing a published local meeting
+  useEffect(() => {
+    const meeting = selectedDetail?.meeting;
+    if (!meeting?.cloud || !window.motusSeed?.meetingCloud) {
+      setCloudStatus(null);
+      return;
+    }
+    let active = true;
+    void window.motusSeed
+      .meetingCloud<MeetingCloudStatus>({
+        type: 'status',
+        localMeetingId: meeting.id,
+      })
+      .then((res) => {
+        if (active) setCloudStatus(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [
+    selectedDetail?.meeting.id,
+    selectedDetail?.meeting.updated_at,
+    selectedDetail?.meeting.cloud?.remote_id,
+    selectedDetail?.meeting.cloud?.content_hash,
+  ]);
 
   // Load archived audio data URL whenever viewing a post-recording session with preserved audio
   useEffect(() => {
@@ -150,9 +293,36 @@ export function MeetingPage({
   const handleSelectMeeting = async (id: string) => {
     try {
       const detail = await window.motusSeed.meetingGet(id);
+      setSelectedShared(null);
+      setCloudModalOpen(false);
       setSelectedDetail(detail);
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
+    }
+  };
+
+  const handleSaveSharedToLocal = async () => {
+    if (!selectedShared || savingSharedToLocal || !window.motusSeed?.meetingCloud) return;
+    setSavingSharedToLocal(true);
+    try {
+      const saved = await window.motusSeed.meetingCloud<MeetingDetail>({
+        type: 'shared.save_local',
+        provider: selectedShared.provider,
+        remoteId: selectedShared.id,
+        providerPluginId: selectedShared.provider_plugin_id ?? null,
+      });
+      if (mountedRef.current && saved) {
+        toast.success(t('meeting.share.toastSavedToLocal'));
+        setCloudModalOpen(false);
+        setSelectedShared(null);
+        setSelectedDetail(saved);
+        setListTab('mine');
+        await loadSnapshotAndList(searchQuery);
+      }
+    } catch (error) {
+      if (mountedRef.current) toast.error(userFacingErrorMessage(error));
+    } finally {
+      if (mountedRef.current) setSavingSharedToLocal(false);
     }
   };
 
@@ -166,6 +336,7 @@ export function MeetingPage({
     setBusy(true);
     try {
       const detail = await window.motusSeed.meetingStart({ origin: 'desktop' });
+      setSelectedShared(null);
       setSelectedDetail(detail);
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
@@ -178,7 +349,10 @@ export function MeetingPage({
     setBusy(true);
     try {
       const detail = await window.motusSeed.meetingImportAudio(filePath ? { filePath } : {});
-      if (detail) setSelectedDetail(detail);
+      if (detail) {
+        setSelectedShared(null);
+        setSelectedDetail(detail);
+      }
     } catch (error) {
       toast.error(userFacingErrorMessage(error));
     } finally {
@@ -248,12 +422,30 @@ export function MeetingPage({
     if (activeOrSelected) {
       onHeaderChange?.({
         title: activeOrSelected.meeting.title.trim() || t('meeting.untitled'),
-        onBack: () => setSelectedDetail(null),
+        onBack: () => {
+          setCloudModalOpen(false);
+          setSelectedDetail(null);
+        },
+      });
+    } else if (selectedShared) {
+      onHeaderChange?.({
+        title: selectedShared.title.trim() || t('meeting.untitled'),
+        onBack: () => {
+          setCloudModalOpen(false);
+          setSelectedShared(null);
+        },
       });
     } else {
       onHeaderChange?.(undefined);
     }
-  }, [activeOrSelected?.meeting.id, activeOrSelected?.meeting.title, onHeaderChange, t]);
+  }, [
+    activeOrSelected?.meeting.id,
+    activeOrSelected?.meeting.title,
+    selectedShared?.id,
+    selectedShared?.title,
+    onHeaderChange,
+    t,
+  ]);
 
   useEffect(() => () => onHeaderChange?.(undefined), [onHeaderChange]);
 
@@ -282,46 +474,183 @@ export function MeetingPage({
     hasOwnVoiceprint: false,
   };
 
+  // Top-right header share pill (only shows "已分享" when actively shared to colleagues or has live web snapshots)
+  const canShowLocalPublishButton = Boolean(activeOrSelected && !isLiveSession);
+  const isCloudSynced = Boolean(activeOrSelected?.meeting.cloud && !cloudStatus?.remoteMissing);
+  const isPublished = Boolean(
+    isCloudSynced &&
+      (cloudStatus
+        ? (cloudStatus.shareCount ?? 0) > 0 || (cloudStatus.activeSnapshotCount ?? 0) > 0
+        : activeOrSelected?.meeting.cloud?.is_actively_shared),
+  );
+  const hasUpdates = Boolean(isPublished && cloudStatus?.hasLocalChanges);
+  const sharedOwnerName =
+    selectedShared?.owner_display_name?.trim() || selectedShared?.owner_username?.trim();
+
+  const headerPublishPortal =
+    actionsContainer && (canShowLocalPublishButton || selectedShared)
+      ? createPortal(
+          <Tooltip
+            side="bottom"
+            content={
+              selectedShared
+                ? sharedOwnerName
+                  ? t('meeting.share.headerSharedByTooltip', { owner: sharedOwnerName })
+                  : t('meeting.share.headerSharedTooltip')
+                : hasUpdates
+                  ? t('meeting.share.headerPublishUpdateTooltip')
+                  : isPublished
+                    ? t('meeting.share.headerPublishedTooltip')
+                    : t('meeting.share.headerPublishTooltip')
+            }
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={
+                selectedShared
+                  ? t('meeting.share.headerShared')
+                  : hasUpdates
+                    ? t('meeting.share.publishUpdate')
+                    : isPublished
+                      ? t('meeting.share.headerPublished')
+                      : t('meeting.share.headerPublish')
+              }
+              className={
+                hasUpdates
+                  ? 'h-7 gap-1.5 rounded-[8px] border border-[#007aff]/25 bg-[#007aff]/[0.08] px-2.5 text-xs font-medium text-[#007aff] shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-[#007aff]/[0.13] hover:text-[#007aff] dark:border-[#0a84ff]/30 dark:bg-[#0a84ff]/[0.14] dark:text-[#0a84ff] dark:hover:bg-[#0a84ff]/[0.20] dark:hover:text-[#0a84ff]'
+                  : isPublished || selectedShared
+                    ? 'h-7 gap-1.5 rounded-[8px] border border-black/[0.08] bg-white px-2.5 text-xs font-medium text-foreground shadow-[0_1px_2px_rgba(10,10,12,0.04)] hover:bg-white/90 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]'
+                    : 'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground'
+              }
+              onClick={(event) => {
+                setCloudModalAnchor(snapshotAnchor(event.currentTarget));
+                setCloudModalOpen((open) => !open);
+              }}
+            >
+              {hasUpdates ? (
+                <CloudUpload
+                  size={15}
+                  strokeWidth={1.9}
+                  className="text-[#007aff] dark:text-[#0a84ff]"
+                  aria-hidden="true"
+                />
+              ) : selectedShared ? (
+                <Users
+                  size={14}
+                  strokeWidth={1.9}
+                  className="text-[#007aff] dark:text-[#0a84ff]"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Cloud
+                  size={16}
+                  strokeWidth={isPublished ? 1.9 : 1.8}
+                  className={isPublished ? 'text-[#007aff] dark:text-[#0a84ff]' : undefined}
+                  aria-hidden="true"
+                />
+              )}
+              <span>
+                {selectedShared
+                  ? t('meeting.share.headerShared')
+                  : hasUpdates
+                    ? t('meeting.share.publishUpdate')
+                    : isPublished
+                      ? t('meeting.share.headerPublished')
+                      : t('meeting.share.headerPublish')}
+              </span>
+            </Button>
+          </Tooltip>,
+          actionsContainer,
+        )
+      : null;
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--seed-canvas-bg)]">
-      {!activeOrSelected ? (
+      {headerPublishPortal}
+
+      {loadingSharedDetail ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-muted-foreground">
+          <Loader2 size={16} className="animate-spin" />
+          <span>{t('meeting.share.loading')}</span>
+        </div>
+      ) : selectedShared ? (
+        <SharedMeetingViewer
+          shared={selectedShared}
+          onSaveToLocal={() => void handleSaveSharedToLocal()}
+          savingToLocal={savingSharedToLocal}
+          onOpenExternalUrl={(url) => {
+            void window.motusSeed
+              .meetingOpenExternalUrl(url)
+              .catch((err) => toast.error(userFacingErrorMessage(err)));
+          }}
+        />
+      ) : !activeOrSelected ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
           <MeetingHomeBar
             busy={busy}
             hasActiveMeeting={hasActiveMeeting}
+            tab={listTab}
+            sharedCount={sharedMeetings.length}
+            onTabChange={(nextTab) => {
+              setListTab(nextTab);
+              if (nextTab === 'shared') {
+                void loadSharedList();
+              }
+            }}
             query={searchQuery}
             onQueryChange={setSearchQuery}
             onStartRecording={() => void handleStart()}
             onImportAudio={() => void handleImport()}
           />
-          <MeetingHistoryList
-            items={history}
-            query={searchQuery}
-            onSelect={(id) => void handleSelectMeeting(id)}
-            onDelete={async (id) => {
-              await window.motusSeed.meetingDelete(id);
-              toast.success(t('meeting.deleted'));
-              await loadSnapshotAndList(searchQuery);
-            }}
-            onBatchDelete={async (ids) => {
-              const results = await Promise.allSettled(ids.map((id) => window.motusSeed.meetingDelete(id)));
-              const deleted = results.filter((res) => res.status === 'fulfilled').length;
-              const failed = results.length - deleted;
-              await loadSnapshotAndList(searchQuery);
-              if (failed === 0) {
-                toast.success(t('meeting.batch.deleted', { count: deleted }));
-              } else {
-                toast.warning(t('meeting.batch.partialFailed', { deleted, failed }));
+          {listTab === 'shared' ? (
+            <SharedMeetingList
+              items={sharedMeetings}
+              loading={loadingSharedList}
+              query={searchQuery}
+              onSelect={(item) =>
+                void openSharedMeeting({
+                  provider: item.provider,
+                  remoteId: item.id,
+                  providerPluginId: item.provider_plugin_id ?? null,
+                })
               }
-            }}
-            onOpenExternalUrl={(url) => {
-              void window.motusSeed.meetingOpenExternalUrl(url).catch((err) => toast.error(userFacingErrorMessage(err)));
-            }}
-            onRevealFile={(path) => {
-              void window.motusSeed.meetingRevealFile(path).catch((err) => toast.error(userFacingErrorMessage(err)));
-            }}
-            onImportAudioFile={(filePath) => void handleImport(filePath)}
-          />
+            />
+          ) : (
+            <MeetingHistoryList
+              items={history}
+              query={searchQuery}
+              onSelect={(id) => void handleSelectMeeting(id)}
+              onDelete={async (id) => {
+                await window.motusSeed.meetingDelete(id);
+                toast.success(t('meeting.deleted'));
+                await loadSnapshotAndList(searchQuery);
+              }}
+              onBatchDelete={async (ids) => {
+                const results = await Promise.allSettled(ids.map((id) => window.motusSeed.meetingDelete(id)));
+                const deleted = results.filter((res) => res.status === 'fulfilled').length;
+                const failed = results.length - deleted;
+                await loadSnapshotAndList(searchQuery);
+                if (failed === 0) {
+                  toast.success(t('meeting.batch.deleted', { count: deleted }));
+                } else {
+                  toast.warning(t('meeting.batch.partialFailed', { deleted, failed }));
+                }
+              }}
+              onOpenExternalUrl={(url) => {
+                void window.motusSeed
+                  .meetingOpenExternalUrl(url)
+                  .catch((err) => toast.error(userFacingErrorMessage(err)));
+              }}
+              onRevealFile={(path) => {
+                void window.motusSeed
+                  .meetingRevealFile(path)
+                  .catch((err) => toast.error(userFacingErrorMessage(err)));
+              }}
+              onImportAudioFile={(filePath) => void handleImport(filePath)}
+            />
+          )}
         </div>
       ) : (
         <div ref={splitContainerRef} className="flex min-h-0 flex-1 overflow-hidden">
@@ -372,7 +701,9 @@ export function MeetingPage({
                 .catch((err) => toast.error(userFacingErrorMessage(err)));
             }}
             onSwitchSource={(source) => {
-              void window.motusSeed.meetingSwitchSource(source).catch((err) => toast.error(userFacingErrorMessage(err)));
+              void window.motusSeed
+                .meetingSwitchSource(source)
+                .catch((err) => toast.error(userFacingErrorMessage(err)));
             }}
             onRenameSpeaker={(speakerIndex, displayName, userId) => {
               void window.motusSeed
@@ -400,8 +731,12 @@ export function MeetingPage({
                 })
                 .catch((err) => toast.error(userFacingErrorMessage(err)));
             }}
-            onPause={() => void window.motusSeed.meetingPause().catch((err) => toast.error(userFacingErrorMessage(err)))}
-            onResume={() => void window.motusSeed.meetingResume().catch((err) => toast.error(userFacingErrorMessage(err)))}
+            onPause={() =>
+              void window.motusSeed.meetingPause().catch((err) => toast.error(userFacingErrorMessage(err)))
+            }
+            onResume={() =>
+              void window.motusSeed.meetingResume().catch((err) => toast.error(userFacingErrorMessage(err)))
+            }
             onStop={() => {
               const stoppingId = activeOrSelected.meeting.id;
               void window.motusSeed
@@ -494,10 +829,14 @@ export function MeetingPage({
                       .catch(() => undefined);
                   }}
                   onOpenExternalUrl={(url) => {
-                    void window.motusSeed.meetingOpenExternalUrl(url).catch((err) => toast.error(userFacingErrorMessage(err)));
+                    void window.motusSeed
+                      .meetingOpenExternalUrl(url)
+                      .catch((err) => toast.error(userFacingErrorMessage(err)));
                   }}
                   onRevealFile={(path) => {
-                    void window.motusSeed.meetingRevealFile(path).catch((err) => toast.error(userFacingErrorMessage(err)));
+                    void window.motusSeed
+                      .meetingRevealFile(path)
+                      .catch((err) => toast.error(userFacingErrorMessage(err)));
                   }}
                   onOpenPlugin={(pluginId) => onOpenPlugin?.(pluginId)}
                 />
@@ -506,6 +845,18 @@ export function MeetingPage({
           </div>
         </div>
       )}
+
+      <MeetingCloudModal
+        open={cloudModalOpen}
+        anchor={cloudModalAnchor}
+        onClose={() => setCloudModalOpen(false)}
+        localDetail={activeOrSelected}
+        sharedDetail={selectedShared}
+        onLocalDetailUpdated={(updated) => setSelectedDetail(updated)}
+        onCloudStatusChange={setCloudStatus}
+        onSaveSharedToLocal={selectedShared ? handleSaveSharedToLocal : undefined}
+        savingSharedToLocal={savingSharedToLocal}
+      />
     </div>
   );
 }

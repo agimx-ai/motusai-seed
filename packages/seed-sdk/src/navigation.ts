@@ -29,4 +29,6 @@ export type PluginNavigation = {
   openSettings?(params?: Readonly<Record<string, string>>): boolean;
   /** Open a shared cloud workbench by its remote workbench ID in the host workbench area. */
   openWorkbench?(workbenchId: string): Promise<boolean>;
+  /** Open a shared cloud meeting by its remote meeting ID in the host meeting area. */
+  openMeeting?(meetingId: string): Promise<boolean>;
 };

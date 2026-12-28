@@ -8,6 +8,8 @@ import type { SeedAppNavigationTarget } from '../../shared/contracts'
 type SeedDeepLinkParser = (url: URL) => SeedAppNavigationTarget | null
 
 const tipIdSchema = z.uuid()
+const meetingIdSchema = z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/)
+const meetingProviderSchema = z.enum(['edge', 'cloud'])
 const routes = new Map<string, SeedDeepLinkParser>([
   ['/plugins', (url) => {
     const pluginId = url.searchParams.get('pluginId')?.trim()
@@ -25,8 +27,21 @@ const routes = new Map<string, SeedDeepLinkParser>([
     return tipId.success ? { destination: 'experience-tips', tipId: tipId.data } : null
   }],
   ['/meeting', (url) => {
-    if (url.searchParams.size > 0) return null
-    return { destination: 'meeting' }
+    if (url.searchParams.size === 0) return { destination: 'meeting' }
+    for (const key of url.searchParams.keys()) {
+      if (key !== 'meetingId' && key !== 'provider') return null
+    }
+    const rawMeetingId = url.searchParams.get('meetingId')?.trim()
+    const rawProvider = url.searchParams.get('provider')?.trim()
+    if (!rawMeetingId) return null
+    const meetingId = meetingIdSchema.safeParse(rawMeetingId)
+    if (!meetingId.success) return null
+    if (rawProvider !== undefined && rawProvider !== '') {
+      const provider = meetingProviderSchema.safeParse(rawProvider)
+      if (!provider.success) return null
+      return { destination: 'meeting', meetingId: meetingId.data, provider: provider.data }
+    }
+    return { destination: 'meeting', meetingId: meetingId.data }
   }],
 ])
 
