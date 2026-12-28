@@ -1,4 +1,4 @@
-import { Clock3, Globe, Moon, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
+import { Clock3, Moon, Pencil, Play, Plus, RefreshCw, ScrollText, Send, Sparkles, Sun, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { toast } from '@motus-ai/seed-sdk';
 import {
@@ -1294,7 +1294,7 @@ export function AutomationsDrawer({
                           </span>
                           {task.playbook_config?.playbook_id && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                              <Globe size={9.5} />
+                              <ScrollText size={9.5} />
                               <span>代劳剧本</span>
                             </span>
                           )}
@@ -1351,7 +1351,11 @@ export function AutomationsDrawer({
                           onClick={() => void handleRunNow(task)}
                           className="inline-flex h-6 items-center gap-1 rounded-md border border-black/[0.08] bg-white/70 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-white disabled:opacity-50 dark:border-white/[0.12] dark:bg-white/[0.08] dark:hover:bg-white/[0.14]"
                         >
-                          {isRunning ? <RefreshCw size={10} className="animate-spin" /> : <Play size={10} />}
+                          {isRunning ? (
+                            <RefreshCw size={10} className="animate-spin" />
+                          ) : (
+                            <Play size={10} className="fill-current" />
+                          )}
                           {isRunning ? '执行中' : '运行'}
                         </button>
                         <button

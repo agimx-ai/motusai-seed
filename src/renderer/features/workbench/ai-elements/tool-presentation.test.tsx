@@ -132,6 +132,9 @@ describe('workbench tool presentation & i18n', () => {
     expect(formatWorkbenchToolTitle('workbench_sync_collection', zh.t.bind(zh))).toBe('同步云端业务表');
     expect(formatWorkbenchToolTitle('workbench_sync_function', zh.t.bind(zh))).toBe('部署云函数');
     expect(formatWorkbenchToolTitle('workbench_test_function', zh.t.bind(zh))).toBe('试运行云函数');
+    expect(getWorkbenchToolPresentation('workbench_test_function').iconKey).toBe('icon:flask-conical');
+    expect(getWorkbenchToolPresentation('browser_list_playbooks').iconKey).toBe('icon:scroll-text');
+    expect(getWorkbenchToolPresentation('browser_run_playbook').iconKey).toBe('icon:scroll-text');
     expect(formatWorkbenchToolTitle('workbench_get_function', en.t.bind(en))).toBe('Read cloud function');
     expect(formatWorkbenchToolTitle('workbench_delete_function', en.t.bind(en))).toBe('Delete cloud function');
     expect(formatWorkbenchToolTitle('workbench_list_function_runs', en.t.bind(en))).toBe('View function runs');

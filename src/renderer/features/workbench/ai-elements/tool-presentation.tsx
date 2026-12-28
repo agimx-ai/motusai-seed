@@ -10,6 +10,7 @@ import {
   FileCode2,
   FileDown,
   FileText,
+  FlaskConical,
   Folder,
   FolderSearch,
   GitBranch,
@@ -23,8 +24,8 @@ import {
   Mail,
   MousePointerClick,
   Package,
-  Play,
   Rocket,
+  ScrollText,
   Search,
   Send,
   ShieldCheck,
@@ -194,11 +195,11 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   workbench_get_function: { labelKey: 'workbench.tools.getFunction', iconKey: 'icon:file-code', icon: () => <FileCode2 size={12} /> },
   workbench_sync_function: { labelKey: 'workbench.tools.syncFunction', iconKey: 'icon:cloud-upload', icon: () => <CloudUpload size={12} /> },
   workbench_delete_function: { labelKey: 'workbench.tools.deleteFunction', iconKey: 'icon:trash', icon: () => <Trash2 size={12} /> },
-  workbench_test_function: { labelKey: 'workbench.tools.testFunction', iconKey: 'icon:play', icon: () => <Play size={12} /> },
+  workbench_test_function: { labelKey: 'workbench.tools.testFunction', iconKey: 'icon:flask-conical', icon: () => <FlaskConical size={12} /> },
   workbench_list_function_runs: { labelKey: 'workbench.tools.listFunctionRuns', iconKey: 'icon:history', icon: () => <History size={12} /> },
   browser_task: { labelKey: 'workbench.tools.browserTask', iconKey: 'icon:globe', icon: () => <Globe size={12} /> },
-  browser_list_playbooks: { labelKey: 'workbench.tools.browserListPlaybooks', iconKey: 'icon:list-checks', icon: () => <ListChecks size={12} /> },
-  browser_run_playbook: { labelKey: 'workbench.tools.browserRunPlaybook', iconKey: 'icon:play', icon: () => <Play size={12} /> },
+  browser_list_playbooks: { labelKey: 'workbench.tools.browserListPlaybooks', iconKey: 'icon:scroll-text', icon: () => <ScrollText size={12} /> },
+  browser_run_playbook: { labelKey: 'workbench.tools.browserRunPlaybook', iconKey: 'icon:scroll-text', icon: () => <ScrollText size={12} /> },
 };
 
 function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {
