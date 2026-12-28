@@ -42,6 +42,7 @@ describe('SeedStore SQLite persistence', () => {
         homeReminders: 'always',
         workmateMessages: 'all',
         workmateReceipts: true,
+        browserHandover: true,
         badgeEnabled: true,
         sound: 'default',
       });
@@ -62,6 +63,7 @@ describe('SeedStore SQLite persistence', () => {
         homeReminders: 'unfocused',
         workmateMessages: 'mentions_only',
         workmateReceipts: false,
+        browserHandover: false,
         badgeEnabled: false,
       });
       expect(store.notificationPreferences()).toEqual({
@@ -70,6 +72,7 @@ describe('SeedStore SQLite persistence', () => {
         homeReminders: 'unfocused',
         workmateMessages: 'mentions_only',
         workmateReceipts: false,
+        browserHandover: false,
         badgeEnabled: false,
         sound: 'default',
       });
@@ -83,6 +86,7 @@ describe('SeedStore SQLite persistence', () => {
         homeReminders: 'unfocused',
         workmateMessages: 'mentions_only',
         workmateReceipts: false,
+        browserHandover: false,
         badgeEnabled: false,
         sound: 'silent',
       });
@@ -96,6 +100,7 @@ describe('SeedStore SQLite persistence', () => {
         homeReminders: 'unfocused',
         workmateMessages: 'mentions_only',
         workmateReceipts: false,
+        browserHandover: false,
         badgeEnabled: false,
         sound: 'silent',
       });

@@ -20,6 +20,7 @@ function makePrefs(overrides?: Partial<SeedNotificationPreferences>): SeedNotifi
     homeReminders: 'always',
     workmateMessages: 'all',
     workmateReceipts: true,
+    browserHandover: true,
     badgeEnabled: true,
     sound: 'default',
     ...overrides,
@@ -56,6 +57,8 @@ describe('NotificationSettingsPage', () => {
     expect(page.getByText('搭子协作')).toBeTruthy();
     expect(page.getByText('新消息通知')).toBeTruthy();
     expect(page.getByText('待确认回执提醒')).toBeTruthy();
+    expect(page.getByText('代劳提醒')).toBeTruthy();
+    expect(page.getByText('人工接管提醒')).toBeTruthy();
     expect(page.getByText('助手通知')).toBeTruthy();
     expect(page.getByText('任务完成通知')).toBeTruthy();
     expect(page.getByText('提问确认通知')).toBeTruthy();
@@ -88,6 +91,8 @@ describe('NotificationSettingsPage', () => {
     expect(page.getByText('Hey reminders')).toBeTruthy();
     expect(page.getByText('Workmate')).toBeTruthy();
     expect(page.getByText('Confirmation receipts')).toBeTruthy();
+    expect(page.getByText('Delegate')).toBeTruthy();
+    expect(page.getByText('Manual handover alerts')).toBeTruthy();
     expect(page.getByText('Assistant notifications')).toBeTruthy();
     expect(page.getByText('Plugin notifications')).toBeTruthy();
   });
@@ -111,6 +116,7 @@ describe('NotificationSettingsPage', () => {
 
     const badgeSwitch = page.getByRole('switch', { name: '应用图标角标' });
     const receiptSwitch = page.getByRole('switch', { name: '待确认回执提醒' });
+    const handoverSwitch = page.getByRole('switch', { name: '人工接管提醒' });
     const questionSwitch = page.getByRole('switch', { name: '提问确认通知' });
     const pluginSwitch = page.getByRole('switch', { name: '允许插件发送通知' });
 
@@ -119,6 +125,9 @@ describe('NotificationSettingsPage', () => {
 
     await user.click(receiptSwitch);
     expect(onUpdatePreferences).toHaveBeenCalledWith({ workmateReceipts: false });
+
+    await user.click(handoverSwitch);
+    expect(onUpdatePreferences).toHaveBeenCalledWith({ browserHandover: false });
 
     await user.click(questionSwitch);
     expect(onUpdatePreferences).toHaveBeenCalledWith({ assistantQuestion: false });
@@ -129,7 +138,12 @@ describe('NotificationSettingsPage', () => {
     page.rerender(
       <SeedI18nProvider>
         <NotificationSettingsPage
-          preferences={makePrefs({ assistantQuestion: false, badgeEnabled: false, workmateReceipts: false })}
+          preferences={makePrefs({
+            assistantQuestion: false,
+            badgeEnabled: false,
+            workmateReceipts: false,
+            browserHandover: false,
+          })}
           systemNotificationsEnabled={false}
           busy={true}
           onUpdatePreferences={onUpdatePreferences}
@@ -140,7 +154,7 @@ describe('NotificationSettingsPage', () => {
 
     await user.click(questionSwitch);
     await user.click(pluginSwitch);
-    expect(onUpdatePreferences).toHaveBeenCalledTimes(3);
+    expect(onUpdatePreferences).toHaveBeenCalledTimes(4);
     expect(onSystemNotificationsChange).toHaveBeenCalledOnce();
   });
 });

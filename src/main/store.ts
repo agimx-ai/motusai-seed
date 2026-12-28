@@ -52,6 +52,7 @@ type StoredConfig = {
   homeRemindersNotification: HomeReminderNotificationMode;
   workmateMessagesNotification: WorkmateMessageNotificationMode;
   workmateReceiptsNotification: boolean;
+  browserHandoverNotification: boolean;
   badgeCountEnabled: boolean;
   notificationSound: NotificationSoundMode;
   languagePreference: SeedLanguagePreference;
@@ -192,6 +193,7 @@ const defaults = (): StoredConfig => ({
   homeRemindersNotification: 'always',
   workmateMessagesNotification: 'all',
   workmateReceiptsNotification: true,
+  browserHandoverNotification: true,
   badgeCountEnabled: true,
   notificationSound: 'default',
   languagePreference: 'system',
@@ -416,6 +418,7 @@ export class SeedStore {
           ? workmateMessagesNotification
           : 'all',
       workmateReceiptsNotification: settings.get('workmate_receipts_notification') !== 'false',
+      browserHandoverNotification: settings.get('browser_handover_notification') !== 'false',
       badgeCountEnabled: settings.get('badge_count_enabled') !== 'false',
       notificationSound: settings.get('notification_sound') === 'silent' ? 'silent' : 'default',
       languagePreference: language === 'zh-CN' || language === 'en-US' ? language : 'system',
@@ -616,6 +619,7 @@ export class SeedStore {
       homeReminders: this.value.homeRemindersNotification,
       workmateMessages: this.value.workmateMessagesNotification,
       workmateReceipts: this.value.workmateReceiptsNotification,
+      browserHandover: this.value.browserHandoverNotification,
       badgeEnabled: this.value.badgeCountEnabled,
       sound: this.value.notificationSound,
     };
@@ -642,6 +646,10 @@ export class SeedStore {
     if (patch.workmateReceipts !== undefined) {
       await this.setSetting('workmate_receipts_notification', JSON.stringify(patch.workmateReceipts));
       this.value.workmateReceiptsNotification = patch.workmateReceipts;
+    }
+    if (patch.browserHandover !== undefined) {
+      await this.setSetting('browser_handover_notification', JSON.stringify(patch.browserHandover));
+      this.value.browserHandoverNotification = patch.browserHandover;
     }
     if (patch.badgeEnabled !== undefined) {
       await this.setSetting('badge_count_enabled', JSON.stringify(patch.badgeEnabled));

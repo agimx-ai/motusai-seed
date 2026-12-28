@@ -1,4 +1,5 @@
 import { Notification } from 'electron';
+import type { BrowserHandoverState } from '../../shared/browser-work';
 import type { SeedAppNavigationTarget, SeedLocale, SeedNotificationPreferences } from '../../shared/contracts';
 import type { HomeSignalCard } from '../../shared/home-contracts';
 import type { WorkmateRoom } from '../../shared/workmate-contracts';
@@ -46,16 +47,21 @@ function rememberBounded(set: Set<string>, id: string): void {
  * badge counts across:
  * 1) Xiaohei (Home) scheduled reminders & proactive patrol cards
  * 2) Workmate IM new messages & pending confirmation receipts
- * 3) Workbench assistant unfocused unread counts (forwarded from WorkbenchNotifications)
+ * 3) Delegate browser manual handover alerts (login / captcha / 2FA / payment)
+ * 4) Workbench assistant unfocused unread counts (forwarded from WorkbenchNotifications)
  */
 export class AppNotifications {
   private readonly active = new Set<Notification>();
   private readonly notifiedHomeCards = new Set<string>();
+  private readonly notifiedHandovers = new Set<string>();
   private readonly workmateBaselines = new Map<string, WorkmateRoomBaseline>();
   private workmateBaselineInitialized = false;
   private assistantUnread = 0;
   private homeUnread = 0;
   private workmateUnread = 0;
+  private browserHandoverPending = 0;
+  private activeHandoverId: string | null = null;
+  private activeHandoverNotification: Notification | null = null;
   private disposed = false;
 
   constructor(private readonly deps: AppNotificationsDeps) {}
@@ -74,7 +80,8 @@ export class AppNotifications {
     const total =
       Math.max(0, Math.floor(this.assistantUnread)) +
       Math.max(0, Math.floor(this.homeUnread)) +
-      Math.max(0, Math.floor(this.workmateUnread));
+      Math.max(0, Math.floor(this.workmateUnread)) +
+      Math.max(0, Math.floor(this.browserHandoverPending));
     this.deps.setBadgeCount(total);
   }
 
@@ -104,8 +111,28 @@ export class AppNotifications {
     this.syncBadge();
   }
 
-  private show(payload: AppNotificationPayload, target: SeedAppNavigationTarget): void {
-    if (this.disposed || !this.supported()) return;
+  private closeActiveHandoverNotification(): void {
+    const existing = this.activeHandoverNotification;
+    this.activeHandoverNotification = null;
+    if (!existing) return;
+    existing.removeAllListeners();
+    this.active.delete(existing);
+    try {
+      existing.close();
+    } catch {
+      // Ignore already-dismissed native notifications
+    }
+  }
+
+  resetBrowserHandoverState(): void {
+    this.closeActiveHandoverNotification();
+    this.activeHandoverId = null;
+    this.browserHandoverPending = 0;
+    this.syncBadge();
+  }
+
+  private show(payload: AppNotificationPayload, target: SeedAppNavigationTarget): Notification | null {
+    if (this.disposed || !this.supported()) return null;
     let notification: Notification;
     try {
       notification = this.deps.createNotification
@@ -113,13 +140,16 @@ export class AppNotifications {
         : new Notification(payload);
     } catch (error) {
       this.deps.onError?.(error instanceof Error ? error.message : String(error));
-      return;
+      return null;
     }
 
     this.active.add(notification);
     const cleanup = () => {
       notification.removeAllListeners();
       this.active.delete(notification);
+      if (this.activeHandoverNotification === notification) {
+        this.activeHandoverNotification = null;
+      }
     };
 
     notification.on('click', () => {
@@ -135,9 +165,96 @@ export class AppNotifications {
 
     try {
       notification.show();
+      return notification;
     } catch (error) {
       this.deps.onError?.(error instanceof Error ? error.message : String(error));
       cleanup();
+      return null;
+    }
+  }
+
+  /**
+   * Synchronizes Delegate browser handover status into the unified Dock/taskbar badge
+   * and fires an OS native notification + attention bounce when manual action is needed
+   * while the window is unfocused or the user is away from the Delegate view.
+   */
+  syncBrowserHandover(
+    handover: BrowserHandoverState | null,
+    options?: { isDelegateVisible?: boolean },
+  ): void {
+    if (this.disposed) return;
+    if (!handover) {
+      this.resetBrowserHandoverState();
+      return;
+    }
+
+    if (this.activeHandoverId && this.activeHandoverId !== handover.id) {
+      this.closeActiveHandoverNotification();
+    }
+    this.activeHandoverId = handover.id;
+    this.browserHandoverPending = 1;
+    this.syncBadge();
+
+    if (this.notifiedHandovers.has(handover.id)) return;
+    rememberBounded(this.notifiedHandovers, handover.id);
+
+    const prefs = this.deps.getPreferences();
+    if (!prefs.browserHandover) return;
+
+    const focused = this.deps.isWindowFocused();
+    const viewingDelegate = Boolean(options?.isDelegateVisible);
+    // Do not pop a redundant OS banner if the user is actively looking at the Delegate page.
+    if (focused && viewingDelegate) return;
+
+    if (!focused) {
+      this.deps.requestAttention();
+    }
+
+    const locale = this.deps.getLocale();
+    const title = (() => {
+      if (locale === 'en-US') {
+        switch (handover.reason) {
+          case 'login':
+            return 'Delegate needs you · Sign in';
+          case 'captcha':
+            return 'Delegate needs you · Verification';
+          case 'two_factor':
+            return 'Delegate needs you · 2FA';
+          case 'payment':
+            return 'Delegate needs you · Payment';
+          default:
+            return 'Delegate needs your attention';
+        }
+      }
+      switch (handover.reason) {
+        case 'login':
+          return '代劳需人工接管 · 网页登录';
+        case 'captcha':
+          return '代劳需人工接管 · 安全验证';
+        case 'two_factor':
+          return '代劳需人工接管 · 二步验证';
+        case 'payment':
+          return '代劳需人工接管 · 支付确认';
+        default:
+          return '代劳需人工接管';
+      }
+    })();
+    const fallbackBody =
+      locale === 'en-US'
+        ? 'A browser task requires your manual input. Click to continue.'
+        : '当前网页任务需要你手动完成操作，点击前往处理';
+    const body = formatNotificationSummary(handover.message, fallbackBody, MAX_BODY_LENGTH);
+
+    const shown = this.show(
+      {
+        title,
+        body,
+        silent: prefs.sound === 'silent',
+      },
+      { destination: 'browser-work', tabId: handover.tabId },
+    );
+    if (shown) {
+      this.activeHandoverNotification = shown;
     }
   }
 
@@ -308,11 +425,15 @@ export class AppNotifications {
   clear(): void {
     this.disposed = true;
     this.notifiedHomeCards.clear();
+    this.notifiedHandovers.clear();
     this.workmateBaselines.clear();
     this.workmateBaselineInitialized = false;
     this.assistantUnread = 0;
     this.homeUnread = 0;
     this.workmateUnread = 0;
+    this.browserHandoverPending = 0;
+    this.activeHandoverId = null;
+    this.activeHandoverNotification = null;
     this.deps.setBadgeCount(0);
     for (const notification of this.active) {
       notification.removeAllListeners();

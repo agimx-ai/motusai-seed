@@ -37,6 +37,7 @@ function makeHarness(overrides?: {
     homeReminders: 'always',
     workmateMessages: 'all',
     workmateReceipts: true,
+    browserHandover: true,
     badgeEnabled: true,
     sound: 'default',
     ...overrides?.preferences,

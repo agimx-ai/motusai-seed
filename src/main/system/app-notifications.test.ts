@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Notification } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
+import type { BrowserHandoverState } from '../../shared/browser-work';
 import type {
   SeedAppNavigationTarget,
   SeedLocale,
@@ -73,6 +74,7 @@ function createHarness(overrides?: {
     homeReminders: 'always',
     workmateMessages: 'all',
     workmateReceipts: true,
+    browserHandover: true,
     badgeEnabled: true,
     sound: 'default',
     ...overrides?.preferences,
@@ -242,5 +244,74 @@ describe('AppNotifications', () => {
 
     h.service.resetWorkmateState();
     expect(h.badgeCounts.at(-1)).toBe(0);
+  });
+
+  it('notifies and bounces Dock on Delegate browser handover, navigates to target tab on click, and clears on resolve', () => {
+    const h = createHarness({ focused: false });
+    const handover: BrowserHandoverState = {
+      id: 'ho_login_1',
+      tabId: 'tab_afu_1',
+      reason: 'login',
+      message: '运行「AFU 发货抓取」需要先完成网页登录，登录后将自动继续。',
+      url: 'http://192.168.2.58:18292/login',
+      createdAt: '2026-12-28T03:00:00.000Z',
+    };
+
+    // Unfocused window -> fires OS notification, bounces Dock, increments badge
+    h.service.syncBrowserHandover(handover, { isDelegateVisible: false });
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0]?.options.title).toBe('代劳需人工接管 · 网页登录');
+    expect(h.created[0]?.options.body).toContain('需要先完成网页登录');
+    expect(h.created[0]?.options.silent).toBe(false);
+    expect(h.getBounceCount()).toBe(1);
+    expect(h.badgeCounts.at(-1)).toBe(1);
+
+    // Repeated state broadcasts for the same handover id do not duplicate notifications
+    h.service.syncBrowserHandover(handover, { isDelegateVisible: false });
+    expect(h.created).toHaveLength(1);
+
+    // Clicking notification activates main window and navigates straight to Delegate target tab
+    h.created[0]?.emit('click');
+    expect(h.activated).toEqual([{ destination: 'browser-work', tabId: 'tab_afu_1' }]);
+
+    // Resolving handover clears badge cleanly
+    h.service.syncBrowserHandover(null, { isDelegateVisible: true });
+    expect(h.badgeCounts.at(-1)).toBe(0);
+
+    // Focused window while user is on another view (e.g. Home/Workbench) -> notifies WITHOUT Dock bounce
+    h.setFocused(true);
+    const captchaHandover: BrowserHandoverState = {
+      ...handover,
+      id: 'ho_captcha_2',
+      reason: 'captcha',
+      message: '请完成滑块验证后继续。',
+    };
+    h.service.syncBrowserHandover(captchaHandover, { isDelegateVisible: false });
+    expect(h.created).toHaveLength(2);
+    expect(h.created[1]?.options.title).toBe('代劳需人工接管 · 安全验证');
+    expect(h.getBounceCount()).toBe(1);
+    expect(h.badgeCounts.at(-1)).toBe(1);
+
+    // Completing handover automatically closes lingering active OS notification
+    h.service.syncBrowserHandover(null, { isDelegateVisible: true });
+    expect(h.created[1]?.close).toHaveBeenCalledTimes(1);
+    expect(h.badgeCounts.at(-1)).toBe(0);
+
+    // Focused AND actively looking at Delegate page -> suppresses redundant OS banner while keeping badge synced
+    h.service.syncBrowserHandover(
+      { ...handover, id: 'ho_viewing_3', reason: 'two_factor' },
+      { isDelegateVisible: true },
+    );
+    expect(h.created).toHaveLength(2);
+    expect(h.badgeCounts.at(-1)).toBe(1);
+
+    // Preference opt-out suppresses OS banners even when unfocused
+    h.setFocused(false);
+    h.setPrefs({ browserHandover: false });
+    h.service.syncBrowserHandover(
+      { ...handover, id: 'ho_disabled_4', reason: 'payment' },
+      { isDelegateVisible: false },
+    );
+    expect(h.created).toHaveLength(2);
   });
 });

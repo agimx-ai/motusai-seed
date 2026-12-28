@@ -343,6 +343,7 @@ describe('generic plugin SDK brokers', () => {
           homeReminders: 'always',
           workmateMessages: 'all',
           workmateReceipts: true,
+          browserHandover: true,
           badgeEnabled: true,
           sound: 'default',
         }),

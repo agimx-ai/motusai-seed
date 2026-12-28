@@ -1638,6 +1638,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
   }
 
+  isHostVisible(): boolean {
+    return this.hostVisible;
+  }
+
   setHostVisibility(visible: boolean): void {
     this.hostVisible = visible;
     const win = this.getMainWindow();

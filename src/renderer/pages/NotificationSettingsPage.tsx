@@ -21,6 +21,7 @@ type NotificationSettingsPageProps = {
   systemNotificationsEnabled: boolean;
   xiaoheiEnabled?: boolean;
   workmateEnabled?: boolean;
+  delegateEnabled?: boolean;
   busy?: boolean;
   onUpdatePreferences: (patch: Partial<SeedNotificationPreferences>) => void;
   onSystemNotificationsChange: () => void;
@@ -31,6 +32,7 @@ export function NotificationSettingsPage({
   systemNotificationsEnabled,
   xiaoheiEnabled = true,
   workmateEnabled = true,
+  delegateEnabled = true,
   busy = false,
   onUpdatePreferences,
   onSystemNotificationsChange,
@@ -179,6 +181,26 @@ export function NotificationSettingsPage({
                   aria-label={t('settings.notificationSettings.workmateReceiptsTitle')}
                   disabled={busy}
                   onCheckedChange={(checked) => onUpdatePreferences({ workmateReceipts: checked })}
+                />
+              }
+            />
+          </div>
+        </section>
+      )}
+
+      {delegateEnabled && (
+        <section className="mb-10">
+          <h2 className="mb-4 text-[14px] font-medium">{t('settings.notificationSettings.delegateSection')}</h2>
+          <div className="rounded-[14px] border border-border bg-card px-5">
+            <SettingsRow
+              title={t('settings.notificationSettings.browserHandoverTitle')}
+              description={t('settings.notificationSettings.browserHandoverDescription')}
+              action={
+                <Switch
+                  checked={preferences.browserHandover}
+                  aria-label={t('settings.notificationSettings.browserHandoverTitle')}
+                  disabled={busy}
+                  onCheckedChange={(checked) => onUpdatePreferences({ browserHandover: checked })}
                 />
               }
             />
