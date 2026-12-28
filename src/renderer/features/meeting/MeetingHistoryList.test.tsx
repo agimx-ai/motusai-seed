@@ -5,9 +5,9 @@ import type { MeetingRecord } from '../../../shared/meeting';
 import { SeedI18nProvider } from '../../i18n';
 import {
   formatMeetingDisplayTitle,
-  formatMeetingDisplayTitleParts,
   formatMeetingDuration,
   formatMeetingListTime,
+  formatMeetingListTitle,
   resolveMeetingDayGroup,
 } from './meeting-format';
 import { MeetingHistoryList } from './MeetingHistoryList';
@@ -207,17 +207,17 @@ describe('MeetingHistoryList grouped cards and multi-select batch delete', () =>
       yesterday: '昨天',
       earlier: '更早',
     }).label;
-    const expectedOldTitleParts = formatMeetingDisplayTitleParts(
-      '面聊记录 14:08',
-      threeDaysAgo.toISOString(),
-      'zh-CN',
-      titleLabels,
-    );
     expect(await screen.findByText(expectedDayLabel)).toBeTruthy();
-    expect(screen.getByText(expectedOldTitleParts.primary)).toBeTruthy();
-    const suffixEl = screen.getByText(expectedOldTitleParts.timeSuffix!);
-    expect(suffixEl.className).toContain('text-foreground/45');
-    expect(suffixEl.className).toContain('font-normal');
+    expect(formatMeetingListTitle('面聊记录 12-24 周四 14:08', sameYearIso, 'zh-CN', '未命名面聊')).toEqual({
+      text: '面聊记录 14:08',
+      isFallback: true,
+    });
+    const titledBtn = screen.getByRole('button', { name: '三天前的评审' });
+    expect(titledBtn.className).toContain('font-medium');
+    expect(titledBtn.className).toContain('text-foreground');
+    const fallbackBtn = screen.getByRole('button', { name: '面聊记录 14:08' });
+    expect(fallbackBtn.className).toContain('font-medium');
+    expect(fallbackBtn.className).toContain('text-foreground');
     expect(screen.getByText('12秒')).toBeTruthy();
     expect(screen.getByText('1分40秒')).toBeTruthy();
     expect(screen.getByText('7秒')).toBeTruthy();

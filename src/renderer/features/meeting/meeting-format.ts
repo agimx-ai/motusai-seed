@@ -39,26 +39,46 @@ export function formatMeetingListTime(
   return `${mmdd} ${hhmm}`;
 }
 
-export type MeetingDisplayTitleParts = {
-  primary: string;
-  timeSuffix?: string;
+export type MeetingListTitlePresentation = {
+  text: string;
+  isFallback: boolean;
 };
 
-export function formatMeetingDisplayTitleParts(
+export function formatMeetingListTitle(
+  title: string | null | undefined,
+  createdAt: string | null | undefined,
+  locale: string,
+  untitledLabel: string,
+): MeetingListTitlePresentation {
+  const trimmed = typeof title === 'string' ? title.trim() : '';
+  if (!isDefaultMeetingTitle(trimmed)) {
+    return { text: trimmed || untitledLabel, isFallback: false };
+  }
+
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const prefix = isZh ? '面聊记录' : 'Meeting';
+  const hhmm = createdAt ? formatMeetingListTime(createdAt, { includeDate: false }) : '';
+  if (!hhmm) {
+    return { text: trimmed || untitledLabel, isFallback: true };
+  }
+  return { text: `${prefix} ${hhmm}`, isFallback: true };
+}
+
+export function formatMeetingDisplayTitle(
   title: string | null | undefined,
   createdAt: string | null | undefined,
   locale: string,
   labels: { today: string; yesterday: string; untitled: string },
   now: Date = new Date(),
-): MeetingDisplayTitleParts {
+): string {
   const trimmed = typeof title === 'string' ? title.trim() : '';
   if (!isDefaultMeetingTitle(trimmed)) {
-    return { primary: trimmed || labels.untitled };
+    return trimmed || labels.untitled;
   }
 
   const date = createdAt ? new Date(createdAt) : null;
   if (!date || Number.isNaN(date.getTime())) {
-    return { primary: trimmed || labels.untitled };
+    return trimmed || labels.untitled;
   }
 
   const isZh = locale.toLowerCase().startsWith('zh');
@@ -69,26 +89,15 @@ export function formatMeetingDisplayTitleParts(
   const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const diffDays = Math.round((startOfToday - startOfTarget) / 86_400_000);
 
-  if (diffDays <= 0) return { primary: prefix, timeSuffix: `${labels.today} ${hhmm}` };
-  if (diffDays === 1) return { primary: prefix, timeSuffix: `${labels.yesterday} ${hhmm}` };
+  if (diffDays <= 0) return `${prefix} ${labels.today} ${hhmm}`;
+  if (diffDays === 1) return `${prefix} ${labels.yesterday} ${hhmm}`;
 
   const mmdd = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   const weekday = isZh ? ZH_WEEKDAYS[date.getDay()] : EN_WEEKDAYS[date.getDay()];
   if (date.getFullYear() !== now.getFullYear()) {
-    return { primary: prefix, timeSuffix: `${date.getFullYear()}-${mmdd} ${weekday} ${hhmm}` };
+    return `${prefix} ${date.getFullYear()}-${mmdd} ${weekday} ${hhmm}`;
   }
-  return { primary: prefix, timeSuffix: `${mmdd} ${weekday} ${hhmm}` };
-}
-
-export function formatMeetingDisplayTitle(
-  title: string | null | undefined,
-  createdAt: string | null | undefined,
-  locale: string,
-  labels: { today: string; yesterday: string; untitled: string },
-  now: Date = new Date(),
-): string {
-  const parts = formatMeetingDisplayTitleParts(title, createdAt, locale, labels, now);
-  return parts.timeSuffix ? `${parts.primary} ${parts.timeSuffix}` : parts.primary;
+  return `${prefix} ${mmdd} ${weekday} ${hhmm}`;
 }
 
 export function resolveMeetingDayGroup(

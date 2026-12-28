@@ -7,9 +7,9 @@ import type { MeetingExporterTarget, MeetingRecord } from '../../../shared/meeti
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
 import {
-  formatMeetingDisplayTitleParts,
   formatMeetingDuration,
   formatMeetingListTime,
+  formatMeetingListTitle,
   resolveMeetingDayGroup,
 } from './meeting-format';
 
@@ -276,14 +276,13 @@ export function MeetingHistoryList({
                   {group.items.map((item) => {
                     const isLive = isMeetingLive(item);
                     const isSelected = selectedIds.has(item.id);
-                    const titleParts = formatMeetingDisplayTitleParts(item.title, item.created_at, i18n.language, {
-                      today: t('meeting.groups.today'),
-                      yesterday: t('meeting.groups.yesterday'),
-                      untitled: t('meeting.untitled'),
-                    });
-                    const displayTitle = titleParts.timeSuffix
-                      ? `${titleParts.primary} ${titleParts.timeSuffix}`
-                      : titleParts.primary;
+                    const listTitle = formatMeetingListTitle(
+                      item.title,
+                      item.created_at,
+                      i18n.language,
+                      t('meeting.untitled'),
+                    );
+                    const displayTitle = listTitle.text;
                     const timeLabel = formatMeetingListTime(item.created_at, { includeDate: false });
                     const fullDateTime = formatMeetingListTime(item.created_at, { includeDate: true });
                     const durationLabel =
@@ -367,16 +366,9 @@ export function MeetingHistoryList({
                                   event.stopPropagation();
                                   handleRowActivate(event.shiftKey);
                                 }}
-                                className="inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 text-left focus-visible:underline focus-visible:outline-none"
+                                className="min-w-0 cursor-pointer truncate text-left text-[13.5px] font-medium text-foreground tabular-nums focus-visible:underline focus-visible:outline-none"
                               >
-                                <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">
-                                  {titleParts.primary}
-                                </span>
-                                {titleParts.timeSuffix && (
-                                  <span className="shrink-0 text-[12px] font-normal text-foreground/45 tabular-nums">
-                                    {titleParts.timeSuffix}
-                                  </span>
-                                )}
+                                {displayTitle}
                               </button>
                               {isLive && (
                                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 text-[10.5px] font-medium text-blue-600 dark:text-blue-400">
