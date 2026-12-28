@@ -1114,7 +1114,7 @@ export function MeetingCloudModal({
                           <button
                             type="button"
                             onClick={() => void handleOpenScopePicker()}
-                            className="mt-2 flex w-full cursor-pointer items-center justify-between rounded-lg bg-muted/60 px-2.5 py-1.5 text-[11px] text-foreground transition-colors hover:bg-muted"
+                            className="mt-2 flex w-full cursor-pointer items-center justify-between rounded-[10px] bg-black/[0.04] px-2.5 py-1.5 text-[11px] text-foreground transition-colors hover:bg-black/[0.07] dark:bg-white/[0.07] dark:hover:bg-white/[0.11]"
                           >
                             <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
                               <Users size={12} className="shrink-0 text-muted-foreground" />
