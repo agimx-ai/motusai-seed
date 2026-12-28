@@ -1,9 +1,9 @@
 import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
-import { Check, CheckCircle2, Cloud, ExternalLink, FileAudio, Mic, Trash2 } from 'lucide-react';
+import { Check, Cloud, ExternalLink, FileAudio, FileText, Mic, Plug, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MeetingRecord } from '../../../shared/meeting';
+import type { MeetingExporterTarget, MeetingRecord } from '../../../shared/meeting';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
 import { formatMeetingDuration, formatMeetingListTime, resolveMeetingDayGroup } from './meeting-format';
@@ -22,6 +22,7 @@ function isMeetingLive(item: MeetingRecord): boolean {
 
 type MeetingHistoryListProps = {
   items: MeetingRecord[];
+  exporters?: MeetingExporterTarget[];
   query: string;
   onSelect: (id: string) => void;
   onDelete: (id: string) => Promise<void>;
@@ -33,6 +34,7 @@ type MeetingHistoryListProps = {
 
 export function MeetingHistoryList({
   items,
+  exporters = [],
   query,
   onSelect,
   onDelete,
@@ -43,6 +45,17 @@ export function MeetingHistoryList({
 }: MeetingHistoryListProps) {
   const { t, i18n } = useTranslation();
   const glassAppearance = useResolvedGlassAppearance();
+  const exporterLookup = useMemo(() => {
+    const byKey = new Map<string, MeetingExporterTarget>();
+    const byPluginId = new Map<string, MeetingExporterTarget>();
+    for (const exporter of exporters) {
+      byKey.set(exporter.target_key, exporter);
+      if (!byPluginId.has(exporter.provider_plugin_id)) {
+        byPluginId.set(exporter.provider_plugin_id, exporter);
+      }
+    }
+    return { byKey, byPluginId };
+  }, [exporters]);
   const floatingGlassPillStyle = useMemo(
     () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
     [glassAppearance],
@@ -363,6 +376,15 @@ export function MeetingHistoryList({
                               {!selectionMode &&
                                 visibleExports.map((exp) => {
                                   const canOpen = Boolean(exp.external_url || exp.local_path);
+                                  const exporter =
+                                    exporterLookup.byKey.get(exp.target_key) ??
+                                    exporterLookup.byPluginId.get(exp.provider_plugin_id);
+                                  const pluginIconUrl =
+                                    glassAppearance === 'dark'
+                                      ? exporter?.provider_icon_dark_data_url || exporter?.provider_icon_data_url
+                                      : exporter?.provider_icon_data_url;
+                                  const isBuiltinMarkdown =
+                                    exp.target_key === 'markdown' || exp.provider_plugin_id === 'builtin';
                                   return (
                                     <Tooltip
                                       key={exp.target_key}
@@ -377,18 +399,28 @@ export function MeetingHistoryList({
                                             if (exp.external_url) onOpenExternalUrl(exp.external_url);
                                             else if (exp.local_path) onRevealFile(exp.local_path);
                                           }}
-                                          className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 transition-colors hover:bg-emerald-500/18 disabled:cursor-default disabled:hover:bg-emerald-500/10 dark:text-emerald-400"
+                                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-black/[0.07] bg-black/[0.03] px-1.5 py-0.5 text-[10.5px] font-medium text-foreground/75 transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:cursor-default disabled:hover:bg-black/[0.03] disabled:hover:text-foreground/75 dark:border-white/[0.10] dark:bg-white/[0.06] dark:text-foreground/80 dark:hover:bg-white/[0.11] dark:hover:text-foreground dark:disabled:hover:bg-white/[0.06]"
                                         >
-                                          <CheckCircle2 size={10} />
+                                          {pluginIconUrl ? (
+                                            <img
+                                              src={pluginIconUrl}
+                                              alt=""
+                                              className="h-3.5 w-3.5 shrink-0 rounded-[3px] object-contain"
+                                            />
+                                          ) : isBuiltinMarkdown ? (
+                                            <FileText size={10.5} className="shrink-0 text-foreground/50" />
+                                          ) : (
+                                            <Plug size={10.5} className="shrink-0 text-foreground/50" />
+                                          )}
                                           <span className="max-w-[84px] truncate">{exp.target_label}</span>
-                                          {canOpen && <ExternalLink size={9.5} />}
+                                          {canOpen && <ExternalLink size={9.5} className="shrink-0 text-foreground/40" />}
                                         </button>
                                       </span>
                                     </Tooltip>
                                   );
                                 })}
                               {!selectionMode && overflowExports > 0 && (
-                                <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                                <span className="shrink-0 rounded-full border border-black/[0.07] bg-black/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-foreground/60 dark:border-white/[0.10] dark:bg-white/[0.06] dark:text-foreground/65">
                                   +{overflowExports}
                                 </span>
                               )}

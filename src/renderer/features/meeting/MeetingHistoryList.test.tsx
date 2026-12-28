@@ -212,4 +212,58 @@ describe('MeetingHistoryList grouped cards and multi-select batch delete', () =>
       expect(onDelete).toHaveBeenCalledWith('m-single');
     });
   });
+
+  it('renders the real plugin icon on neutral export pills instead of a hardcoded green checkmark', async () => {
+    const exportedMeeting: MeetingRecord = {
+      ...buildMeeting('m-exported', '指标评审'),
+      exports: [
+        {
+          meeting_id: 'm-exported',
+          target_key: 'com.motusai.seed.obsidian/meeting_export/sync',
+          provider_plugin_id: 'com.motusai.seed.obsidian',
+          capability: 'meeting_export',
+          method: 'sync',
+          target_label: 'Obsidian',
+          status: 'succeeded',
+          external_id: 'note-1',
+          external_url: 'obsidian://open?vault=demo&file=note-1',
+          local_path: null,
+          error_message: null,
+          exported_at: new Date().toISOString(),
+        },
+      ],
+    };
+
+    render(
+      <SeedI18nProvider>
+        <MeetingHistoryList
+          items={[exportedMeeting]}
+          exporters={[
+            {
+              target_key: 'com.motusai.seed.obsidian/meeting_export/sync',
+              provider_plugin_id: 'com.motusai.seed.obsidian',
+              provider_name: 'Obsidian',
+              provider_icon_data_url: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+              capability: 'meeting_export',
+              method: 'sync',
+              label: 'Obsidian',
+              supports_auto: true,
+            },
+          ]}
+          query=""
+          onSelect={vi.fn()}
+          onDelete={vi.fn(async () => {})}
+          onOpenExternalUrl={vi.fn()}
+          onRevealFile={vi.fn()}
+          onImportAudioFile={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const exportBtn = (await screen.findByText('Obsidian')).closest('button') as HTMLButtonElement;
+    expect(exportBtn.className).not.toContain('emerald');
+    const iconImg = exportBtn.querySelector('img') as HTMLImageElement | null;
+    expect(iconImg).not.toBeNull();
+    expect(iconImg?.getAttribute('src')).toBe('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=');
+  });
 });

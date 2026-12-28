@@ -619,6 +619,7 @@ export function MeetingPage({
           ) : (
             <MeetingHistoryList
               items={history}
+              exporters={exporters}
               query={searchQuery}
               onSelect={(id) => void handleSelectMeeting(id)}
               onDelete={async (id) => {

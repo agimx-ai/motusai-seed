@@ -553,13 +553,19 @@ export function MeetingSummaryPane({
                     {isPrimaryBusy ? (
                       <Loader2 size={13} className="animate-spin" />
                     ) : selectedExporter ? (
-                      selectedExporter.provider_icon_data_url ? (
-                        <img
-                          src={selectedExporter.provider_icon_data_url}
-                          alt=""
-                          className="h-3.5 w-3.5 shrink-0 rounded-xs"
-                        />
-                      ) : null
+                      (() => {
+                        const selectedIconUrl =
+                          glassAppearance === 'dark'
+                            ? selectedExporter.provider_icon_dark_data_url || selectedExporter.provider_icon_data_url
+                            : selectedExporter.provider_icon_data_url;
+                        return selectedIconUrl ? (
+                          <img
+                            src={selectedIconUrl}
+                            alt=""
+                            className="h-3.5 w-3.5 shrink-0 rounded-xs object-contain"
+                          />
+                        ) : null;
+                      })()
                     ) : (
                       <Download size={13} />
                     )}
@@ -625,15 +631,21 @@ export function MeetingSummaryPane({
                           className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                         >
                           <div className="flex min-w-0 items-center gap-2">
-                            {exporter.provider_icon_data_url ? (
-                              <img
-                                src={exporter.provider_icon_data_url}
-                                alt=""
-                                className="h-4 w-4 shrink-0 rounded"
-                              />
-                            ) : (
-                              <Plug size={13} className="shrink-0 text-foreground/55" />
-                            )}
+                            {(() => {
+                              const exporterIconUrl =
+                                glassAppearance === 'dark'
+                                  ? exporter.provider_icon_dark_data_url || exporter.provider_icon_data_url
+                                  : exporter.provider_icon_data_url;
+                              return exporterIconUrl ? (
+                                <img
+                                  src={exporterIconUrl}
+                                  alt=""
+                                  className="h-4 w-4 shrink-0 rounded object-contain"
+                                />
+                              ) : (
+                                <Plug size={13} className="shrink-0 text-foreground/55" />
+                              );
+                            })()}
                             <span className="truncate font-medium">{exporter.label}</span>
                             {rec?.status === 'succeeded' ? (
                               <Tooltip content={t('meeting.export.synced')}>
