@@ -860,6 +860,156 @@ describe('Runtime Cloud relay', () => {
     expect(enterpriseRuntime.enterpriseBranding).toBeNull();
   });
 
+  it('force-refreshes enterprise branding on branding.changed / connection.changed events and guards against out-of-order responses', async () => {
+    const edgePlugin = {
+      package_id: 'org.connector.edge-live',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'org.connector.edge-live',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.3.0',
+      },
+    };
+    const roguePlugin = {
+      ...edgePlugin,
+      package_id: 'org.untrusted.other',
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [{ name: 'get_branding', risk: 'read' }],
+      },
+    ]);
+
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    const invokePluginCapability = vi
+      .fn()
+      .mockResolvedValueOnce({
+        factory_id: 'plant-a',
+        factory_name: '测试',
+        client_branding: {
+          mode: 'text',
+          name: '测试',
+          icon_url: null,
+          icon_dark_url: null,
+          logo_url: null,
+          logo_dark_url: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        factory_id: 'plant-a',
+        factory_name: 'Seed Edge',
+        client_branding: {
+          mode: 'default',
+          name: '',
+          icon_url: null,
+          icon_dark_url: null,
+          logo_url: null,
+          logo_dark_url: null,
+        },
+      })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const publishSnapshot = vi.fn().mockResolvedValue(undefined);
+    const emit = vi.fn();
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      runtimePlugins: [edgePlugin, roguePlugin],
+      pluginViewHosts: new Map(),
+      pluginCapabilityCatalog: catalog,
+      isEnterpriseCloudMode: () => true,
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      syncWorkbenchBadgesBestEffort: vi.fn(async () => ({ entries: [] })),
+      experienceTipsRouter: { reset: vi.fn() },
+      workbenchRuntime: { call: vi.fn(async () => null) },
+      agentRuntime: { call: vi.fn(async () => null) },
+      connector: { invokePluginCapability },
+      publishSnapshot,
+      emit,
+      enterpriseBranding: null,
+      enterpriseBrandingFetchedAt: 0,
+      enterpriseBrandingInFlight: null,
+      enterpriseBrandingSeq: 0,
+    });
+
+    const invokeBroker = Reflect.get(runtime, 'invokePluginBroker').bind(runtime) as (
+      packageId: string,
+      service: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
+
+    // Initial fetch populates 5-minute TTL cache with custom text brand "测试"
+    await Reflect.get(runtime, 'refreshEnterpriseBranding').call(runtime, { force: true });
+    expect(runtime.enterpriseBranding).toMatchObject({ mode: 'text', name: '测试' });
+    expect(publishSnapshot).toHaveBeenCalledTimes(1);
+
+    // Non-provider plugin cannot trigger branding refresh
+    await invokeBroker(roguePlugin.package_id, 'seed.plugin-event', {
+      name: 'branding.changed',
+      data: { updated_at: '2026-12-28T03:00:00.000Z' },
+    });
+    expect(invokePluginCapability).toHaveBeenCalledTimes(1);
+
+    // Authorized provider branding.changed bypasses the 5-minute cache immediately
+    await invokeBroker(edgePlugin.package_id, 'seed.plugin-event', {
+      name: 'branding.changed',
+      data: { updated_at: null },
+    });
+    await vi.waitFor(() => expect(runtime.enterpriseBranding).toMatchObject({ mode: 'default', name: '' }));
+    expect(invokePluginCapability).toHaveBeenCalledTimes(2);
+    expect(publishSnapshot).toHaveBeenCalledTimes(2);
+
+    // Overlapping forced refreshes: older slower response must not overwrite newer result
+    const stalePromise = Reflect.get(runtime, 'refreshEnterpriseBranding').call(runtime, { force: true });
+    const latestPromise = Reflect.get(runtime, 'refreshEnterpriseBranding').call(runtime, { force: true });
+    resolveSecond({
+      factory_id: 'plant-a',
+      factory_name: '新品牌',
+      client_branding: {
+        mode: 'text',
+        name: '新品牌',
+        icon_url: null,
+        icon_dark_url: null,
+        logo_url: null,
+        logo_dark_url: null,
+      },
+    });
+    await latestPromise;
+    expect(runtime.enterpriseBranding).toMatchObject({ mode: 'text', name: '新品牌' });
+
+    resolveFirst({
+      factory_id: 'plant-a',
+      factory_name: '旧品牌',
+      client_branding: {
+        mode: 'text',
+        name: '旧品牌',
+        icon_url: null,
+        icon_dark_url: null,
+        logo_url: null,
+        logo_dark_url: null,
+      },
+    });
+    await stalePromise;
+    expect(runtime.enterpriseBranding).toMatchObject({ mode: 'text', name: '新品牌' });
+  });
+
   it('does not broadcast publishSnapshot for technical/child plugin audits while still publishing activity audits', async () => {
     const addAudit = vi.fn().mockResolvedValue(undefined);
     const publishSnapshot = vi.fn().mockResolvedValue(undefined);

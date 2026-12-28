@@ -564,6 +564,7 @@ export class SeedRuntime {
   private enterpriseBranding: SeedEnterpriseClientBranding | null = null;
   private enterpriseBrandingFetchedAt = 0;
   private enterpriseBrandingInFlight: Promise<void> | null = null;
+  private enterpriseBrandingSeq = 0;
   private readonly capabilityCalls = new Map<string, AbortController>();
   private readonly sandboxCalls = new Map<string, AbortController>();
   private activeWorkbenchVoice: {
@@ -2298,16 +2299,7 @@ export class SeedRuntime {
           this.findEnterpriseConnectorPlugins('workbench_cloud').some(
             (plugin) => plugin.package_id === event.packageId,
           );
-        const providesBranding =
-          isEnterpriseProvider &&
-          this.findEnterpriseConnectorPlugins('workbench_cloud').some(
-            (plugin) =>
-              plugin.package_id === event.packageId &&
-              this.pluginCapabilityCatalog
-                ?.capabilities(plugin)
-                .find((item) => item.id === 'workbench_cloud')
-                ?.methods.some((method) => method.name === 'get_branding'),
-          );
+        const providesBranding = this.hasEnterpriseBrandingProvider(event.packageId);
         if (providesBranding) {
           void this.refreshEnterpriseBranding({ force: this.enterpriseBrandingFetchedAt === 0 });
         }
@@ -2575,6 +2567,7 @@ export class SeedRuntime {
     this.resumeNetworkConnections();
     if (!this.stopping) {
       void this.personalScheduler.reconcileSchedules().catch(() => undefined);
+      void this.refreshEnterpriseBranding({ force: true });
     }
   }
 
@@ -2734,6 +2727,7 @@ export class SeedRuntime {
     this.workbenchBadgesByProvider?.clear();
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
+    this.enterpriseBrandingSeq += 1;
     this.userOwnOrganizationId = null;
     this.userOwnOrganizationProbedForUserId = null;
     await this.syncWorkbenchScope();
@@ -4928,6 +4922,7 @@ export class SeedRuntime {
     this.homeProviderCache?.clear();
     this.enterpriseBranding = null;
     this.enterpriseBrandingFetchedAt = 0;
+    this.enterpriseBrandingSeq += 1;
     this.workbenchNotifications?.clear?.();
     await this.syncWorkbenchScope();
     try {
@@ -5889,7 +5884,17 @@ export class SeedRuntime {
           });
           void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
           this.emit({ type: 'org.models.changed' });
+          if (this.hasEnterpriseBrandingProvider(packageId)) {
+            void this.refreshEnterpriseBranding({ force: true });
+          }
         }
+      }
+      if (event.name === 'branding.changed') {
+        if (!this.hasEnterpriseBrandingProvider(packageId)) {
+          return null;
+        }
+        void this.refreshEnterpriseBranding({ force: true });
+        return null;
       }
       if (event.name === 'workbench.badges.changed') {
         if (!this.findEnterpriseConnectorPlugins('workbench_cloud').some((plugin) => plugin.package_id === packageId)) {
@@ -5938,6 +5943,9 @@ export class SeedRuntime {
           .some((cap) => cap.id === 'workbench_cloud')
       ) {
         void this.syncWorkbenchBadgesBestEffort(packageId);
+        if (this.hasEnterpriseBrandingProvider(packageId) && this.enterpriseBrandingFetchedAt === 0) {
+          void this.refreshEnterpriseBranding({ force: true });
+        }
       }
       return null;
     }
@@ -8361,10 +8369,25 @@ export class SeedRuntime {
     return null;
   }
 
+  private hasEnterpriseBrandingProvider(packageId: string): boolean {
+    if (typeof this.findEnterpriseConnectorPlugins !== 'function') return false;
+    return this.findEnterpriseConnectorPlugins('workbench_cloud').some(
+      (plugin) =>
+        plugin.package_id === packageId &&
+        Boolean(
+          this.pluginCapabilityCatalog
+            ?.capabilities(plugin)
+            .find((item) => item.id === 'workbench_cloud')
+            ?.methods.some((method) => method.name === 'get_branding'),
+        ),
+    );
+  }
+
   private async refreshEnterpriseBranding(opts?: { force?: boolean }): Promise<void> {
     if (typeof this.isEnterpriseCloudMode !== 'function') return;
     if (!this.isEnterpriseCloudMode()) {
       const hadValue = this.enterpriseBranding !== null;
+      this.enterpriseBrandingSeq = (this.enterpriseBrandingSeq ?? 0) + 1;
       this.enterpriseBranding = null;
       this.enterpriseBrandingFetchedAt = 0;
       if (hadValue && typeof this.publishSnapshot === 'function') {
@@ -8389,6 +8412,7 @@ export class SeedRuntime {
         : undefined;
     if (!provider || !this.connector) return;
 
+    const seq = (this.enterpriseBrandingSeq = (this.enterpriseBrandingSeq ?? 0) + 1);
     const run = (async () => {
       try {
         const res = (await this.connector.invokePluginCapability(
@@ -8414,6 +8438,9 @@ export class SeedRuntime {
           } | null;
         } | null;
 
+        if (seq !== this.enterpriseBrandingSeq || !this.isEnterpriseCloudMode()) {
+          return;
+        }
         this.enterpriseBrandingFetchedAt = Date.now();
         const raw = res?.client_branding;
         let next: SeedEnterpriseClientBranding | null = null;
