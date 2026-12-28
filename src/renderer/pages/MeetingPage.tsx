@@ -146,7 +146,6 @@ export function MeetingPage({
         provider: target.provider,
         remoteId: target.remoteId,
         providerPluginId: target.providerPluginId ?? null,
-        recordView: true,
       });
       if (mountedRef.current && res?.meeting) {
         setSelectedShared(res.meeting);

@@ -66,7 +66,6 @@ function setupMeetingCloudBridge(initialShares: MeetingShareRule[]) {
         hasOrg: true,
         organizationName: '测试企业',
         remoteVersion: 2,
-        viewerCount: 0,
         shareCount: shareStore.length,
         activeSnapshotCount: 0,
         webUrl: 'http://127.0.0.1:43281/m/remote-m-1',
@@ -82,9 +81,6 @@ function setupMeetingCloudBridge(initialShares: MeetingShareRule[]) {
         target_value: target.target_value,
       }));
       return { shares: [...shareStore] };
-    }
-    if (op.type === 'views.list') {
-      return { viewer_count: 0, view_count: 0, viewers: [] };
     }
     if (op.type === 'snapshots.list') {
       return { enabled: true, snapshots: [] };

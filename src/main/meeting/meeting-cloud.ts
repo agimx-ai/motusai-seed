@@ -11,7 +11,6 @@ import type {
   MeetingOrgDirectory,
   MeetingRecord,
   MeetingShareRule,
-  MeetingViewStats,
   MeetingWebSnapshot,
   SharedMeetingDetail,
   SharedMeetingSummary,
@@ -294,8 +293,6 @@ export class MeetingCloudService {
         await this.syncLocalSharedActiveFlag(operation.localMeetingId, (res?.shares ?? []).length);
         return res;
       }
-      case 'views.list':
-        return await this.requestBound<MeetingViewStats>(operation.localMeetingId, 'GET', '/views');
       case 'snapshots.list':
         return await this.requestBound<{ enabled: boolean; snapshots: MeetingWebSnapshot[] }>(
           operation.localMeetingId,
@@ -351,7 +348,6 @@ export class MeetingCloudService {
           operation.provider,
           operation.remoteId,
           operation.providerPluginId,
-          operation.recordView !== false,
         );
       case 'shared.save_local':
         return await this.saveSharedToLocal(
@@ -398,7 +394,6 @@ export class MeetingCloudService {
       let probeError: string | null = null;
       let remoteMissing = false;
       let remoteVersion: number | null = binding?.content_version ?? null;
-      let viewerCount = 0;
       let shareCount = 0;
       let activeSnapshotCount = 0;
       let webUrl: string | null = binding?.web_url ?? null;
@@ -410,7 +405,7 @@ export class MeetingCloudService {
             this.requestEdgeApi<{ meeting?: SharedMeetingSummary }>(
               edgeProvider,
               'GET',
-              `/${encodeURIComponent(binding.remote_id)}?record_view=0`,
+              `/${encodeURIComponent(binding.remote_id)}`,
             ),
             this.requestEdgeApi<{ enabled?: boolean; snapshots?: MeetingWebSnapshot[] }>(
               edgeProvider,
@@ -420,7 +415,6 @@ export class MeetingCloudService {
           ]);
           if (res?.meeting) {
             remoteVersion = res.meeting.content_version ?? remoteVersion;
-            viewerCount = Number(res.meeting.viewer_count ?? 0);
             shareCount = Number(res.meeting.share_count ?? 0);
             webUrl = res.meeting.web_url ?? webUrl;
             webOrigin = extractWebOrigin(webUrl) ?? webOrigin;
@@ -480,7 +474,6 @@ export class MeetingCloudService {
         remoteMissing,
         hasLocalChanges,
         remoteVersion,
-        viewerCount,
         shareCount,
         activeSnapshotCount,
         webUrl,
@@ -503,7 +496,6 @@ export class MeetingCloudService {
     let connected = true;
     let remoteMissing = false;
     let remoteVersion: number | null = binding?.content_version ?? null;
-    let viewerCount = 0;
     let shareCount = 0;
     let activeSnapshotCount = 0;
     let webUrl: string | null = binding?.web_url ?? null;
@@ -525,7 +517,7 @@ export class MeetingCloudService {
         const [res, snapRes] = await Promise.all([
           this.requestCloudApi<{ meeting?: SharedMeetingSummary }>(
             'GET',
-            `/${encodeURIComponent(binding.remote_id)}?record_view=0`,
+            `/${encodeURIComponent(binding.remote_id)}`,
           ),
           this.requestCloudApi<{ enabled?: boolean; snapshots?: MeetingWebSnapshot[] }>(
             'GET',
@@ -534,7 +526,6 @@ export class MeetingCloudService {
         ]);
         if (res?.meeting) {
           remoteVersion = res.meeting.content_version ?? remoteVersion;
-          viewerCount = Number(res.meeting.viewer_count ?? 0);
           shareCount = Number(res.meeting.share_count ?? 0);
           webUrl = res.meeting.web_url ?? webUrl;
           if (snapRes && snapRes.enabled !== false && Array.isArray(snapRes.snapshots)) {
@@ -576,7 +567,6 @@ export class MeetingCloudService {
       remoteMissing,
       hasLocalChanges,
       remoteVersion,
-      viewerCount,
       shareCount,
       activeSnapshotCount,
       webUrl,
@@ -867,9 +857,7 @@ export class MeetingCloudService {
     provider: MeetingCloudProvider,
     remoteId: string,
     providerPluginId?: string | null,
-    recordView = true,
   ): Promise<{ meeting: SharedMeetingDetail }> {
-    const query = recordView ? '' : '?record_view=0';
     if (provider === 'edge') {
       const edgeProvider = this.deps.findEdgeMeetingProvider(providerPluginId);
       if (!edgeProvider) {
@@ -878,7 +866,7 @@ export class MeetingCloudService {
       const res = await this.requestEdgeApi<{ meeting: SharedMeetingDetail }>(
         edgeProvider,
         'GET',
-        `/${encodeURIComponent(remoteId)}${query}`,
+        `/${encodeURIComponent(remoteId)}`,
       );
       return {
         meeting: {
@@ -891,7 +879,7 @@ export class MeetingCloudService {
 
     const res = await this.requestCloudApi<{ meeting: SharedMeetingDetail }>(
       'GET',
-      `/${encodeURIComponent(remoteId)}${query}`,
+      `/${encodeURIComponent(remoteId)}`,
     );
     return {
       meeting: {
@@ -907,7 +895,7 @@ export class MeetingCloudService {
     remoteId: string,
     providerPluginId?: string | null,
   ): Promise<MeetingDetail> {
-    const { meeting } = await this.getSharedMeeting(provider, remoteId, providerPluginId, false);
+    const { meeting } = await this.getSharedMeeting(provider, remoteId, providerPluginId);
     const created = this.deps.meetingStore.createFromShared(meeting);
     this.deps.emitEvent({ type: 'meeting.list.changed' });
     return created;

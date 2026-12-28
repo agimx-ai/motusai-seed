@@ -138,7 +138,6 @@ export type MeetingCloudStatus = {
   remoteMissing?: boolean;
   hasLocalChanges?: boolean;
   remoteVersion?: number | null;
-  viewerCount?: number;
   shareCount?: number;
   activeSnapshotCount?: number;
   webUrl?: string | null;
@@ -160,7 +159,6 @@ export type SharedMeetingSummary = {
   owner_username: string;
   role: 'owner' | 'shared';
   share_count: number;
-  viewer_count: number;
   web_snapshots_enabled: boolean;
   web_url?: string | null;
   meeting_created_at: string | null;
@@ -182,22 +180,6 @@ export type MeetingShareRule = {
   target_username?: string;
   target_department?: string;
   created_at?: string;
-};
-
-export type MeetingViewerRecord = {
-  user_id: string;
-  username: string;
-  display_name: string;
-  department: string;
-  view_count: number;
-  first_viewed_at: string;
-  last_viewed_at: string;
-};
-
-export type MeetingViewStats = {
-  viewer_count: number;
-  view_count: number;
-  viewers: MeetingViewerRecord[];
 };
 
 export type MeetingWebSnapshot = {
@@ -272,7 +254,6 @@ export type MeetingCloudOperation =
       targets: Array<{ target_type: MeetingShareTargetType; target_value: string }>;
     }
   | { type: 'shares.delete'; localMeetingId: string; shareId: string }
-  | { type: 'views.list'; localMeetingId: string }
   | { type: 'snapshots.list'; localMeetingId: string }
   | { type: 'snapshots.set_enabled'; localMeetingId: string; enabled: boolean }
   | {
@@ -290,7 +271,6 @@ export type MeetingCloudOperation =
       provider: MeetingCloudProvider;
       remoteId: string;
       providerPluginId?: string | null;
-      recordView?: boolean;
     }
   | {
       type: 'shared.save_local';

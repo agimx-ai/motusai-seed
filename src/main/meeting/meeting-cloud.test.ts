@@ -67,7 +67,6 @@ describe('MeetingCloudService', () => {
             owner_username: 'zhangsan',
             role: 'owner',
             share_count: 0,
-            viewer_count: 0,
             web_snapshots_enabled: true,
             web_url: 'https://edge.example.com/m/edge-mtg-1',
             meeting_created_at: record.created_at,
@@ -76,12 +75,11 @@ describe('MeetingCloudService', () => {
           },
         };
       }
-      if (args.method === 'GET' && args.path === '/edge-mtg-1?record_view=0') {
+      if (args.method === 'GET' && args.path === '/edge-mtg-1') {
         return {
           meeting: {
             id: 'edge-mtg-1',
             content_version: 1,
-            viewer_count: 3,
             share_count: 2,
             web_url: 'https://edge.example.com/m/edge-mtg-1',
           },
@@ -127,7 +125,7 @@ describe('MeetingCloudService', () => {
       localMeetingId: record.id,
     })) as MeetingCloudStatus;
     expect(cleanStatus.hasLocalChanges).toBe(false);
-    expect(cleanStatus.viewerCount).toBe(3);
+    expect(cleanStatus.shareCount).toBe(2);
     expect(cleanStatus.webUrl).toBe('https://edge.example.com/m/edge-mtg-1');
 
     // Editing local title marks hasLocalChanges = true
@@ -181,7 +179,6 @@ describe('MeetingCloudService', () => {
                 owner_username: 'lisi',
                 role: 'shared',
                 share_count: 1,
-                viewer_count: 1,
                 web_snapshots_enabled: false,
                 web_url: null,
                 meeting_created_at: '2026-06-01T09:00:00.000Z',
@@ -210,7 +207,6 @@ describe('MeetingCloudService', () => {
               owner_username: 'lisi',
               role: 'shared',
               share_count: 1,
-              viewer_count: 1,
               web_snapshots_enabled: false,
               web_url: null,
               meeting_created_at: '2026-06-01T09:00:00.000Z',
@@ -387,7 +383,6 @@ describe('MeetingCloudService', () => {
             owner_username: 'zhangsan',
             role: 'owner',
             share_count: 0,
-            viewer_count: 0,
             web_snapshots_enabled: true,
             web_url: 'https://edge.example.com/m/edge-mtg-active',
             meeting_created_at: record.created_at,
@@ -396,12 +391,11 @@ describe('MeetingCloudService', () => {
           },
         };
       }
-      if (args.method === 'GET' && args.path === '/edge-mtg-active?record_view=0') {
+      if (args.method === 'GET' && args.path === '/edge-mtg-active') {
         return {
           meeting: {
             id: 'edge-mtg-active',
             content_version: 1,
-            viewer_count: 0,
             share_count: remoteShares.length,
             web_url: 'https://edge.example.com/m/edge-mtg-active',
           },

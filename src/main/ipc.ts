@@ -768,7 +768,6 @@ export function registerIpc(runtime: SeedRuntime) {
             shareId: idStr,
           })
           .strict(),
-        z.object({ type: z.literal('views.list'), localMeetingId: idStr }).strict(),
         z.object({ type: z.literal('snapshots.list'), localMeetingId: idStr }).strict(),
         z
           .object({
@@ -801,7 +800,6 @@ export function registerIpc(runtime: SeedRuntime) {
             provider: providerEnum,
             remoteId: idStr,
             providerPluginId: z.string().max(160).nullable().optional(),
-            recordView: z.boolean().optional(),
           })
           .strict(),
         z

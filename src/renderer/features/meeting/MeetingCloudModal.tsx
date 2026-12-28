@@ -8,7 +8,6 @@ import {
   CloudOff,
   CloudUpload,
   Copy,
-  Eye,
   FileText,
   Globe,
   KeyRound,
@@ -40,7 +39,6 @@ import type {
   MeetingOrgDirectory,
   MeetingShareRule,
   MeetingSnapshotAccessMode,
-  MeetingViewStats,
   MeetingWebSnapshot,
   SharedMeetingDetail,
 } from '../../../shared/meeting';
@@ -137,10 +135,6 @@ export function MeetingCloudModal({
   const [directory, setDirectory] = useState<OrgDirectory | null>(null);
   const [loadingDirectory, setLoadingDirectory] = useState(false);
 
-  const [views, setViews] = useState<MeetingViewStats | null>(null);
-  const [viewersSubViewOpen, setViewersSubViewOpen] = useState(false);
-  const [loadingViews, setLoadingViews] = useState(false);
-
   const [snapshots, setSnapshots] = useState<MeetingWebSnapshot[]>([]);
   const [snapshotsEnabled, setSnapshotsEnabled] = useState(true);
   const [snapshotAccessMode, setSnapshotAccessMode] = useState<'off' | MeetingSnapshotAccessMode>('off');
@@ -165,7 +159,6 @@ export function MeetingCloudModal({
   useEffect(() => {
     if (!open) {
       setPickerOpen(false);
-      setViewersSubViewOpen(false);
       setQrTarget(null);
       setUnpublishConfirmOpen(false);
     }
@@ -195,14 +188,13 @@ export function MeetingCloudModal({
         if (!nextStatus.available || !nextStatus.connected || !localMeeting.cloud || nextStatus.remoteMissing) {
           setShares([]);
           setScopeMode('private');
-          setViews(null);
           setSnapshots([]);
           setSnapshotsEnabled(true);
           setSnapshotAccessMode('off');
           return;
         }
 
-        const [sharesRes, viewsRes, snapshotsRes] = await Promise.all([
+        const [sharesRes, snapshotsRes] = await Promise.all([
           nextStatus.hasOrg
             ? window.motusSeed
                 .meetingCloud<{ shares?: MeetingShareRule[] }>({
@@ -211,14 +203,6 @@ export function MeetingCloudModal({
                 })
                 .catch(() => ({ shares: [] as MeetingShareRule[] }))
             : Promise.resolve({ shares: [] as MeetingShareRule[] }),
-          nextStatus.hasOrg
-            ? window.motusSeed
-                .meetingCloud<MeetingViewStats>({
-                  type: 'views.list',
-                  localMeetingId: localMeeting.id,
-                })
-                .catch(() => null)
-            : Promise.resolve(null),
           window.motusSeed
             .meetingCloud<{ enabled?: boolean; snapshots?: MeetingWebSnapshot[] }>({
               type: 'snapshots.list',
@@ -237,8 +221,6 @@ export function MeetingCloudModal({
         } else {
           setScopeMode('private');
         }
-
-        setViews(viewsRes);
 
         const loadedSnaps = Array.isArray(snapshotsRes?.snapshots) ? snapshotsRes.snapshots : [];
         const loadedEnabled = snapshotsRes?.enabled !== false;
@@ -426,23 +408,6 @@ export function MeetingCloudModal({
     await loadDirectoryIfNeeded();
   };
 
-  const handleOpenViewers = async () => {
-    setViewersSubViewOpen(true);
-    if (!localMeeting) return;
-    setLoadingViews(true);
-    try {
-      const res = await window.motusSeed.meetingCloud<MeetingViewStats>({
-        type: 'views.list',
-        localMeetingId: localMeeting.id,
-      });
-      setViews(res);
-    } catch (error) {
-      toast.error(userFacingErrorMessage(error));
-    } finally {
-      setLoadingViews(false);
-    }
-  };
-
   const handleToggleSnapshots = async (nextMode: 'off' | MeetingSnapshotAccessMode) => {
     if (!localMeeting) return;
     setSnapshotAccessMode(nextMode);
@@ -589,11 +554,10 @@ export function MeetingCloudModal({
     .filter((s) => s.target_type === 'user')
     .map((s) => s.target_value);
 
-  const subViewOpen = pickerOpen || viewersSubViewOpen || qrTarget !== null;
+  const subViewOpen = pickerOpen || qrTarget !== null;
   const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : POPOVER_WIDTH;
   const isPublished = Boolean(binding && !status?.remoteMissing);
   const showUpdateStrip = Boolean(isPublished && status?.hasLocalChanges);
-  const viewerCount = views?.viewer_count ?? status?.viewerCount ?? 0;
 
   const qrSvg = useMemo(() => (qrTarget ? encodeQrSvg(qrTarget.url) : null), [qrTarget]);
 
@@ -614,13 +578,11 @@ export function MeetingCloudModal({
         ariaLabel={
           pickerOpen
             ? t('meeting.share.selectScopeTitle')
-            : viewersSubViewOpen
-              ? t('meeting.share.viewersTitle')
-              : qrTarget
-                ? t('meeting.share.qrTitle')
-                : isSharedView
-                  ? t('meeting.share.sharedBadge')
-                  : t('meeting.share.popoverTitle')
+            : qrTarget
+              ? t('meeting.share.qrTitle')
+              : isSharedView
+                ? t('meeting.share.sharedBadge')
+                : t('meeting.share.popoverTitle')
         }
         headerLeft={
           pickerOpen ? (
@@ -631,15 +593,6 @@ export function MeetingCloudModal({
             >
               <ChevronLeft size={15} />
               <span>{t('meeting.share.selectScopeTitle')}</span>
-            </button>
-          ) : viewersSubViewOpen ? (
-            <button
-              type="button"
-              onClick={() => setViewersSubViewOpen(false)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-            >
-              <ChevronLeft size={15} />
-              <span>{t('meeting.share.viewersTitle')}</span>
             </button>
           ) : qrTarget ? (
             <button
@@ -699,53 +652,6 @@ export function MeetingCloudModal({
               );
             }}
           />
-        ) : viewersSubViewOpen ? (
-          <div className="max-h-[68vh] space-y-2.5 overflow-y-auto p-3.5 text-xs">
-            <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
-              <span>
-                {t('meeting.share.viewersSummary', {
-                  people: views?.viewer_count ?? 0,
-                  views: views?.view_count ?? 0,
-                })}
-              </span>
-              {loadingViews && <Loader2 size={12} className="animate-spin" />}
-            </div>
-            {!views || views.viewers.length === 0 ? (
-              <div className="rounded-xl bg-black/[0.03] px-3 py-8 text-center text-[12px] text-muted-foreground dark:bg-white/[0.05]">
-                {t('meeting.share.viewersEmpty')}
-              </div>
-            ) : (
-              <LiquidGlassSection divided padded={false}>
-                {views.viewers.map((viewer) => (
-                  <div key={viewer.user_id} className="flex items-center justify-between gap-2.5 px-3 py-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-black/[0.07] text-[11.5px] font-semibold text-foreground dark:bg-white/[0.12]">
-                        {(viewer.display_name || viewer.username || '?').slice(0, 1).toUpperCase()}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] font-medium text-foreground">
-                          {viewer.display_name || viewer.username}
-                        </div>
-                        {viewer.department && (
-                          <div className="truncate text-[10.5px] text-muted-foreground">{viewer.department}</div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <div className="font-mono text-[10.5px] text-muted-foreground">
-                        {formatShortTime(viewer.last_viewed_at)}
-                      </div>
-                      {viewer.view_count > 1 && (
-                        <div className="text-[10px] text-muted-foreground/80">
-                          {t('meeting.share.viewerTimes', { count: viewer.view_count })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </LiquidGlassSection>
-            )}
-          </div>
         ) : qrTarget ? (
           <div className="space-y-3 p-4 text-center text-xs">
             <div className="mx-auto inline-flex rounded-2xl bg-white p-3 shadow-sm ring-1 ring-black/[0.08]">
@@ -1070,8 +976,8 @@ export function MeetingCloudModal({
                       {t('meeting.share.teamSection')}
                     </div>
 
-                    <LiquidGlassSection divided padded={false}>
-                      {/* Row 1: Who can view */}
+                    <LiquidGlassSection padded={false}>
+                      {/* Who can view */}
                       <div className="px-3 py-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-[12px] text-foreground">
@@ -1136,22 +1042,6 @@ export function MeetingCloudModal({
                           </button>
                         )}
                       </div>
-
-                      {/* Row 2: Real-name Viewers count */}
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenViewers()}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
-                      >
-                        <div className="flex items-center gap-2 text-[12px] text-foreground">
-                          <Eye size={14} className="text-muted-foreground" />
-                          <span>{t('meeting.share.viewerCountLabel')}</span>
-                        </div>
-                        <span className="inline-flex items-center gap-0.5 text-[12px] text-muted-foreground">
-                          <span>{t('meeting.share.viewerCountValue', { count: viewerCount })}</span>
-                          <ChevronRight size={13} />
-                        </span>
-                      </button>
                     </LiquidGlassSection>
 
                     {/* Removable chips for fine-grained targets */}
