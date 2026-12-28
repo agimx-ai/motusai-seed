@@ -13,8 +13,11 @@ const { mockCursor, primaryWorkArea, state, MockBrowserWindow } = vi.hoisted(() 
 
   class MockBrowserWindow {
     bounds: { x: number; y: number; width: number; height: number };
+    ctorOptions: Record<string, unknown>;
     visible = false;
-    opacity = 0;
+    opacity: number | undefined;
+    opacityCalls: number[] = [];
+    ignoreMouseCalls: Array<{ ignore: boolean; visibleAtCall: boolean }> = [];
     destroyed = false;
     ignoreMouse = false;
     sent: Array<{ channel: string; payload: unknown }> = [];
@@ -29,7 +32,9 @@ const { mockCursor, primaryWorkArea, state, MockBrowserWindow } = vi.hoisted(() 
       executeJavaScript: vi.fn(async () => true),
     };
 
-    constructor(opts: { x?: number; y?: number; width: number; height: number }) {
+    constructor(opts: { x?: number; y?: number; width: number; height: number; opacity?: number; [key: string]: unknown }) {
+      this.ctorOptions = { ...opts };
+      this.opacity = opts.opacity;
       this.bounds = {
         x: opts.x ?? 0,
         y: opts.y ?? 0,
@@ -62,9 +67,11 @@ const { mockCursor, primaryWorkArea, state, MockBrowserWindow } = vi.hoisted(() 
     };
     setOpacity = (v: number) => {
       this.opacity = v;
+      this.opacityCalls.push(v);
     };
     setIgnoreMouseEvents = (ignore: boolean) => {
       this.ignoreMouse = ignore;
+      this.ignoreMouseCalls.push({ ignore, visibleAtCall: this.visible });
     };
     destroy = () => {
       this.destroyed = true;
@@ -193,6 +200,70 @@ describe('meeting-overlay-window geometry and drag', () => {
       primaryWorkArea.x + primaryWorkArea.width - 8,
     );
     expect(bounds.y).toBe(200);
+    overlay.destroy();
+  });
+
+  it('avoids Windows Electron #56379 input loss and native setOpacity clashes across hide/show cycles', async () => {
+    state.allDisplays = [{ workArea: primaryWorkArea }];
+    const overlay = new MeetingOverlayWindow('win32');
+
+    // Place cursor far away during first show
+    mockCursor.x = 100;
+    mockCursor.y = 100;
+    overlay.updateState({ visible: true, mode: 'ball', status: 'recording' });
+    await Promise.resolve();
+
+    const win = state.lastCreatedWindow!;
+    expect(win.ctorOptions.focusable).toBe(false);
+    expect((win.ctorOptions.webPreferences as { backgroundThrottling?: boolean }).backgroundThrottling).toBe(true);
+    expect('opacity' in win.ctorOptions).toBe(false);
+    expect('type' in win.ctorOptions).toBe(false);
+    expect(win.opacityCalls).toEqual([]);
+    // On Windows, setIgnoreMouseEvents must only run after showInactive() makes the window visible.
+    expect(win.ignoreMouseCalls.length).toBeGreaterThan(0);
+    expect(win.ignoreMouseCalls.every((c) => c.visibleAtCall)).toBe(true);
+    expect(win.ignoreMouse).toBe(true);
+
+    // Hide overlay (e.g. user focused Seed main window)
+    overlay.updateState({ visible: false });
+    expect(win.isVisible()).toBe(false);
+    expect(win.ignoreMouse).toBe(false);
+    expect(win.opacityCalls).toEqual([]);
+
+    // Re-show overlay with cursor inside the right-docked ball -> must re-enable mouse input after showInactive()
+    const bounds = win.getBounds();
+    mockCursor.x = bounds.x + bounds.width - OVERLAY_WINDOW_PAD_X - OVERLAY_BALL_SIZE / 2;
+    mockCursor.y = bounds.y + OVERLAY_WINDOW_PAD_Y + OVERLAY_CAPSULE_HEIGHT / 2;
+    win.ignoreMouseCalls = [];
+
+    overlay.updateState({ visible: true, mode: 'ball', status: 'recording' });
+    await Promise.resolve();
+
+    expect(win.isVisible()).toBe(true);
+    expect(win.ignoreMouseCalls.length).toBeGreaterThan(0);
+    expect(win.ignoreMouseCalls.every((c) => c.visibleAtCall)).toBe(true);
+    expect(win.ignoreMouse).toBe(false);
+    expect(win.opacityCalls).toEqual([]);
+
+    overlay.destroy();
+  });
+
+  it('preserves macOS panel type and native opacity fade reveal behavior', async () => {
+    state.allDisplays = [{ workArea: primaryWorkArea }];
+    const overlay = new MeetingOverlayWindow('darwin');
+    mockCursor.x = 100;
+    mockCursor.y = 100;
+
+    overlay.updateState({ visible: true, mode: 'ball', status: 'recording' });
+    await Promise.resolve();
+
+    const win = state.lastCreatedWindow!;
+    expect(win.ctorOptions.type).toBe('panel');
+    expect(win.ctorOptions.opacity).toBe(0);
+    expect((win.ctorOptions.webPreferences as { backgroundThrottling?: boolean }).backgroundThrottling).toBe(true);
+    expect(win.opacityCalls).toContain(0);
+    expect(win.opacityCalls.at(-1)).toBe(1);
+
     overlay.destroy();
   });
 });

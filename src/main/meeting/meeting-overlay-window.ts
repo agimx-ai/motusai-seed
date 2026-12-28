@@ -81,7 +81,7 @@ export function resolveOverlayDockSide(
     mode === 'pill' || readyPrompt
       ? bounds.x + OVERLAY_WINDOW_PAD_X + OVERLAY_PILL_WIDTH / 2
       : currentDockSide === 'right'
-        ? bounds.x + OVERLAY_WINDOW_WIDTH - OVERLAY_WINDOW_PAD_X - OVERLAY_BALL_SIZE / 2
+        ? bounds.x + bounds.width - OVERLAY_WINDOW_PAD_X - OVERLAY_BALL_SIZE / 2
         : bounds.x + OVERLAY_WINDOW_PAD_X + OVERLAY_BALL_SIZE / 2;
   return visibleCenterX >= workArea.x + workArea.width / 2 ? 'right' : 'left';
 }
@@ -107,6 +107,7 @@ type ActiveDragState = {
 };
 
 export class MeetingOverlayWindow {
+  private readonly platform: NodeJS.Platform;
   private window: BrowserWindow | null = null;
   private dockSide: 'left' | 'right' = 'right';
   private savedPosition: MeetingOverlayPosition | null = null;
@@ -134,6 +135,18 @@ export class MeetingOverlayWindow {
     audioLevel: 0,
     readyPrompt: false,
   };
+
+  constructor(platform: NodeJS.Platform = process.platform) {
+    this.platform = platform;
+  }
+
+  private get isWindows(): boolean {
+    return this.platform === 'win32';
+  }
+
+  private get isMac(): boolean {
+    return this.platform === 'darwin';
+  }
 
   setSavedPosition(position: MeetingOverlayPosition | null): void {
     this.savedPosition = position ? { ...position } : null;
@@ -194,10 +207,11 @@ export class MeetingOverlayWindow {
       maximizable: false,
       minimizable: false,
       fullscreenable: false,
-      ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
+      ...(this.isMac ? { type: 'panel' as const } : {}),
       acceptFirstMouse: true,
       hasShadow: false,
-      opacity: 0,
+      // Avoid Win32 SetLayeredWindowAttributes (LWA_ALPHA) on transparent HWNDs; Windows hides via renderer CSS opacity.
+      ...(this.isWindows ? {} : { opacity: 0 }),
       show: false,
       webPreferences: {
         preload: join(__dirname, '../../preload/meeting-overlay.js'),
@@ -205,11 +219,13 @@ export class MeetingOverlayWindow {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
-        backgroundThrottling: false,
+        // Keep backgroundThrottling enabled: on Windows, focusable:false + backgroundThrottling:false triggers
+        // Electron #56379 where Chrome_RenderWidgetHostHWND stays hidden after hide() -> showInactive() and drops all clicks.
+        backgroundThrottling: true,
       },
     });
 
-    if (process.platform === 'darwin') {
+    if (this.isMac) {
       // skipTransformProcessType preserves the macOS Dock icon while visible across Spaces/fullscreen.
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       win.setAlwaysOnTop(true, 'floating');
@@ -266,10 +282,29 @@ export class MeetingOverlayWindow {
     return win;
   }
 
-  private setMouseIgnore(win: BrowserWindow, ignore: boolean): void {
-    if (win.isDestroyed() || this.ignoringMouseEvents === ignore) return;
+  private setMouseIgnore(win: BrowserWindow, ignore: boolean, force = false): void {
+    if (win.isDestroyed()) return;
+    if (!force && this.ignoringMouseEvents === ignore) return;
     this.ignoringMouseEvents = ignore;
     win.setIgnoreMouseEvents(ignore);
+  }
+
+  private isCursorInsideRect(cursor: Electron.Point, rect: OverlayRect, margin: number): boolean {
+    return (
+      cursor.x >= rect.x - margin &&
+      cursor.x <= rect.x + rect.width + margin &&
+      cursor.y >= rect.y - margin &&
+      cursor.y <= rect.y + rect.height + margin
+    );
+  }
+
+  private resolveDesiredMouseIgnore(win: BrowserWindow): boolean {
+    if (this.dragState || this.state.readyPrompt) return false;
+    const cursor = screen.getCursorScreenPoint();
+    const rect = this.getActiveCapsuleRect(win.getBounds());
+    const margin = this.state.mode === 'pill' ? 6 : 4;
+    if (this.isCursorInsideRect(cursor, rect, margin)) return false;
+    return this.state.mode === 'ball';
   }
 
   private getActiveCapsuleRect(bounds: Electron.Rectangle): OverlayRect {
@@ -285,7 +320,7 @@ export class MeetingOverlayWindow {
     }
     const x =
       this.state.dockSide === 'right'
-        ? bounds.x + OVERLAY_WINDOW_WIDTH - OVERLAY_WINDOW_PAD_X - OVERLAY_BALL_SIZE
+        ? bounds.x + bounds.width - OVERLAY_WINDOW_PAD_X - OVERLAY_BALL_SIZE
         : bounds.x + OVERLAY_WINDOW_PAD_X;
     return {
       x,
@@ -420,10 +455,14 @@ export class MeetingOverlayWindow {
         return;
       }
       win.webContents.send('seed:meeting-overlay:state', this.state);
-      win.setOpacity(0);
+      if (!this.isWindows) {
+        win.setOpacity(0);
+      }
       if (!win.isVisible()) {
         win.showInactive();
       }
+      // Always synchronize WS_EX_TRANSPARENT / mouse-ignore state after the window is shown.
+      this.setMouseIgnore(win, this.resolveDesiredMouseIgnore(win), true);
       const reveal = () => {
         if (win.isDestroyed() || token !== this.showToken || !this.state.visible) {
           if (token === this.showToken) this.revealing = false;
@@ -431,7 +470,10 @@ export class MeetingOverlayWindow {
         }
         this.revealing = false;
         this.revealed = true;
-        win.setOpacity(1);
+        if (!this.isWindows) {
+          win.setOpacity(1);
+        }
+        this.setMouseIgnore(win, this.resolveDesiredMouseIgnore(win), true);
         if (this.state.readyPrompt) {
           this.stopHoverPolling();
         } else {
@@ -476,11 +518,7 @@ export class MeetingOverlayWindow {
       const cursor = screen.getCursorScreenPoint();
       const rect = this.getActiveCapsuleRect(win.getBounds());
       const margin = this.state.mode === 'pill' ? 6 : 4;
-      const inside =
-        cursor.x >= rect.x - margin &&
-        cursor.x <= rect.x + rect.width + margin &&
-        cursor.y >= rect.y - margin &&
-        cursor.y <= rect.y + rect.height + margin;
+      const inside = this.isCursorInsideRect(cursor, rect, margin);
 
       const now = Date.now();
       if (inside) {
@@ -527,8 +565,10 @@ export class MeetingOverlayWindow {
       };
       this.dockSide = this.state.dockSide;
       if (this.window && !this.window.isDestroyed()) {
-        this.setMouseIgnore(this.window, false);
-        this.window.setOpacity(0);
+        this.setMouseIgnore(this.window, false, true);
+        if (!this.isWindows) {
+          this.window.setOpacity(0);
+        }
         this.window.webContents.send('seed:meeting-overlay:state', this.state);
         if (this.window.isVisible()) {
           this.window.hide();
@@ -553,11 +593,13 @@ export class MeetingOverlayWindow {
       if (becomingVisible || (!win.isVisible() && !this.revealing)) {
         this.stopHoverPolling();
         this.revealed = false;
-        this.setMouseIgnore(win, !this.state.readyPrompt && this.state.mode === 'ball');
+        if (!this.isWindows) {
+          this.setMouseIgnore(win, !this.state.readyPrompt && this.state.mode === 'ball');
+        }
         this.revealWhenPainted(win, ++this.showToken);
       } else {
         if (this.state.readyPrompt !== prevReadyPrompt) {
-          this.setMouseIgnore(win, !this.state.readyPrompt && this.state.mode === 'ball');
+          this.setMouseIgnore(win, this.resolveDesiredMouseIgnore(win), true);
         }
         if (!win.isDestroyed()) {
           win.webContents.send('seed:meeting-overlay:state', this.state);

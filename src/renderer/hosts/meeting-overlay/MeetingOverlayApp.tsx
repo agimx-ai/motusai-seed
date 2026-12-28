@@ -232,11 +232,16 @@ export function MeetingOverlayApp() {
     suppressClickRef.current = false;
   }, []);
 
-  const handleCapsuleLostPointerCapture = useCallback(() => {
-    if (dragRef.current?.dragging) {
+  const handleCapsuleLostPointerCapture = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (!dragRef.current?.dragging) return;
+      // On Windows WS_EX_NOACTIVATE windows, SetWindowPos during drag can drop pointer capture while
+      // the primary button is still pressed; only finish if the mouse button is no longer held.
+      if (e.pointerType === 'mouse' && (e.buttons & 1) !== 0) return;
       finishDrag();
-    }
-  }, [finishDrag]);
+    },
+    [finishDrag],
+  );
 
   const handleCapsuleDoubleClick = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
     if (suppressClickRef.current) return;
@@ -293,6 +298,7 @@ export function MeetingOverlayApp() {
   const visualState = resolveMeetingOverlayVisualState(state.status, state.transcriptionState ?? 'idle');
 
   useEffect(() => {
+    if (!state.visible) return;
     if (visualState === 'paused') {
       for (let i = 0; i < PAUSED_WAVE_BARS.length; i += 1) {
         const el = barRefs.current[i];
@@ -363,7 +369,7 @@ export function MeetingOverlayApp() {
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [visualState]);
+  }, [visualState, state.visible]);
 
   const isEn = state.locale === 'en-US';
   const isPaused = visualState === 'paused';
@@ -372,7 +378,7 @@ export function MeetingOverlayApp() {
   const anchorClass = isRight ? 'right-0' : 'left-0';
   const outerClass = `flex h-screen w-screen items-center px-[24px] bg-transparent ${
     isRight ? 'justify-end' : 'justify-start'
-  }`;
+  } ${state.visible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`;
 
   const capsuleBorderClass =
     visualState === 'disconnected'
