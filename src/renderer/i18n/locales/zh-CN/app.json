@@ -1745,7 +1745,8 @@
     },
     "emptySearch": "没有找到匹配的面聊记录",
     "untitled": "未命名面聊",
-    "deleteConfirm": "确定删除「{{title}}」？相关转写记录、总结和本地保留音频将一并移除。",
+    "deleteConfirmTitle": "删除「{{title}}」？",
+    "deleteConfirmDesc": "该记录的转写内容、AI 总结和本地保留音频将一并移除，此操作无法撤销。",
     "deleted": "已删除面聊记录",
     "batch": {
       "selectItem": "选择「{{title}}」",

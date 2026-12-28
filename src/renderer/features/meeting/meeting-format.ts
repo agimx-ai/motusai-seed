@@ -1,0 +1,74 @@
+const ZH_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+export function formatMeetingDuration(ms: number, locale: string): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const isZh = locale.toLowerCase().startsWith('zh');
+
+  if (hours > 0) {
+    if (isZh) return minutes > 0 ? `${hours}小时${minutes}分` : `${hours}小时`;
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  if (minutes > 0) {
+    if (isZh) return seconds > 0 ? `${minutes}分${seconds}秒` : `${minutes}分钟`;
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  }
+  return isZh ? `${seconds}秒` : `${seconds}s`;
+}
+
+export function formatMeetingListTime(
+  iso: string,
+  options: { includeDate: boolean; now?: Date },
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hhmm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (!options.includeDate) return hhmm;
+
+  const ref = options.now ?? new Date();
+  const mmdd = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  if (date.getFullYear() !== ref.getFullYear()) {
+    return `${date.getFullYear()}-${mmdd} ${hhmm}`;
+  }
+  return `${mmdd} ${hhmm}`;
+}
+
+export function resolveMeetingDayGroup(
+  iso: string,
+  locale: string,
+  labels: { today: string; yesterday: string; earlier: string },
+  now: Date = new Date(),
+): { key: string; label: string } {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return { key: 'earlier', label: labels.earlier };
+  }
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfTarget) / 86_400_000);
+
+  if (diffDays <= 0) return { key: 'today', label: labels.today };
+  if (diffDays === 1) return { key: 'yesterday', label: labels.yesterday };
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const key = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const sameYear = date.getFullYear() === now.getFullYear();
+
+  if (isZh) {
+    const weekday = ZH_WEEKDAYS[date.getDay()];
+    const md = `${date.getMonth() + 1}月${date.getDate()}日`;
+    return {
+      key,
+      label: sameYear ? `${md} ${weekday}` : `${date.getFullYear()}年${md} ${weekday}`,
+    };
+  }
+
+  const label = sameYear
+    ? date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return { key, label };
+}

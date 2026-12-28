@@ -1745,7 +1745,8 @@
     },
     "emptySearch": "No matching meetings found",
     "untitled": "Untitled Meeting",
-    "deleteConfirm": "Delete “{{title}}”? Transcripts, summaries, and saved audio will be removed.",
+    "deleteConfirmTitle": "Delete “{{title}}”?",
+    "deleteConfirmDesc": "Transcripts, AI summaries, and saved audio for this meeting will be removed. This cannot be undone.",
     "deleted": "Meeting deleted",
     "batch": {
       "selectItem": "Select “{{title}}”",

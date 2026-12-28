@@ -6,29 +6,9 @@ import { useTranslation } from 'react-i18next';
 import type { MeetingRecord } from '../../../shared/meeting';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
+import { formatMeetingDuration, formatMeetingListTime, resolveMeetingDayGroup } from './meeting-format';
 
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.webm']);
-
-function formatDuration(ms: number): string {
-  const sec = Math.max(0, Math.floor(ms / 1000));
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  return `${String(min).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-}
-
-type DateGroupKey = 'today' | 'yesterday' | 'last7Days' | 'earlier';
-
-function resolveDateGroup(iso: string, now: Date): DateGroupKey {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return 'earlier';
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.round((startOfToday - startOfTarget) / 86_400_000);
-  if (diffDays <= 0) return 'today';
-  if (diffDays === 1) return 'yesterday';
-  if (diffDays <= 7) return 'last7Days';
-  return 'earlier';
-}
 
 function hasAudioExt(name: string): boolean {
   const dot = name.lastIndexOf('.');
@@ -67,29 +47,34 @@ export function MeetingHistoryList({
     () => getLiquidGlassFloatingStyle(glassAppearance, 'pill'),
     [glassAppearance],
   );
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingSingleDelete, setPendingSingleDelete] = useState<{ id: string; title: string } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
-  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const lastAnchorIdRef = useRef<string | null>(null);
 
   const groups = useMemo(() => {
     const now = new Date();
-    const buckets: Record<DateGroupKey, MeetingRecord[]> = {
-      today: [],
-      yesterday: [],
-      last7Days: [],
-      earlier: [],
+    const labels = {
+      today: t('meeting.groups.today'),
+      yesterday: t('meeting.groups.yesterday'),
+      earlier: t('meeting.groups.earlier'),
     };
+    const grouped: Array<{ key: string; label: string; items: MeetingRecord[] }> = [];
+    const byKey = new Map<string, { key: string; label: string; items: MeetingRecord[] }>();
     for (const item of items) {
-      buckets[resolveDateGroup(item.created_at, now)].push(item);
+      const info = resolveMeetingDayGroup(item.created_at, i18n.language, labels, now);
+      let bucket = byKey.get(info.key);
+      if (!bucket) {
+        bucket = { key: info.key, label: info.label, items: [] };
+        byKey.set(info.key, bucket);
+        grouped.push(bucket);
+      }
+      bucket.items.push(item);
     }
-    return (['today', 'yesterday', 'last7Days', 'earlier'] as const)
-      .filter((key) => buckets[key].length > 0)
-      .map((key) => ({ key, items: buckets[key] }));
-  }, [items]);
+    return grouped;
+  }, [items, i18n.language, t]);
 
   const orderedSelectableIds = useMemo(
     () => groups.flatMap((group) => group.items.filter((item) => !isMeetingLive(item)).map((item) => item.id)),
@@ -121,7 +106,7 @@ export function MeetingHistoryList({
   }, [selectableIdSet]);
 
   useEffect(() => {
-    if (!selectionMode || batchConfirmOpen || batchDeleting) return;
+    if (!selectionMode || batchConfirmOpen || deleting) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
@@ -130,13 +115,13 @@ export function MeetingHistoryList({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectionMode, batchConfirmOpen, batchDeleting]);
+  }, [selectionMode, batchConfirmOpen, deleting]);
 
   const toggleSelectItem = (id: string, shiftKey = false) => {
     if (!selectableIdSet.has(id)) return;
     const anchorId = lastAnchorIdRef.current;
     lastAnchorIdRef.current = id;
-    setConfirmDeleteId(null);
+    setPendingSingleDelete(null);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (shiftKey && anchorId && selectableIdSet.has(anchorId)) {
@@ -171,13 +156,25 @@ export function MeetingHistoryList({
     setBatchConfirmOpen(false);
   };
 
-  const handleConfirmBatchDelete = async () => {
+  const handleConfirmDelete = async () => {
+    if (pendingSingleDelete) {
+      const targetId = pendingSingleDelete.id;
+      setDeleting(true);
+      try {
+        await onDelete(targetId);
+        setPendingSingleDelete(null);
+      } finally {
+        setDeleting(false);
+      }
+      return;
+    }
+
     const ids = Array.from(selectedIds);
     if (ids.length === 0) {
       setBatchConfirmOpen(false);
       return;
     }
-    setBatchDeleting(true);
+    setDeleting(true);
     try {
       if (onBatchDelete) {
         await onBatchDelete(ids);
@@ -188,7 +185,7 @@ export function MeetingHistoryList({
       }
       clearSelection();
     } finally {
-      setBatchDeleting(false);
+      setDeleting(false);
     }
   };
 
@@ -254,25 +251,39 @@ export function MeetingHistoryList({
             {groups.map((group) => (
               <section key={group.key} className="grid min-w-0 grid-cols-1 gap-1.5">
                 <h2 className="px-1 text-[11.5px] font-medium tracking-wide text-foreground/45">
-                  {t(`meeting.groups.${group.key}`)}
+                  {group.label}
                 </h2>
 
                 <div className="divide-y divide-border/70 overflow-hidden rounded-[var(--radius-card)] border border-border bg-card">
                   {group.items.map((item) => {
                     const isLive = isMeetingLive(item);
                     const isSelected = selectedIds.has(item.id);
-                    const confirming = !selectionMode && confirmDeleteId === item.id;
                     const displayTitle = item.title || t('meeting.untitled');
-                    const timeLabel = new Date(item.created_at).toLocaleTimeString(i18n.language, {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    });
+                    const timeLabel = formatMeetingListTime(item.created_at, { includeDate: false });
+                    const fullDateTime = formatMeetingListTime(item.created_at, { includeDate: true });
+                    const durationLabel =
+                      item.duration_ms > 0 ? formatMeetingDuration(item.duration_ms, i18n.language) : null;
+                    const titleIncludesTime = Boolean(timeLabel && displayTitle.trim().endsWith(timeLabel));
+                    const showMetaTime = Boolean(timeLabel && !titleIncludesTime);
+                    const summaryText = item.summary?.overview?.trim() || '';
+                    const succeededExports = item.exports.filter((exp) => exp.status === 'succeeded');
+                    const visibleExports = succeededExports.slice(0, 2);
+                    const overflowExports = succeededExports.length - visibleExports.length;
+
+                    const handleRowActivate = (shiftKey: boolean) => {
+                      if (selectionMode && !isLive) {
+                        toggleSelectItem(item.id, shiftKey);
+                        return;
+                      }
+                      onSelect(item.id);
+                    };
 
                     return (
                       <div
                         key={item.id}
                         data-selected={isSelected || undefined}
-                        className={`group flex min-w-0 items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                        onClick={(event) => handleRowActivate(event.shiftKey)}
+                        className={`group flex min-w-0 cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors ${
                           isSelected
                             ? 'bg-black/[0.045] hover:bg-black/[0.06] dark:bg-white/[0.07] dark:hover:bg-white/[0.09]'
                             : 'hover:bg-black/[0.028] dark:hover:bg-white/[0.04]'
@@ -323,132 +334,105 @@ export function MeetingHistoryList({
                             </div>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              if (selectionMode && !isLive) {
-                                toggleSelectItem(item.id, event.shiftKey);
-                                return;
-                              }
-                              onSelect(item.id);
-                            }}
-                            className="flex min-w-0 flex-1 cursor-pointer items-center text-left focus-visible:outline-none"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="truncate text-[13.5px] font-medium text-foreground">
-                                  {displayTitle}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleRowActivate(event.shiftKey);
+                                }}
+                                className="min-w-0 cursor-pointer truncate text-left text-[13.5px] font-medium text-foreground focus-visible:underline focus-visible:outline-none"
+                              >
+                                {displayTitle}
+                              </button>
+                              {isLive && (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 text-[10.5px] font-medium text-blue-600 dark:text-blue-400">
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
+                                  {t(`meeting.status.${item.status}`)}
                                 </span>
-                                {isLive && (
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-2 py-0.5 text-[10.5px] font-medium text-blue-600 dark:text-blue-400">
-                                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
-                                    {t(`meeting.status.${item.status}`)}
+                              )}
+                              {!isLive && item.cloud?.is_actively_shared && (
+                                <Tooltip content={t('meeting.share.publishedBadgeTooltip')}>
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#007aff]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
+                                    <Cloud size={10} />
+                                    <span>{t('meeting.share.publishedShort')}</span>
                                   </span>
-                                )}
-                                {!isLive && item.cloud?.is_actively_shared && (
-                                  <Tooltip content={t('meeting.share.publishedBadgeTooltip')}>
-                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#007aff]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]">
-                                      <Cloud size={10} />
-                                      <span>{t('meeting.share.publishedShort')}</span>
-                                    </span>
-                                  </Tooltip>
-                                )}
-                              </div>
-                              {item.summary?.overview && (
-                                <p className="mt-0.5 truncate text-[12px] text-foreground/50">{item.summary.overview}</p>
+                                </Tooltip>
+                              )}
+                              {!selectionMode &&
+                                visibleExports.map((exp) => {
+                                  const canOpen = Boolean(exp.external_url || exp.local_path);
+                                  return (
+                                    <Tooltip
+                                      key={exp.target_key}
+                                      content={canOpen ? t('meeting.export.openTarget') : exp.target_label}
+                                    >
+                                      <span className="inline-flex shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={!canOpen}
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            if (exp.external_url) onOpenExternalUrl(exp.external_url);
+                                            else if (exp.local_path) onRevealFile(exp.local_path);
+                                          }}
+                                          className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 transition-colors hover:bg-emerald-500/18 disabled:cursor-default disabled:hover:bg-emerald-500/10 dark:text-emerald-400"
+                                        >
+                                          <CheckCircle2 size={10} />
+                                          <span className="max-w-[84px] truncate">{exp.target_label}</span>
+                                          {canOpen && <ExternalLink size={9.5} />}
+                                        </button>
+                                      </span>
+                                    </Tooltip>
+                                  );
+                                })}
+                              {!selectionMode && overflowExports > 0 && (
+                                <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                                  +{overflowExports}
+                                </span>
                               )}
                             </div>
-                          </button>
+                            {(showMetaTime || summaryText) && (
+                              <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-foreground/50">
+                                {showMetaTime && (
+                                  <span className="shrink-0 tabular-nums text-foreground/45">{timeLabel}</span>
+                                )}
+                                {showMetaTime && summaryText && (
+                                  <span aria-hidden="true" className="shrink-0 text-foreground/25">
+                                    ·
+                                  </span>
+                                )}
+                                {summaryText && <span className="min-w-0 truncate">{summaryText}</span>}
+                              </p>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2.5 text-[12px] text-foreground/45">
-                          {!confirming &&
-                            !selectionMode &&
-                            (() => {
-                              const succeeded = item.exports.filter((exp) => exp.status === 'succeeded');
-                              const visible = succeeded.slice(0, 2);
-                              const overflow = succeeded.length - visible.length;
-                              return (
-                                <>
-                                  {visible.map((exp) => {
-                                    const canOpen = Boolean(exp.external_url || exp.local_path);
-                                    return (
-                                      <Tooltip
-                                        key={exp.target_key}
-                                        content={canOpen ? t('meeting.export.openTarget') : exp.target_label}
-                                      >
-                                        <span className="inline-flex">
-                                          <button
-                                            type="button"
-                                            disabled={!canOpen}
-                                            onClick={() => {
-                                              if (exp.external_url) onOpenExternalUrl(exp.external_url);
-                                              else if (exp.local_path) onRevealFile(exp.local_path);
-                                            }}
-                                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emerald-600 transition-colors hover:bg-emerald-500/10 disabled:cursor-default disabled:hover:bg-transparent dark:text-emerald-400"
-                                          >
-                                            <CheckCircle2 size={11} />
-                                            <span className="max-w-[84px] truncate">{exp.target_label}</span>
-                                            {canOpen && <ExternalLink size={10} />}
-                                          </button>
-                                        </span>
-                                      </Tooltip>
-                                    );
-                                  })}
-                                  {overflow > 0 && (
-                                    <span className="rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400">
-                                      +{overflow}
-                                    </span>
-                                  )}
-                                </>
-                              );
-                            })()}
-
-                          {confirming ? (
-                            <div className="flex items-center gap-1 rounded-lg bg-rose-500/10 px-2 py-0.5 text-[11.5px]">
-                              <button
-                                type="button"
-                                disabled={deletingId === item.id}
-                                onClick={async () => {
-                                  setDeletingId(item.id);
-                                  try {
-                                    await onDelete(item.id);
-                                  } finally {
-                                    setDeletingId(null);
-                                    setConfirmDeleteId(null);
-                                  }
-                                }}
-                                className="cursor-pointer rounded bg-rose-600 px-1.5 py-0.5 font-medium text-white hover:bg-rose-500"
-                              >
-                                {t('meeting.delete')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="cursor-pointer px-1 text-foreground/65 hover:text-foreground"
-                              >
-                                {t('meeting.cancel')}
-                              </button>
-                            </div>
-                          ) : selectionMode ? (
-                            <div className="flex items-center gap-2.5">
-                              <span className="font-mono tabular-nums">{timeLabel}</span>
-                              <span className="font-mono tabular-nums text-foreground/40">
-                                {formatDuration(item.duration_ms)}
+                        <div
+                          className="flex shrink-0 items-center text-[12px] text-foreground/45"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {selectionMode ? (
+                            durationLabel ? (
+                              <span className="tabular-nums" title={fullDateTime || undefined}>
+                                {durationLabel}
                               </span>
-                            </div>
+                            ) : null
                           ) : (
                             <div className="group/slot grid shrink-0 items-center justify-items-end">
-                              <div className="col-start-1 row-start-1 flex items-center gap-2.5 transition-opacity group-hover:pointer-events-none group-hover:opacity-0 group-has-[button:focus-visible]/slot:pointer-events-none group-has-[button:focus-visible]/slot:opacity-0">
-                                <span className="font-mono tabular-nums">{timeLabel}</span>
-                                <span className="font-mono tabular-nums text-foreground/40">
-                                  {formatDuration(item.duration_ms)}
+                              {durationLabel && (
+                                <span
+                                  title={fullDateTime || undefined}
+                                  className="col-start-1 row-start-1 tabular-nums transition-opacity group-hover:pointer-events-none group-hover:opacity-0 group-has-[button:focus-visible]/slot:pointer-events-none group-has-[button:focus-visible]/slot:opacity-0"
+                                >
+                                  {durationLabel}
                                 </span>
-                              </div>
+                              )}
                               <Tooltip content={t('meeting.delete')}>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteId(item.id)}
+                                  onClick={() => setPendingSingleDelete({ id: item.id, title: displayTitle })}
                                   aria-label={t('meeting.delete')}
                                   className="pointer-events-none col-start-1 row-start-1 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-foreground/40 opacity-0 transition-all group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-rose-500/10 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
                                 >
@@ -507,21 +491,33 @@ export function MeetingHistoryList({
       )}
 
       <ConfirmDialog
-        open={batchConfirmOpen}
-        title={t('meeting.batch.confirmTitle', { count: selectedIds.size })}
-        description={t('meeting.batch.confirmDesc')}
+        open={Boolean(pendingSingleDelete) || batchConfirmOpen}
+        title={
+          pendingSingleDelete
+            ? t('meeting.deleteConfirmTitle', { title: pendingSingleDelete.title })
+            : t('meeting.batch.confirmTitle', { count: selectedIds.size })
+        }
+        description={
+          pendingSingleDelete ? t('meeting.deleteConfirmDesc') : t('meeting.batch.confirmDesc')
+        }
         icon={
           <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-destructive/10 text-destructive">
             <Trash2 size={17} strokeWidth={1.8} />
           </span>
         }
         tone="danger"
-        confirmLabel={t('meeting.batch.deleteCount', { count: selectedIds.size })}
+        confirmLabel={
+          pendingSingleDelete
+            ? t('meeting.delete')
+            : t('meeting.batch.deleteCount', { count: selectedIds.size })
+        }
         cancelLabel={t('meeting.cancel')}
-        busy={batchDeleting}
-        onConfirm={() => void handleConfirmBatchDelete()}
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
         onCancel={() => {
-          if (!batchDeleting) setBatchConfirmOpen(false);
+          if (deleting) return;
+          setPendingSingleDelete(null);
+          setBatchConfirmOpen(false);
         }}
       />
     </div>

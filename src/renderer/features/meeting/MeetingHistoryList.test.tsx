@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MeetingRecord } from '../../../shared/meeting';
 import { SeedI18nProvider } from '../../i18n';
+import { formatMeetingDuration, formatMeetingListTime, resolveMeetingDayGroup } from './meeting-format';
 import { MeetingHistoryList } from './MeetingHistoryList';
 
 function buildMeeting(id: string, title: string, status: MeetingRecord['status'] = 'completed'): MeetingRecord {
@@ -117,5 +118,98 @@ describe('MeetingHistoryList grouped cards and multi-select batch delete', () =>
       expect(onBatchDelete).toHaveBeenCalledWith(['m-1', 'm-3']);
     });
     expect(screen.queryByText('已选 2 项')).toBeNull();
+  });
+
+  it('groups older items by exact day, avoids duplicating time on default titles, and keeps duration flush-right', async () => {
+    expect(formatMeetingDuration(7_000, 'zh-CN')).toBe('7秒');
+    expect(formatMeetingDuration(60_000, 'zh-CN')).toBe('1分钟');
+    expect(formatMeetingDuration(100_000, 'zh-CN')).toBe('1分40秒');
+    expect(formatMeetingDuration(4_500_000, 'zh-CN')).toBe('1小时15分');
+    expect(formatMeetingDuration(100_000, 'en-US')).toBe('1m 40s');
+    expect(formatMeetingDuration(7_000, 'en-US')).toBe('7s');
+
+    const refNow = new Date(2026, 11, 28, 13, 30, 0);
+    const sameYearIso = new Date(2026, 11, 24, 14, 8, 0).toISOString();
+    const prevYearIso = new Date(2025, 11, 24, 14, 8, 0).toISOString();
+    expect(formatMeetingListTime(sameYearIso, { includeDate: false, now: refNow })).toBe('14:08');
+    expect(formatMeetingListTime(sameYearIso, { includeDate: true, now: refNow })).toBe('12-24 14:08');
+    expect(formatMeetingListTime(prevYearIso, { includeDate: true, now: refNow })).toBe('2025-12-24 14:08');
+    expect(
+      resolveMeetingDayGroup(sameYearIso, 'zh-CN', { today: '今天', yesterday: '昨天', earlier: '更早' }, refNow),
+    ).toEqual({ key: '2026-12-24', label: '12月24日 周四' });
+    expect(
+      resolveMeetingDayGroup(prevYearIso, 'zh-CN', { today: '今天', yesterday: '昨天', earlier: '更早' }, refNow),
+    ).toEqual({ key: '2025-12-24', label: '2025年12月24日 周三' });
+
+    const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000);
+    threeDaysAgo.setHours(14, 8, 0, 0);
+    const recentTitledItem: MeetingRecord = {
+      ...buildMeeting('m-old-titled', '三天前的评审'),
+      duration_ms: 100_000,
+      created_at: threeDaysAgo.toISOString(),
+      updated_at: threeDaysAgo.toISOString(),
+    };
+    const recentDefaultItem: MeetingRecord = {
+      ...buildMeeting('m-old-default', '面聊记录 14:08'),
+      duration_ms: 7_000,
+      created_at: threeDaysAgo.toISOString(),
+      updated_at: threeDaysAgo.toISOString(),
+    };
+
+    render(
+      <SeedI18nProvider>
+        <MeetingHistoryList
+          items={[buildMeeting('m-today', '今天的沟通'), recentTitledItem, recentDefaultItem]}
+          query=""
+          onSelect={vi.fn()}
+          onDelete={vi.fn(async () => {})}
+          onOpenExternalUrl={vi.fn()}
+          onRevealFile={vi.fn()}
+          onImportAudioFile={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const expectedDayLabel = resolveMeetingDayGroup(threeDaysAgo.toISOString(), 'zh-CN', {
+      today: '今天',
+      yesterday: '昨天',
+      earlier: '更早',
+    }).label;
+    expect(await screen.findByText(expectedDayLabel)).toBeTruthy();
+    expect(screen.getByText('12秒')).toBeTruthy();
+    expect(screen.getByText('1分40秒')).toBeTruthy();
+    expect(screen.getByText('7秒')).toBeTruthy();
+    // Only the titled 14:08 item renders 14:08 on the secondary line; default "面聊记录 14:08" does not duplicate it
+    expect(screen.getAllByText('14:08')).toHaveLength(1);
+  });
+
+  it('uses the unified global ConfirmDialog for single-row delete', async () => {
+    const onDelete = vi.fn(async () => {});
+
+    render(
+      <SeedI18nProvider>
+        <MeetingHistoryList
+          items={[buildMeeting('m-single', '产品评审会')]}
+          query=""
+          onSelect={vi.fn()}
+          onDelete={onDelete}
+          onOpenExternalUrl={vi.fn()}
+          onRevealFile={vi.fn()}
+          onImportAudioFile={vi.fn()}
+        />
+      </SeedI18nProvider>,
+    );
+
+    const deleteBtn = await screen.findByRole('button', { name: '删除' });
+    fireEvent.click(deleteBtn);
+
+    expect(await screen.findByText('删除「产品评审会」？')).toBeTruthy();
+    const dialog = screen.getByRole('alertdialog');
+    const confirmBtn = dialog.querySelector('button:last-child') as HTMLButtonElement;
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(onDelete).toHaveBeenCalledWith('m-single');
+    });
   });
 });

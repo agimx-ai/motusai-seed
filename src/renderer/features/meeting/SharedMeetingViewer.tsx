@@ -2,6 +2,7 @@ import { Clock, FileText, Users } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MeetingDetail, MeetingSegment, SharedMeetingDetail } from '../../../shared/meeting';
+import { formatMeetingDuration } from './meeting-format';
 import { MeetingSummaryPane } from './MeetingSummaryPane';
 
 function formatTimestamp(ms: number): string {
@@ -13,16 +14,6 @@ function formatTimestamp(ms: number): string {
     return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
-function formatDuration(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(totalSec / 3600);
-  const minutes = Math.floor((totalSec % 3600) / 60);
-  const seconds = totalSec % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${seconds > 0 ? `${seconds}s` : ''}`.trim();
-  return `${seconds}s`;
 }
 
 type SharedMeetingViewerProps = {
@@ -88,7 +79,7 @@ export function SharedMeetingViewer({
       <span className="inline-flex items-center gap-1">
         <Clock size={12} />
         <span>{createdLabel}</span>
-        {shared.duration_ms > 0 && <span>· {formatDuration(shared.duration_ms)}</span>}
+        {shared.duration_ms > 0 && <span>· {formatMeetingDuration(shared.duration_ms, i18n.language)}</span>}
       </span>
       <span className="inline-flex items-center gap-1 rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] dark:bg-white/[0.08]">
         <FileText size={11} />
