@@ -2232,7 +2232,7 @@ export function WorkbenchCloudModal({
                 </div>
 
                 <LiquidGlassSection divided padded={false}>
-                  {/* Row 1: 访问范围 (仅自己 / 企业全员 / 指定范围 -> 二级选人面板) */}
+                  {/* Row 1: 访问范围 (仅自己 / 指定范围 -> 二级选人面板；存量企业全员仅回显) */}
                   <div className="px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-[12px] text-foreground">
@@ -2249,6 +2249,7 @@ export function WorkbenchCloudModal({
                             void openScopePicker();
                             return;
                           }
+                          if (next === 'org') return;
                           setScopeMode(next);
                           void applyShareChange({ scope: next, preset: sharePreset });
                         }}
@@ -2261,7 +2262,9 @@ export function WorkbenchCloudModal({
                         </SelectTrigger>
                         <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                           <SelectItem value="private">{t('workbench.cloud.scopePrivate', '仅自己')}</SelectItem>
-                          <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
+                          {scopeMode === 'org' && (
+                            <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
+                          )}
                           <SelectItem value="custom">{t('workbench.cloud.scopeCustom', '指定范围')}</SelectItem>
                         </SelectContent>
                       </Select>
@@ -2717,15 +2720,14 @@ export function WorkbenchCloudModal({
                             void openScopePicker({ kind: 'workmate' });
                             return;
                           }
+                          if (nextScope === 'org') return;
                           void applyWorkmatePolicyChange({
                             internalScope: nextScope,
                             ...(nextScope === 'off' ? { externalEnabled: false } : {}),
                             toastMessage:
                               nextScope === 'off'
                                 ? '已关闭搭子协作'
-                                : nextScope === 'owner'
-                                  ? '已设为仅自己可用搭子'
-                                  : '已对企业全员开放搭子',
+                                : '已设为仅自己可用搭子',
                           });
                         }}
                       >
@@ -2738,7 +2740,9 @@ export function WorkbenchCloudModal({
                         <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                           <SelectItem value="off">关闭</SelectItem>
                           <SelectItem value="owner">仅自己</SelectItem>
-                          <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
+                          {effectiveWorkmateInternalScope === 'org' && (
+                            <SelectItem value="org">{t('workbench.cloud.scopeOrg', '企业全员')}</SelectItem>
+                          )}
                           <SelectItem value="custom">指定范围</SelectItem>
                         </SelectContent>
                       </Select>
@@ -2987,6 +2991,7 @@ export function WorkbenchCloudModal({
                                     void openScopePicker({ kind: 'channel', channel: ch });
                                     return;
                                   }
+                                  if (nextVis === 'org') return;
                                   void applyChannelPublication(ch, {
                                     visibility: nextVis,
                                     dataAccess,
@@ -3005,7 +3010,9 @@ export function WorkbenchCloudModal({
                                 </SelectTrigger>
                                 <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                                   <SelectItem value="off">{t('workbench.cloud.channelOff', '未发布')}</SelectItem>
-                                  <SelectItem value="org">{t('workbench.cloud.channelOrg', '企业全员')}</SelectItem>
+                                  {visibility === 'org' && (
+                                    <SelectItem value="org">{t('workbench.cloud.channelOrg', '企业全员')}</SelectItem>
+                                  )}
                                   <SelectItem value="custom">
                                     {t('workbench.cloud.channelCustom', '指定范围')}
                                   </SelectItem>

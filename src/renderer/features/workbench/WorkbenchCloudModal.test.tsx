@@ -33,6 +33,13 @@ const SAMPLE_APP: WorkbenchManifestAppEntry = {
 function setupWorkbenchBridge(options?: {
   owned?: Array<Record<string, unknown>>;
   sharedWithMe?: Array<Record<string, unknown>>;
+  shares?: Array<{
+    id: string;
+    target_type: 'user' | 'department' | 'org' | 'public';
+    target_value: string;
+    permission: string;
+    data_access: string;
+  }>;
   hasLocalChanges?: boolean;
   publishChannels?: Array<{
     id: string;
@@ -63,6 +70,17 @@ function setupWorkbenchBridge(options?: {
   directory?: Record<string, unknown>;
 }) {
   const snapshotStore = [...(options?.webSnapshots ?? [])];
+  let shareStore = options?.shares
+    ? [...options.shares]
+    : [
+        {
+          id: 'share-org',
+          target_type: 'org' as const,
+          target_value: 'org-1',
+          permission: 'view_only',
+          data_access: 'read',
+        },
+      ];
   let webSnapshotsEnabled = true;
   const workbenchCall = vi.fn(async (op: { type: string; [key: string]: unknown }) => {
     if (op.type === 'cloud.available') return { available: true };
@@ -94,16 +112,21 @@ function setupWorkbenchBridge(options?: {
     }
     if (op.type === 'cloud.shares') {
       return {
-        shares: [
-          {
-            id: 'share-org',
-            target_type: 'org',
-            target_value: 'org-1',
-            permission: 'view_only',
-            data_access: 'read',
-          },
-        ],
+        shares: [...shareStore],
       };
+    }
+    if (op.type === 'cloud.sync_shares') {
+      const nextTargets = Array.isArray(op.targets)
+        ? (op.targets as Array<{ targetType: 'user' | 'department' | 'org'; targetValue: string }>)
+        : [];
+      shareStore = nextTargets.map((item, idx) => ({
+        id: `share-${idx}`,
+        target_type: item.targetType,
+        target_value: item.targetValue,
+        permission: String(op.permission ?? 'view_only'),
+        data_access: String(op.dataAccess ?? 'read'),
+      }));
+      return { shares: [...shareStore] };
     }
     if (op.type === 'cloud.local_status') {
       return {
@@ -2039,5 +2062,258 @@ describe('WorkbenchCloudModal multi-org auto-binding and legacy backfill', () =>
       expect(workmateGetGovernance).toHaveBeenCalledWith({ workbenchId: 'wb-b' });
     });
     expect(screen.queryByText('外部协作')).toBeNull();
+  });
+
+  it('hides the org-wide scope option across team share, workmate, and external channels when not already org-scoped', async () => {
+    const { workbenchCall } = setupWorkbenchBridge({
+      shares: [],
+      owned: [
+        {
+          id: 'wb-123',
+          slug: 'wb-123',
+          title: '渠道填报工作台',
+          description: '',
+          owner_username: 'owner',
+          owner_display_name: 'Owner',
+          data_space_id: 'ds-123',
+          head_seq: 1,
+          is_fork: false,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          fork_count: 0,
+          share_count: 0,
+          data_record_count: 0,
+          workmate_mode: 'org',
+          updated_at: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+      publishChannels: [{ id: 'dingtalk', name: '钉钉' }],
+      channelPublications: [],
+    });
+
+    const workmateGetGovernance = vi.fn(async () => ({
+      org_allow_external_workmate: true,
+      share_card: {
+        id: 'card-owner',
+        workbench_id: 'wb-123',
+        org_id: 'org-1',
+        org_name: '测试企业',
+        owner_user_id: 'u-self',
+        owner_display_name: '我',
+        workbench_title: '渠道填报工作台',
+        workbench_icon: null,
+        scope: 'org' as const,
+        internal_scope: 'owner' as const,
+        interaction_mode: 'propose_mutations' as const,
+        external_enabled: false,
+        external_interaction_mode: 'read_only' as const,
+        external_join_approval: false,
+        external_redaction_fields: [],
+        allowed_department_ids: [],
+        allowed_user_ids: [],
+        allowed_usernames: [],
+        share_code: 'WM-OWN1-2222',
+        active: true,
+        created_at: '2026-12-20T00:00:00.000Z',
+        updated_at: '2026-12-20T00:00:00.000Z',
+      },
+      invite_codes: [],
+      pending_join_requests: [],
+      connected_rooms: [],
+    }));
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workmateGetGovernance,
+        workmateUpsertShareCard: vi.fn(),
+      },
+    });
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    const teamRow = (await screen.findByText('访问范围')).closest('div')?.parentElement as HTMLElement;
+    const teamSelect = within(teamRow).getByRole('combobox');
+    fireEvent.click(teamSelect);
+    expect(await screen.findByRole('option', { name: '仅自己' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '指定范围' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '企业全员' })).toBeNull();
+    fireEvent.keyDown(document.activeElement || teamSelect, { key: 'Escape' });
+
+    const workmateRow = (await screen.findByText('可用范围')).closest('div')?.parentElement as HTMLElement;
+    const workmateSelect = within(workmateRow).getByRole('combobox');
+    fireEvent.click(workmateSelect);
+    expect(await screen.findByRole('option', { name: '关闭' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '仅自己' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '指定范围' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '企业全员' })).toBeNull();
+    fireEvent.keyDown(document.activeElement || workmateSelect, { key: 'Escape' });
+
+    const dingtalkSelect = await screen.findByRole('combobox', { name: '钉钉可见范围' });
+    fireEvent.click(dingtalkSelect);
+    expect(await screen.findByRole('option', { name: '未发布' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '指定范围' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '企业全员' })).toBeNull();
+  });
+
+  it('preserves legacy org-wide scope display until switched away across team share, workmate, and external channels', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '');
+    const { workbenchCall } = setupWorkbenchBridge({
+      shares: [
+        {
+          id: 'share-org',
+          target_type: 'org',
+          target_value: '*',
+          permission: 'view_only',
+          data_access: 'read',
+        },
+      ],
+      owned: [
+        {
+          id: 'wb-123',
+          slug: 'wb-123',
+          title: '渠道填报工作台',
+          description: '',
+          owner_username: 'owner',
+          owner_display_name: 'Owner',
+          data_space_id: 'ds-123',
+          head_seq: 1,
+          is_fork: false,
+          upstream_title: null,
+          ahead_count: 0,
+          behind_count: 0,
+          fork_count: 0,
+          share_count: 1,
+          data_record_count: 0,
+          workmate_mode: 'org',
+          updated_at: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+      publishChannels: [{ id: 'dingtalk', name: '钉钉' }],
+      channelPublications: [
+        {
+          channel: 'dingtalk',
+          visibility: 'org',
+          data_access: 'read',
+          department_ids: [],
+          user_ids: [],
+        },
+      ],
+    });
+
+    let currentCard = {
+      id: 'card-legacy-org',
+      workbench_id: 'wb-123',
+      org_id: 'org-1',
+      org_name: '测试企业',
+      owner_user_id: 'u-self',
+      owner_display_name: '我',
+      workbench_title: '渠道填报工作台',
+      workbench_icon: null,
+      scope: 'org' as const,
+      internal_scope: 'org' as 'off' | 'owner' | 'org' | 'custom',
+      interaction_mode: 'propose_mutations' as const,
+      external_enabled: false,
+      external_interaction_mode: 'read_only' as const,
+      external_join_approval: false,
+      external_redaction_fields: [],
+      allowed_department_ids: [],
+      allowed_user_ids: [],
+      allowed_usernames: [],
+      share_code: 'WM-ORG1-3333',
+      active: true,
+      created_at: '2026-12-20T00:00:00.000Z',
+      updated_at: '2026-12-20T00:00:00.000Z',
+    };
+
+    const workmateGetGovernance = vi.fn(async () => ({
+      org_allow_external_workmate: true,
+      share_card: currentCard,
+      invite_codes: [],
+      pending_join_requests: [],
+      connected_rooms: [],
+    }));
+    const workmateUpsertShareCard = vi.fn(async (input: Record<string, unknown>) => {
+      currentCard = {
+        ...currentCard,
+        internal_scope: (input.internalScope as 'off' | 'owner' | 'org' | 'custom') ?? currentCard.internal_scope,
+        active: input.scope !== 'off',
+      };
+      return currentCard;
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall,
+        workmateGetGovernance,
+        workmateUpsertShareCard,
+      },
+    });
+
+    render(
+      <WorkbenchCloudModal
+        open={true}
+        onClose={vi.fn()}
+        activeApp={SAMPLE_APP}
+        onCloudChanged={vi.fn(async () => {})}
+      />,
+    );
+
+    // 1) Team share displays legacy "企业全员", then drops the option once switched to "仅自己"
+    const teamRow = (await screen.findByText('访问范围')).closest('div')?.parentElement as HTMLElement;
+    const teamSelect = within(teamRow).getByRole('combobox');
+    await waitFor(() => {
+      expect(teamSelect.textContent).toContain('企业全员');
+    });
+    fireEvent.click(teamSelect);
+    expect(await screen.findByRole('option', { name: '企业全员' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: '仅自己' }));
+    await waitFor(() => {
+      expect(teamSelect.textContent).toContain('仅自己');
+    });
+    fireEvent.click(teamSelect);
+    expect(await screen.findByRole('option', { name: '仅自己' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '企业全员' })).toBeNull();
+    fireEvent.keyDown(document.activeElement || teamSelect, { key: 'Escape' });
+
+    // 2) Workmate displays legacy "企业全员", then drops the option once switched to "仅自己"
+    const workmateRow = (await screen.findByText('可用范围')).closest('div')?.parentElement as HTMLElement;
+    const workmateSelect = within(workmateRow).getByRole('combobox');
+    await waitFor(() => {
+      expect(workmateSelect.textContent).toContain('企业全员');
+    });
+    fireEvent.click(workmateSelect);
+    expect(await screen.findByRole('option', { name: '企业全员' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: '仅自己' }));
+    await waitFor(() => {
+      expect(workmateSelect.textContent).toContain('仅自己');
+    });
+    fireEvent.click(workmateSelect);
+    expect(await screen.findByRole('option', { name: '仅自己' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '企业全员' })).toBeNull();
+    fireEvent.keyDown(document.activeElement || workmateSelect, { key: 'Escape' });
+
+    // 3) External channel displays legacy "企业全员", then drops the option once switched to "未发布"
+    const dingtalkSelect = await screen.findByRole('combobox', { name: '钉钉可见范围' });
+    expect(dingtalkSelect.textContent).toContain('企业全员');
+    fireEvent.click(dingtalkSelect);
+    expect(await screen.findByRole('option', { name: '企业全员' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: '未发布' }));
+    await waitFor(() => {
+      expect(dingtalkSelect.textContent).toContain('未发布');
+    });
+    fireEvent.click(dingtalkSelect);
+    expect(await screen.findByRole('option', { name: '未发布' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '企业全员' })).toBeNull();
   });
 });

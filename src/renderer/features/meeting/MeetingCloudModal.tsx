@@ -1088,15 +1088,9 @@ export function MeetingCloudModal({
                                 void handleOpenScopePicker();
                                 return;
                               }
+                              if (next === 'org') return;
                               setScopeMode(next);
-                              if (next === 'private') {
-                                void applyScopeTargets([], t('meeting.share.toastScopePrivate'));
-                              } else {
-                                void applyScopeTargets(
-                                  [{ target_type: 'org', target_value: '*' }],
-                                  t('meeting.share.toastScopeOrg'),
-                                );
-                              }
+                              void applyScopeTargets([], t('meeting.share.toastScopePrivate'));
                             }}
                           >
                             <SelectTrigger size="sm" className={SHARE_SELECT_TRIGGER_CLASS}>
@@ -1104,7 +1098,9 @@ export function MeetingCloudModal({
                             </SelectTrigger>
                             <SelectContent align="end" className={SHARE_SELECT_CONTENT_CLASS}>
                               <SelectItem value="private">{t('meeting.share.scopePrivate')}</SelectItem>
-                              <SelectItem value="org">{t('meeting.share.scopeOrg')}</SelectItem>
+                              {scopeMode === 'org' && (
+                                <SelectItem value="org">{t('meeting.share.scopeOrg')}</SelectItem>
+                              )}
                               <SelectItem value="custom">{t('meeting.share.scopeCustom')}</SelectItem>
                             </SelectContent>
                           </Select>
