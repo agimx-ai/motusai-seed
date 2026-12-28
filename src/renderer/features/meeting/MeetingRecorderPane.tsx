@@ -480,7 +480,7 @@ export function MeetingRecorderPane({
                             value={customSpeakerName}
                             onChange={(e) => setCustomSpeakerName(e.target.value)}
                             placeholder={t('meeting.stream.customNamePlaceholder')}
-                            className="h-7 min-w-0 flex-1 rounded-lg border border-black/[0.08] bg-white/85 px-2.5 text-[12.5px] text-foreground outline-none transition-colors focus:border-foreground/30 dark:border-white/[0.12] dark:bg-white/[0.06]"
+                            className="h-7 min-w-0 flex-1 rounded-lg border border-black/[0.08] bg-white/85 px-2.5 text-[12.5px] text-foreground outline-none dark:border-white/[0.12] dark:bg-white/[0.06]"
                           />
                           <button
                             type="submit"

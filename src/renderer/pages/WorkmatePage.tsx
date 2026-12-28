@@ -2095,7 +2095,7 @@ export function WorkmatePage({
             </div>
             <h2 className="m-0 text-[16px] font-semibold text-foreground">和同事与智能体一起协作</h2>
             <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-              在工作台的「发布」中开启搭子即可生成邀请码。在这里拉上同事、智能体和外部伙伴一起聊业务、查进度、办确认。
+              在工作台「发布」中开启搭子，邀请伙伴协作。
             </p>
             <button
               type="button"
