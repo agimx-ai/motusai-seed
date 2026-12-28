@@ -242,6 +242,7 @@ export type SeedNotificationPreferences = {
   homeReminders: HomeReminderNotificationMode;
   workmateMessages: WorkmateMessageNotificationMode;
   workmateReceipts: boolean;
+  browserHandover: boolean;
   badgeEnabled: boolean;
   sound: NotificationSoundMode;
 };

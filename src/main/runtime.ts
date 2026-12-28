@@ -1501,6 +1501,7 @@ export class SeedRuntime {
           this.browserWorkspace.dismissPlaybookHealUpdate();
           this.browserWorkspace.closePopover();
           this.browserWorkspace.setHostVisibility(false);
+          this.appNotifications.resetBrowserHandoverState();
         }
         this.workbenchMentionSourcesCache = null;
         void this.publishSnapshot();
@@ -1729,7 +1730,16 @@ export class SeedRuntime {
           : `${pathToFileURL(join(__dirname, '../../renderer/index.html')).toString()}#${hashRoute}`,
       join(__dirname, '../preload/index.js'),
       join(app.getPath('userData'), 'browser-work'),
-      (state) => this.emit({ type: 'browser_work.changed', state }),
+      (state) => {
+        this.emit({ type: 'browser_work.changed', state });
+        if (this.isFeatureEnabled('delegate')) {
+          this.appNotifications.syncBrowserHandover(state.handover ?? null, {
+            isDelegateVisible: this.browserWorkspace.isHostVisible(),
+          });
+        } else {
+          this.appNotifications.resetBrowserHandoverState();
+        }
+      },
     );
     this.builtinCapabilities.setBrowserBridge(this.browserWorkspace, () =>
       this.isFeatureEnabled('delegate'),
@@ -2712,6 +2722,7 @@ export class SeedRuntime {
     this.bumpCloudSessionGeneration();
     this.user = undefined;
     this.appNotifications.resetWorkmateState();
+    this.appNotifications.resetBrowserHandoverState();
     this.announcements.clear();
     await this.featureFlags.clear();
     this.errorTelemetry.clear();

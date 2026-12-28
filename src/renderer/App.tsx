@@ -1385,6 +1385,7 @@ export default function App() {
                 systemNotificationsEnabled={snapshot.systemNotificationsEnabled}
                 xiaoheiEnabled={xiaoheiEnabled}
                 workmateEnabled={workmateEnabled}
+                delegateEnabled={delegateEnabled}
                 busy={busy === 'system-notifications' || busy === 'notification-preferences'}
                 onUpdatePreferences={(patch) =>
                   void run('notification-preferences', (api) => api.setNotificationPreferences(patch))

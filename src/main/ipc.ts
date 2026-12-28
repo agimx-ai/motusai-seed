@@ -156,6 +156,7 @@ export function registerIpc(runtime: SeedRuntime) {
           homeReminders: z.enum(['never', 'unfocused', 'always']).optional(),
           workmateMessages: z.enum(['all', 'mentions_only', 'never']).optional(),
           workmateReceipts: z.boolean().optional(),
+          browserHandover: z.boolean().optional(),
           badgeEnabled: z.boolean().optional(),
           sound: z.enum(['default', 'silent']).optional(),
         })
