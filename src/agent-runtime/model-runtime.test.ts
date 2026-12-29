@@ -513,4 +513,45 @@ describe('builtin agent model-runtime modalities', () => {
       await rm(dataPath, { recursive: true, force: true });
     }
   });
+
+  it('resolves gemini-helium on native google provider with full pi-ai 1.12 metadata', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-google-helium-runtime-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'google-helium',
+          profiles: [
+            { id: 'google-helium', provider: 'google', model: 'gemini-helium', api_key: 'AQ.test-key' },
+          ],
+        },
+        [],
+      );
+
+      const runtime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const resolved = resolveBuiltinModel(runtime, config.model_profiles[0]!) as any;
+      expect(resolved).toMatchObject({
+        id: 'gemini-helium',
+        name: 'Gemini Helium',
+        provider: 'google',
+        api: 'google-generative-ai',
+        reasoning: true,
+        input: ['text', 'image'],
+        contextWindow: 1_048_576,
+        maxTokens: 65_536,
+      });
+
+      const listed = listAvailableModels(config, runtime, []);
+      expect(listed[0]).toMatchObject({
+        id: 'google-helium',
+        name: 'Gemini Helium',
+        provider: 'google',
+        model: 'gemini-helium',
+        input_modalities: ['text', 'image'],
+      });
+      expect(listed[0]?.thinking_levels).toContain('high');
+      expect(listed[0]?.thinking_levels).toContain('xhigh');
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  });
 });

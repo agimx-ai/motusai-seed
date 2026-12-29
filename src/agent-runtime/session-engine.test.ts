@@ -2247,7 +2247,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
           default_profile_id: 'oai-4o',
           profiles: [
             { id: 'oai-4o', provider: 'openai', model: 'gpt-4o', api_key: 'sk-1' },
-            { id: 'oai-o3', provider: 'openai', model: 'o3', api_key: 'sk-1' },
+            { id: 'oai-reasoning', provider: 'openai', model: 'gpt-5.4', api_key: 'sk-1' },
           ],
         },
         [],
@@ -2278,7 +2278,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
         owner_id: 'local.obsidian',
         context_id: 'vault-model',
         session_id: opened.session_id,
-        model: 'oai-o3',
+        model: 'oai-reasoning',
         thinking: 'high',
       });
 
@@ -2287,7 +2287,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
         content: [{ type: 'text', text: '{"title":"时间查询"}' }],
         api: 'openai-completions',
         provider: 'openai',
-        model: 'o3',
+        model: 'gpt-5.4',
         usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: 'stop',
         timestamp: Date.now(),
@@ -2325,7 +2325,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
         context_id: 'vault-model',
         session_id: opened.session_id,
         text: '现在几点？',
-        model: 'oai-o3',
+        model: 'oai-reasoning',
         thinking: 'high',
         cwd: dataPath,
       });
@@ -2350,7 +2350,7 @@ describe('builtin agent session-engine multimodal behavior', () => {
         context_id: 'vault-model',
         session_id: opened.session_id,
       });
-      expect(restored.model_profile_id).toBe('oai-o3');
+      expect(restored.model_profile_id).toBe('oai-reasoning');
       expect(restored.thinking_level).toBe('high');
       await engineAfterRestart.shutdown();
     } finally {
