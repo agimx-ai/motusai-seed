@@ -323,4 +323,37 @@ describe('AgentSettingsPage', () => {
       default_profile_id: 'seed-default',
     });
   });
+
+  it('renders an inline refresh icon button for model catalog load error and force-refreshes on click', async () => {
+    const user = userEvent.setup();
+    const agentSettingsSnapshot = vi.fn(async (): Promise<BuiltinAgentSettingsSnapshot> => ({
+      ...makeAgentSnapshot(),
+      default_model_profile_id: '',
+      models: [],
+      model_catalog: {
+        status: 'error',
+        error_code: 'network_error',
+      },
+    }));
+    vi.stubGlobal('motusSeed', {
+      snapshot: async () => ({ locale: 'zh-CN' as SeedLocale, languagePreference: 'zh-CN' as SeedLocale }),
+      subscribe: () => () => {},
+      agentSettingsSnapshot,
+    });
+
+    const page = render(
+      <SeedI18nProvider>
+        <AgentSettingsPage builtinTerminalEnabled={true} onBuiltinTerminalChange={() => {}} />
+      </SeedI18nProvider>,
+    );
+
+    const errorMessage = await page.findByText('暂时无法获取可用模型，请确认内网或 VPN 正常后重试');
+    const retryButton = page.getByRole('button', { name: '重试' });
+    expect(errorMessage.contains(retryButton)).toBe(true);
+    expect(retryButton.textContent).toBe('');
+
+    await user.click(retryButton);
+    expect(agentSettingsSnapshot).toHaveBeenLastCalledWith({ forceRefresh: true });
+    expect(agentSettingsSnapshot).toHaveBeenCalledTimes(2);
+  });
 });

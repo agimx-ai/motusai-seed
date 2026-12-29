@@ -435,15 +435,19 @@ export function AgentSettingsPage({
                   {t('agentSettings.modelsUnauthenticated', '企业数据网关未登录或会话已过期，请先登录网关后重试')}
                 </span>
               ) : snapshot?.model_catalog?.status === 'error' ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-[12px] text-amber-600 dark:text-amber-400">
-                    {t('agentSettings.modelsLoadFailed', '暂时无法获取可用模型，请确认内网或 VPN 正常后重试')}
-                  </span>
-                  <Button variant="outline" size="sm" onClick={() => void load(true)}>
-                    <RefreshCw size={12} />
-                    {t('agentSettings.retry')}
-                  </Button>
-                </div>
+                <span className="text-[12px] leading-5 text-amber-600 dark:text-amber-400">
+                  {t('agentSettings.modelsLoadFailed', '暂时无法获取可用模型，请确认内网或 VPN 正常后重试')}
+                  <button
+                    type="button"
+                    onClick={() => void load(true)}
+                    disabled={loading}
+                    aria-label={t('agentSettings.retry')}
+                    title={t('agentSettings.retry')}
+                    className="relative -top-[1.5px] ml-0.5 inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded align-middle text-amber-600 transition-colors hover:bg-amber-500/15 disabled:opacity-50 dark:text-amber-400"
+                  >
+                    <RefreshCw size={12} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
+                  </button>
+                </span>
               ) : (
                 <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
               )
