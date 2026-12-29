@@ -825,4 +825,100 @@ describe('host-rendered plugin and workbench navigation', () => {
       }
     }
   });
+
+  it('morphs primary and workbench icons from outline to solid and triggers pop only on false -> true transition', () => {
+    vi.useFakeTimers();
+    try {
+      workbenchSidebar.resetForTest({
+        loaded: true,
+        activeAppId: 'board-a',
+        creatingNew: false,
+        runningAppIds: [],
+        apps: [
+          {
+            id: 'board-a',
+            name: 'Default Grid App',
+            description: '',
+            icon: 'layout-grid',
+            pinned: false,
+            order: 0,
+            updatedAt: '2026-11-28T09:00:00Z',
+          },
+          {
+            id: 'board-b',
+            name: 'Custom Calendar App',
+            description: '',
+            icon: 'calendar',
+            pinned: false,
+            order: 1,
+            updatedAt: '2026-11-28T08:00:00Z',
+          },
+        ],
+      });
+      const i18n = i18next.createInstance();
+      void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+      const { rerender } = render(
+        <I18nextProvider i18n={i18n}>
+          <SidebarNavigation view="home" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+        </I18nextProvider>,
+      );
+
+      const homeBtn = screen.getByRole('button', { name: '小黑' });
+      const meetingBtn = screen.getByRole('button', { name: '面聊' });
+      const workmateBtn = screen.getByRole('button', { name: '搭子' });
+      const delegateBtn = screen.getByRole('button', { name: '代劳' });
+      const pluginsBtn = screen.getByRole('button', { name: '插件' });
+      const tipsBtn = screen.getByRole('button', { name: '技巧' });
+      const defaultAppBtn = screen.getByRole('button', { name: 'Default Grid App' });
+      const customAppBtn = screen.getByRole('button', { name: 'Custom Calendar App' });
+
+      // Initial active item is solid without initial mount pop
+      expect(homeBtn.querySelector('[data-icon-state]')?.getAttribute('data-icon-state')).toBe('solid');
+      expect(homeBtn.querySelector('[data-icon-pop]')?.getAttribute('data-icon-pop')).toBe('false');
+      for (const btn of [meetingBtn, workmateBtn, delegateBtn, pluginsBtn, tipsBtn, defaultAppBtn]) {
+        expect(btn.querySelector('[data-icon-state]')?.getAttribute('data-icon-state')).toBe('outline');
+        expect(btn.querySelector('[data-icon-pop]')?.getAttribute('data-icon-pop')).toBe('false');
+      }
+
+      // Switching from home -> meeting morphs meeting to solid with pop and reverts home to outline
+      rerender(
+        <I18nextProvider i18n={i18n}>
+          <SidebarNavigation view="meeting" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+        </I18nextProvider>,
+      );
+      expect(homeBtn.querySelector('[data-icon-state]')?.getAttribute('data-icon-state')).toBe('outline');
+      expect(homeBtn.querySelector('[data-icon-pop]')?.getAttribute('data-icon-pop')).toBe('false');
+      const meetingPop = meetingBtn.querySelector('[data-icon-pop]')!;
+      expect(meetingBtn.querySelector('[data-icon-state]')?.getAttribute('data-icon-state')).toBe('solid');
+      expect(meetingPop.getAttribute('data-icon-pop')).toBe('true');
+      expect(meetingPop.className).toContain('seed-sidebar-icon-pop');
+
+      // Pop class clears cleanly after animation window even when reduced-motion skips animationend
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(meetingPop.getAttribute('data-icon-pop')).toBe('false');
+      expect(meetingPop.className).not.toContain('seed-sidebar-icon-pop');
+
+      // Switching to workbench activates default LayoutGrid app (solid + pop)
+      rerender(
+        <I18nextProvider i18n={i18n}>
+          <SidebarNavigation view="workbench" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+        </I18nextProvider>,
+      );
+      expect(defaultAppBtn.querySelector('[data-icon-state]')?.getAttribute('data-icon-state')).toBe('solid');
+      expect(defaultAppBtn.querySelector('[data-icon-pop]')?.getAttribute('data-icon-pop')).toBe('true');
+      expect(customAppBtn.querySelector('[data-icon-pop]')?.getAttribute('data-icon-pop')).toBe('false');
+
+      // Switching active workbench app to custom Lucide icon triggers pop and thicker stroke
+      act(() => {
+        workbenchSidebar.dispatchAction({ type: 'select', appId: 'board-b' });
+      });
+      expect(defaultAppBtn.querySelector('[data-icon-state]')?.getAttribute('data-icon-state')).toBe('outline');
+      expect(customAppBtn.querySelector('[data-icon-pop]')?.getAttribute('data-icon-pop')).toBe('true');
+      expect(customAppBtn.querySelector('svg.lucide-calendar')?.getAttribute('stroke-width')).toBe('2.05');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

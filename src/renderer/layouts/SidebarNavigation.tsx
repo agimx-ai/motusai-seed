@@ -1,18 +1,11 @@
 import {
-  Blocks,
-  BookOpen,
   ChevronDown,
   ChevronRight,
   Circle,
   CirclePlus,
   FolderPlus,
-  SquareMousePointer,
   Import,
-  LayoutGrid,
-  MessagesSquare,
-  Mic,
   Search,
-  Sparkles,
   X,
   icons,
 } from 'lucide-react';
@@ -48,6 +41,7 @@ import {
 } from '../../shared/workbench-tree';
 import { NavigationCount } from '../components/NavigationCount';
 import { OverflowFadeLabel } from '../components/OverflowFadeLabel';
+import { SidebarIconPop, SidebarPrimaryNavIcon, SidebarWorkbenchDefaultIcon } from './SidebarNavIcons';
 
 const WORKBENCH_SIDEBAR_SKELETON_WIDTHS = ['w-28', 'w-20', 'w-24', 'w-32', 'w-[84px]'] as const;
 
@@ -55,23 +49,36 @@ export function SidebarEntryIcon({
   name,
   sources,
   size = 16,
+  active = false,
 }: {
   name?: string;
   sources?: PluginSidebarEntry['iconSources'];
   size?: 15 | 16;
+  active?: boolean;
 }) {
   if (sources) {
     return (
-      <ThemedIcon
-        iconDataUrl={sources.light}
-        iconDarkDataUrl={sources.dark}
-        className={size === 15 ? 'h-[15px] w-[15px]' : 'h-4 w-4'}
-      />
+      <SidebarIconPop active={active}>
+        <ThemedIcon
+          iconDataUrl={sources.light}
+          iconDarkDataUrl={sources.dark}
+          className={size === 15 ? 'h-[15px] w-[15px]' : 'h-4 w-4'}
+        />
+      </SidebarIconPop>
     );
   }
   const key = name?.replace(/(^|-)([a-z0-9])/g, (_match, _dash: string, char: string) => char.toUpperCase());
   const Icon = key ? (icons[key as keyof typeof icons] ?? Circle) : Circle;
-  return <Icon size={size} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />;
+  return (
+    <SidebarIconPop active={active}>
+      <Icon
+        size={size}
+        strokeWidth={active ? 2.05 : 1.8}
+        aria-hidden="true"
+        className="shrink-0 transition-[stroke-width] duration-150"
+      />
+    </SidebarIconPop>
+  );
 }
 
 function SidebarNavigationLabel({ title }: { title: string }) {
@@ -373,7 +380,9 @@ export function SidebarNavigation({
             <span
               className={cx(
                 'inline-flex shrink-0 items-center transition-colors',
-                active ? 'text-foreground' : 'text-foreground/55 group-hover/nav:text-foreground/80',
+                active
+                  ? 'text-foreground/88 dark:text-foreground/90'
+                  : 'text-foreground/55 group-hover/nav:text-foreground/80',
               )}
             >
               {icon}
@@ -407,12 +416,13 @@ export function SidebarNavigation({
     );
   };
 
-  const pluginNode = (entry: PluginSidebarEntry, depth: number): ReactNode =>
-    node(
+  const pluginNode = (entry: PluginSidebarEntry, depth: number): ReactNode => {
+    const entryActive = view === 'plugin-view' && entry.key === selectedKey;
+    return node(
       entry.key,
       entry.title,
-      <SidebarEntryIcon name={entry.icon} sources={entry.iconSources} />,
-      view === 'plugin-view' && entry.key === selectedKey,
+      <SidebarEntryIcon name={entry.icon} sources={entry.iconSources} active={entryActive} />,
+      entryActive,
       entries.filter(
         (child) =>
           child.pluginId === entry.pluginId && child.parent && 'item' in child.parent && child.parent.item === entry.id,
@@ -429,6 +439,7 @@ export function SidebarNavigation({
       entry.badge ? { count: entry.badge, max: 99 } : undefined,
       depth,
     );
+  };
 
   const builtin = (id: 'plugins' | 'experience-tips', icon: ReactNode) =>
     node(
@@ -496,10 +507,12 @@ export function SidebarNavigation({
               <span
                 className={cx(
                   'inline-flex shrink-0 items-center transition-colors',
-                  view === 'home' ? 'text-foreground' : 'text-foreground/55 group-hover/home:text-foreground/80',
+                  view === 'home'
+                    ? 'text-foreground/88 dark:text-foreground/90'
+                    : 'text-foreground/55 group-hover/home:text-foreground/80',
                 )}
               >
-                <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                <SidebarPrimaryNavIcon kind="home" active={view === 'home'} />
               </span>
               <span className="truncate">{t('nav.home')}</span>
             </button>
@@ -524,11 +537,11 @@ export function SidebarNavigation({
                   meetingLive
                     ? 'text-blue-600 dark:text-blue-400'
                     : view === 'meeting'
-                      ? 'text-foreground'
+                      ? 'text-foreground/88 dark:text-foreground/90'
                       : 'text-foreground/55 group-hover/meeting:text-foreground/80',
                 )}
               >
-                <Mic size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                <SidebarPrimaryNavIcon kind="meeting" active={view === 'meeting'} />
               </span>
               <span className="flex-1 truncate">{t('nav.meeting')}</span>
               {meetingLive && (
@@ -562,11 +575,11 @@ export function SidebarNavigation({
                 className={cx(
                   'inline-flex shrink-0 items-center transition-colors',
                   view === 'workmate'
-                    ? 'text-foreground'
+                    ? 'text-foreground/88 dark:text-foreground/90'
                     : 'text-foreground/55 group-hover/workmate:text-foreground/80',
                 )}
               >
-                <MessagesSquare size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                <SidebarPrimaryNavIcon kind="workmate" active={view === 'workmate'} />
               </span>
               <span className="flex-1 truncate">{t('nav.workmate')}</span>
               {workmateBadgeCount > 0 && (
@@ -594,11 +607,11 @@ export function SidebarNavigation({
                 className={cx(
                   'inline-flex shrink-0 items-center transition-colors',
                   view === 'browser-work'
-                    ? 'text-foreground'
+                    ? 'text-foreground/88 dark:text-foreground/90'
                     : 'text-foreground/55 group-hover/browser:text-foreground/80',
                 )}
               >
-                <SquareMousePointer size={16} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                <SidebarPrimaryNavIcon kind="browser-work" active={view === 'browser-work'} />
               </span>
               <span className="flex-1 truncate">{t('nav.browserWork')}</span>
               {browserWorkStatus === 'handover' && (
@@ -621,8 +634,8 @@ export function SidebarNavigation({
             </button>
           </li>
         )}
-        {builtin('plugins', <Blocks size={16} strokeWidth={1.8} aria-hidden="true" />)}
-        {builtin('experience-tips', <BookOpen size={16} strokeWidth={1.8} aria-hidden="true" />)}
+        {builtin('plugins', <SidebarPrimaryNavIcon kind="plugins" active={view === 'plugins'} />)}
+        {builtin('experience-tips', <SidebarPrimaryNavIcon kind="experience-tips" active={view === 'experience-tips'} />)}
         {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
       </ul>
 
@@ -828,11 +841,11 @@ export function SidebarNavigation({
               newFolderDraft={newFolderDraft}
               dragItem={dragItem}
               rootDropActive={rootDropActive}
-              renderAppIcon={(iconName) =>
+              renderAppIcon={(iconName, active) =>
                 iconName && iconName !== 'layout-grid' ? (
-                  <SidebarEntryIcon name={iconName} size={15} />
+                  <SidebarEntryIcon name={iconName} size={15} active={Boolean(active)} />
                 ) : (
-                  <LayoutGrid size={15} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                  <SidebarWorkbenchDefaultIcon active={Boolean(active)} size={15} />
                 )
               }
               onSelectApp={handleSelectWorkbenchApp}

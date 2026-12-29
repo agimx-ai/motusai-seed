@@ -823,6 +823,53 @@ dialog[data-template='text'] [data-announcement-scroll]::-webkit-scrollbar-track
   }
 }
 
+@keyframes seedSidebarIconPop {
+  0% {
+    transform: scale(0.88);
+  }
+  55% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.seed-sidebar-icon-pop {
+  animation: seedSidebarIconPop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center;
+}
+
+.seed-sidebar-icon-layer {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity 135ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 165ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+:root[data-reduced-motion='true'] .seed-sidebar-icon-pop {
+  animation: none !important;
+}
+
+:root[data-reduced-motion='true'] .seed-sidebar-icon-layer {
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seed-sidebar-icon-pop {
+    animation: none !important;
+  }
+
+  .seed-sidebar-icon-layer {
+    transition-duration: 0.01ms !important;
+  }
+}
+
 .ProseMirror {
   outline: none;
 }

@@ -246,7 +246,7 @@ export type WorkbenchSidebarTreeProps = {
   newFolderDraft: { parentId: string | null } | null;
   dragItem: WorkbenchDragItem | null;
   rootDropActive: boolean;
-  renderAppIcon: (iconName: string | undefined) => ReactNode;
+  renderAppIcon: (iconName: string | undefined, active?: boolean) => ReactNode;
   onSelectApp: (appId: string) => void;
   onToggleFolderCollapse: (folderId: string) => void;
   onExpandFolder: (folderId: string) => void;
@@ -667,11 +667,11 @@ export function WorkbenchSidebarTree({
                   isMounted
                     ? 'text-[#007aff] dark:text-[#0a84ff]'
                     : active
-                      ? 'text-foreground'
+                      ? 'text-foreground/88 dark:text-foreground/90'
                       : 'text-foreground/55 group-hover/app:text-foreground/80',
                 )}
               >
-                {renderAppIcon(app.icon)}
+                {renderAppIcon(app.icon, active)}
                 {appBadge && <WorkbenchIconBadge badge={appBadge} />}
               </span>
             );
