@@ -1375,4 +1375,79 @@ describe('Runtime Cloud relay', () => {
       pluginId: 'com.motusai.seed.web-search',
     });
   });
+
+  it('coalesces concurrent allow_cache model fetches and returns structured meta when include_meta is true', async () => {
+    let resolveEdge!: (value: { models: Array<{ model_id: string; display_name: string }> }) => void;
+    const invokePluginCapability = vi.fn(
+      () =>
+        new Promise<{ models: Array<{ model_id: string; display_name: string }> }>((resolve) => {
+          resolveEdge = resolve;
+        }),
+    );
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge',
+      version: '1.0.0',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.edge',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '1.0.0',
+        minAppVersion: '0.2.15',
+      },
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [{ name: 'list_org_models', risk: 'read' }],
+      },
+    ]);
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u1' },
+      diagnostics: { record: vi.fn() },
+      pluginCapabilityCatalog: catalog,
+      edgeModelProviders: new Map<string, string>(),
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling: { models: vi.fn() },
+      resolveActiveOrganization: () => ({ id: 'org-a', name: 'Org A' }),
+    });
+    const fetchWithMeta = () =>
+      Reflect.get(runtime, 'invokeBuiltinAgentHostService').call(runtime, 'seed.cloud.models', {
+        allow_cache: true,
+        include_meta: true,
+      });
+
+    const p1 = fetchWithMeta();
+    const p2 = fetchWithMeta();
+    const p3 = fetchWithMeta();
+    expect(invokePluginCapability).toHaveBeenCalledTimes(1);
+
+    resolveEdge({ models: [{ model_id: 'edge:deepseek', display_name: 'DeepSeek' }] });
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(r1).toMatchObject({
+      models: [expect.objectContaining({ model_id: 'edge:deepseek' })],
+      meta: { status: 'ready' },
+    });
+    expect(r2).toMatchObject({ meta: { status: 'ready' } });
+    expect(r3).toMatchObject({ meta: { status: 'ready' } });
+
+    // Immediate subsequent call within TTL hits cache without calling plugin again
+    const cached = await fetchWithMeta();
+    expect(cached).toMatchObject({ meta: { status: 'ready' } });
+    expect(invokePluginCapability).toHaveBeenCalledTimes(1);
+  });
 });

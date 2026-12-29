@@ -445,8 +445,34 @@ export type BuiltinAgentRunEvent = {
   payload: Record<string, unknown>;
 };
 
+export type BuiltinAgentModelCatalogStatus =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'degraded'
+  | 'unauthenticated'
+  | 'empty'
+  | 'error';
+
+export type BuiltinAgentModelCatalogErrorCode =
+  | 'not_connected'
+  | 'unauthorized'
+  | 'network_error'
+  | 'provider_not_ready'
+  | 'upstream_error';
+
+export type BuiltinAgentModelCatalogState = {
+  status: BuiltinAgentModelCatalogStatus;
+  scope_key?: string;
+  error_code?: BuiltinAgentModelCatalogErrorCode;
+  error_message?: string;
+  provider_plugin_id?: string;
+  updated_at?: number;
+};
+
 export type BuiltinAgentSettingsSnapshot = {
   models: BuiltinAgentModelSummary[];
+  model_catalog?: BuiltinAgentModelCatalogState;
   custom_profiles: Array<{
     id: string;
     provider: BuiltinAgentCustomProviderId;
@@ -465,8 +491,8 @@ export type BuiltinAgentSettingsSnapshot = {
 
 export type BuiltinAgentOperation =
   | { type: 'health' }
-  | { type: 'models.list' }
-  | { type: 'settings.snapshot'; organization_id?: string | null }
+  | { type: 'models.list'; force?: boolean }
+  | { type: 'settings.snapshot'; organization_id?: string | null; force_refresh?: boolean }
   | {
       type: 'models.save_custom';
       profiles: Array<{

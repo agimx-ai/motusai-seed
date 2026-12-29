@@ -214,7 +214,24 @@ export function registerIpc(runtime: SeedRuntime) {
     runtime.cancelPluginInstall(pluginIdSchema.parse(pluginId)),
   );
   handle(ipcChannels.uninstallPlugin, (_event, pluginId) => runtime.uninstallPlugin(pluginIdSchema.parse(pluginId)));
-  handle(ipcChannels.agentSettingsSnapshot, () => runtime.agentSettingsSnapshot());
+  handle(ipcChannels.agentSettingsSnapshot, (_event, options?: { forceRefresh?: boolean }) =>
+    runtime.agentSettingsSnapshot(options),
+  );
+  handle(ipcChannels.requestNavigation, (_event, target) => {
+    const parsed = z
+      .union([
+        z.object({ destination: z.literal('agent-settings') }).strict(),
+        z
+          .object({
+            destination: z.literal('plugins'),
+            pluginId: z.string().min(1).max(200).optional(),
+            query: z.string().max(200).optional(),
+          })
+          .strict(),
+      ])
+      .parse(target);
+    return runtime.requestNavigation(parsed);
+  });
   handle(ipcChannels.agentSelectDefaultModel, (_event, profileId) =>
     runtime.callBuiltinAgent({ type: 'models.select_default', profile_id: z.string().min(1).max(128).parse(profileId) }),
   );

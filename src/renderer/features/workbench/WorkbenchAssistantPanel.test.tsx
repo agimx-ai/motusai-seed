@@ -3764,4 +3764,117 @@ describe('WorkbenchAssistantPanel dual-mode layout', () => {
 
     view.unmount();
   });
+
+  it('shows explicit retry and gateway-connect pills instead of hiding model selector when model catalog fails or is unauthenticated', async () => {
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: {} } } });
+    const requestNavigation = vi.fn(async () => undefined);
+    const agentSettingsSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce({
+        models: [],
+        model_catalog: { status: 'error', error_code: 'network_error' },
+        custom_profiles: [],
+        default_model_profile_id: '',
+        memory: { mode: 'manual', revision: 1, entries: [] },
+        skills: [],
+      })
+      .mockResolvedValueOnce({
+        models: [
+          {
+            id: 'edge-deepseek',
+            name: 'DeepSeek Flash',
+            provider: 'seed',
+            model: 'edge:deepseek',
+            is_default: true,
+            thinking_levels: ['off', 'medium'],
+            input_modalities: ['text'],
+          },
+        ],
+        model_catalog: { status: 'ready' },
+        custom_profiles: [],
+        default_model_profile_id: 'edge-deepseek',
+        memory: { mode: 'manual', revision: 1, entries: [] },
+        skills: [],
+      });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({ messages: [] })),
+        agentSettingsSnapshot,
+        requestNavigation,
+      },
+    });
+
+    const view = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-catalog-error"
+          appName="招聘"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const retryPill = await screen.findByTestId('assistant-model-status-error');
+    fireEvent.click(retryPill);
+    await waitFor(() => {
+      expect(agentSettingsSnapshot).toHaveBeenLastCalledWith({ forceRefresh: true });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('assistant-model-status-error')).toBeNull();
+    });
+    view.unmount();
+
+    // Unauthenticated state shows gateway connect pill navigating to the Edge plugin
+    const unauthSnapshot = vi.fn(async () => ({
+      models: [],
+      model_catalog: {
+        status: 'unauthenticated',
+        error_code: 'not_connected',
+        provider_plugin_id: 'com.motusai.seed.edge.org-1',
+      },
+      custom_profiles: [],
+      default_model_profile_id: '',
+      memory: { mode: 'manual', revision: 1, entries: [] },
+      skills: [],
+    }));
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchBuildSession: vi.fn(async () => ({ messages: [] })),
+        agentSettingsSnapshot: unauthSnapshot,
+        requestNavigation,
+      },
+    });
+
+    const view2 = render(
+      <I18nextProvider i18n={i18n}>
+        <WorkbenchAssistantPanel
+          appId="app-catalog-unauth"
+          appName="招聘"
+          profile="workbench-copilot"
+          presentation="floating"
+          resolvedTheme="light"
+          open
+          onOpenChange={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    const connectPill = await screen.findByTestId('assistant-model-status-unauthenticated');
+    fireEvent.click(connectPill);
+    await waitFor(() => {
+      expect(requestNavigation).toHaveBeenCalledWith({
+        destination: 'plugins',
+        pluginId: 'com.motusai.seed.edge.org-1',
+      });
+    });
+    view2.unmount();
+  });
 });

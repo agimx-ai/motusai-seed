@@ -21,7 +21,15 @@ const MAX_STORED_PREVIEW_URL_CHARS = 131_072;
 
 export const HERO_COMPOSER_SCOPE = 'hero';
 
-export function assistantScopeKey(profile: WorkbenchAssistantProfile, appId: string): string {
+export function assistantScopeKey(
+  profile: WorkbenchAssistantProfile,
+  appId: string,
+  orgScope?: string,
+): string {
+  const normalizedOrg = typeof orgScope === 'string' ? orgScope.trim() : '';
+  if (normalizedOrg && normalizedOrg !== 'default') {
+    return `${normalizedOrg}:${profile}:${appId}`;
+  }
   return `${profile}:${appId}`;
 }
 
@@ -479,11 +487,12 @@ function updateAssistantEntry(
   profile: WorkbenchAssistantProfile,
   appId: string,
   patch: { model?: string; thinking?: string; buildMode?: WorkbenchBuildMode },
+  orgScope?: string,
 ): void {
   if (!appId) return;
   const prefs = readPrefs();
   const assistantModels = { ...(prefs.assistantModels ?? {}) };
-  const key = assistantScopeKey(profile, appId);
+  const key = assistantScopeKey(profile, appId, orgScope);
   const current = assistantModels[key];
   const nextModel = patch.model !== undefined ? patch.model : typeof current?.model === 'string' ? current.model : '';
   const nextThinking =
@@ -511,32 +520,54 @@ function updateAssistantEntry(
   writePrefs(prefs);
 }
 
-export function readAssistantModel(profile: WorkbenchAssistantProfile, appId: string): string {
+export function readAssistantModel(
+  profile: WorkbenchAssistantProfile,
+  appId: string,
+  orgScope?: string,
+): string {
   if (!appId) return '';
   const prefs = readPrefs();
-  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId)];
+  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId, orgScope)];
   return typeof entry?.model === 'string' ? entry.model : '';
 }
 
-export function writeAssistantModel(profile: WorkbenchAssistantProfile, appId: string, model: string): void {
-  updateAssistantEntry(profile, appId, { model });
+export function writeAssistantModel(
+  profile: WorkbenchAssistantProfile,
+  appId: string,
+  model: string,
+  orgScope?: string,
+): void {
+  updateAssistantEntry(profile, appId, { model }, orgScope);
 }
 
-export function readAssistantThinking(profile: WorkbenchAssistantProfile, appId: string): string {
+export function readAssistantThinking(
+  profile: WorkbenchAssistantProfile,
+  appId: string,
+  orgScope?: string,
+): string {
   if (!appId) return '';
   const prefs = readPrefs();
-  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId)];
+  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId, orgScope)];
   return typeof entry?.thinking === 'string' ? entry.thinking : '';
 }
 
-export function writeAssistantThinking(profile: WorkbenchAssistantProfile, appId: string, thinking: string): void {
-  updateAssistantEntry(profile, appId, { thinking });
+export function writeAssistantThinking(
+  profile: WorkbenchAssistantProfile,
+  appId: string,
+  thinking: string,
+  orgScope?: string,
+): void {
+  updateAssistantEntry(profile, appId, { thinking }, orgScope);
 }
 
-export function readAssistantBuildMode(profile: WorkbenchAssistantProfile, appId: string): WorkbenchBuildMode {
+export function readAssistantBuildMode(
+  profile: WorkbenchAssistantProfile,
+  appId: string,
+  orgScope?: string,
+): WorkbenchBuildMode {
   if (!appId || profile !== 'workbench-build') return 'direct';
   const prefs = readPrefs();
-  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId)];
+  const entry = prefs.assistantModels?.[assistantScopeKey(profile, appId, orgScope)];
   return entry?.buildMode === 'plan' ? 'plan' : 'direct';
 }
 
@@ -544,9 +575,10 @@ export function writeAssistantBuildMode(
   profile: WorkbenchAssistantProfile,
   appId: string,
   mode: WorkbenchBuildMode,
+  orgScope?: string,
 ): void {
   if (!appId || profile !== 'workbench-build') return;
-  updateAssistantEntry(profile, appId, { buildMode: mode });
+  updateAssistantEntry(profile, appId, { buildMode: mode }, orgScope);
 }
 
 export function clearAppComposerState(appId: string): void {
@@ -571,9 +603,10 @@ export function clearAppComposerState(appId: string): void {
   if (prefs.assistantModels) {
     const assistantModels = { ...prefs.assistantModels };
     let prefsChanged = false;
-    for (const scope of scopes) {
-      if (scope in assistantModels) {
-        delete assistantModels[scope];
+    const suffixes = scopes.map((scope) => `:${scope}`);
+    for (const key of Object.keys(assistantModels)) {
+      if (scopes.includes(key) || suffixes.some((suffix) => key.endsWith(suffix))) {
+        delete assistantModels[key];
         prefsChanged = true;
       }
     }

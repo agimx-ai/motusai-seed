@@ -48,6 +48,7 @@ import {
   DUAL_MODEL_VIRTUAL_PROFILE_ID,
   DUAL_MODEL_VIRTUAL_PROVIDER,
   type BuiltinAgentApprovalMode,
+  type BuiltinAgentModelCatalogState,
   type BuiltinAgentModelSummary,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentQuestionResponseItem,
@@ -416,6 +417,10 @@ export function WorkbenchAssistantPanel({
   const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const sidebarState = useSyncExternalStore(workbenchSidebar.subscribe, workbenchSidebar.snapshot);
+  const orgScope =
+    sidebarState.scopeKey && sidebarState.scopeKey !== 'default' ? sidebarState.scopeKey : '';
+  const orgScopeRef = useRef(orgScope);
+  orgScopeRef.current = orgScope;
   const copilotConfig =
     isCopilot && appId ? (sidebarState.copilotConfigsByAppId[appId] ?? null) : null;
   const copilotTitle =
@@ -425,16 +430,21 @@ export function WorkbenchAssistantPanel({
     copilotConfig?.name ||
     (appId === 'seed-home' && appName ? appName : t('workbench.assistant.copilotAria', '工作台业务助手'));
   const initialDraft = useMemo(() => (scopeKey ? readComposerDraft(scopeKey) : { text: '', selectedDatasets: [], attachments: [] }), []);
-  const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId) : ''), []);
-  const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId) : ''), []);
+  const initialModel = useMemo(() => (appId ? readAssistantModel(profile, appId, orgScope) : ''), []);
+  const initialThinking = useMemo(() => (appId ? readAssistantThinking(profile, appId, orgScope) : ''), []);
   const initialBuildMode = useMemo<WorkbenchBuildMode>(
-    () => (!isCopilot && appId ? readAssistantBuildMode(profile, appId) : 'direct'),
+    () => (!isCopilot && appId ? readAssistantBuildMode(profile, appId, orgScope) : 'direct'),
     [],
   );
   const [hydratedScopeKey, setHydratedScopeKey] = useState(scopeKey);
+  const [hydratedOrgScope, setHydratedOrgScope] = useState(orgScope);
   const [input, setInput] = useState(initialDraft.text);
   const [buildMode, setBuildMode] = useState<WorkbenchBuildMode>(initialBuildMode);
   const [models, setModels] = useState<BuiltinAgentModelSummary[]>([]);
+  const [modelCatalogState, setModelCatalogState] = useState<BuiltinAgentModelCatalogState>({
+    status: 'loading',
+  });
+  const [retryingModels, setRetryingModels] = useState(false);
   const [dualRoutingEnabled, setDualRoutingEnabled] = useState(false);
   const [selectedModel, setSelectedModel] = useState(initialModel);
   const [selectedThinking, setSelectedThinking] = useState(initialThinking);
@@ -1311,7 +1321,7 @@ export function WorkbenchAssistantPanel({
   }, [isCopilot, open]);
 
   useEffect(() => {
-    if (hydratedScopeKey === scopeKey) return;
+    if (hydratedScopeKey === scopeKey && hydratedOrgScope === orgScope) return;
     if (scopeKey) {
       const nextDraft = readComposerDraft(scopeKey);
       setInput(nextDraft.text);
@@ -1325,7 +1335,7 @@ export function WorkbenchAssistantPanel({
           return next;
         });
       }
-      const storedModel = readAssistantModel(profile, appId);
+      const storedModel = readAssistantModel(profile, appId, orgScope);
       const nextModel =
         storedModel ||
         (!isCopilot && dualRoutingEnabled && visibleModels.some((m) => m.id === DUAL_MODEL_VIRTUAL_PROFILE_ID)
@@ -1333,10 +1343,10 @@ export function WorkbenchAssistantPanel({
           : '');
       modelRef.current = nextModel;
       setSelectedModel(nextModel);
-      const nextThinking = readAssistantThinking(profile, appId);
+      const nextThinking = readAssistantThinking(profile, appId, orgScope);
       thinkingRef.current = nextThinking;
       setSelectedThinking(nextThinking);
-      const nextBuildMode = !isCopilot ? readAssistantBuildMode(profile, appId) : 'direct';
+      const nextBuildMode = !isCopilot ? readAssistantBuildMode(profile, appId, orgScope) : 'direct';
       buildModeRef.current = nextBuildMode;
       setBuildMode(nextBuildMode);
     } else {
@@ -1358,7 +1368,8 @@ export function WorkbenchAssistantPanel({
     userStoppedRunRef.current = false;
     setQueuedMessages(scopeKey ? loadQueuedMessages(scopeKey) : []);
     setHydratedScopeKey(scopeKey);
-  }, [appId, hydratedScopeKey, profile, scopeKey]);
+    setHydratedOrgScope(orgScope);
+  }, [appId, hydratedOrgScope, hydratedScopeKey, orgScope, profile, scopeKey]);
 
   useEffect(() => {
     if (!scopeKey || hydratedScopeKey !== scopeKey) return;
@@ -1398,11 +1409,11 @@ export function WorkbenchAssistantPanel({
       modelRef.current = normalized;
       setSelectedModel(normalized);
       if (appId) {
-        writeAssistantModel(profile, appId, normalized);
+        writeAssistantModel(profile, appId, normalized, orgScope);
       }
       syncCopilotModelToEdge(normalized, thinkingRef.current);
     },
-    [appId, profile, syncCopilotModelToEdge],
+    [appId, orgScope, profile, syncCopilotModelToEdge],
   );
 
   const handleSelectThinking = useCallback(
@@ -1411,20 +1422,30 @@ export function WorkbenchAssistantPanel({
       setSelectedThinking(level);
       syncCopilotModelToEdge(modelRef.current || activeModel?.id || '', level);
       if (appId) {
-        writeAssistantThinking(profile, appId, level);
+        writeAssistantThinking(profile, appId, level, orgScope);
       }
     },
-    [activeModel?.id, appId, profile, syncCopilotModelToEdge],
+    [activeModel?.id, appId, orgScope, profile, syncCopilotModelToEdge],
   );
 
-  const syncAgentSettings = useCallback((dualEnabledJustActivated = false) => {
-    void window.motusSeed
-      .agentSettingsSnapshot()
+  const syncAgentSettings = useCallback((dualEnabledJustActivated = false, forceRefresh = false) => {
+    if (forceRefresh) {
+      setRetryingModels(true);
+    }
+    const callPromise = forceRefresh
+      ? window.motusSeed.agentSettingsSnapshot({ forceRefresh: true })
+      : window.motusSeed.agentSettingsSnapshot();
+    void callPromise
       .then((snap) => {
         const nextModels = snap.models ?? [];
         const dualEnabled = Boolean(snap.dual_model_routing?.enabled);
         setModels(nextModels);
         setDualRoutingEnabled(dualEnabled);
+        setModelCatalogState(
+          snap.model_catalog ?? {
+            status: nextModels.length > 0 ? 'ready' : 'empty',
+          },
+        );
         const scopedModels =
           profileRef.current === 'workbench-copilot'
             ? nextModels.filter((m) => m.provider !== DUAL_MODEL_VIRTUAL_PROVIDER)
@@ -1435,12 +1456,12 @@ export function WorkbenchAssistantPanel({
           let resolvedId = currentModel;
           if (dualEnabledJustActivated && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
             if (appIdRef.current) {
-              writeAssistantModel(profileRef.current, appIdRef.current, '');
+              writeAssistantModel(profileRef.current, appIdRef.current, '', orgScopeRef.current);
             }
             resolvedId = DUAL_MODEL_VIRTUAL_PROFILE_ID;
           } else if (currentModel && !scopedModels.some((m) => m.id === currentModel)) {
             if (appIdRef.current) {
-              writeAssistantModel(profileRef.current, appIdRef.current, '');
+              writeAssistantModel(profileRef.current, appIdRef.current, '', orgScopeRef.current);
             }
             resolvedId = '';
           } else if (!currentModel && profileRef.current !== 'workbench-copilot' && dualEnabled && hasVirtual) {
@@ -1458,13 +1479,24 @@ export function WorkbenchAssistantPanel({
           if (validThinking !== currentThinking) {
             thinkingRef.current = validThinking;
             if (appIdRef.current) {
-              writeAssistantThinking(profileRef.current, appIdRef.current, validThinking);
+              writeAssistantThinking(profileRef.current, appIdRef.current, validThinking, orgScopeRef.current);
             }
           }
           setSelectedThinking(validThinking);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        setModelCatalogState((prev) =>
+          prev.status === 'ready' || prev.status === 'degraded'
+            ? prev
+            : { status: 'error', error_code: 'network_error' },
+        );
+      })
+      .finally(() => {
+        if (forceRefresh) {
+          setRetryingModels(false);
+        }
+      });
   }, []);
 
   useEffect(() => {
@@ -1509,12 +1541,12 @@ export function WorkbenchAssistantPanel({
     if (pendingPrompt.model) {
       modelRef.current = pendingPrompt.model;
       setSelectedModel(pendingPrompt.model);
-      writeAssistantModel(profile, appId, pendingPrompt.model);
+      writeAssistantModel(profile, appId, pendingPrompt.model, orgScope);
     }
     if (pendingPrompt.thinking) {
       thinkingRef.current = pendingPrompt.thinking;
       setSelectedThinking(pendingPrompt.thinking);
-      writeAssistantThinking(profile, appId, pendingPrompt.thinking);
+      writeAssistantThinking(profile, appId, pendingPrompt.thinking, orgScope);
     }
     if (pendingPrompt.autoOpen) {
       onOpenChange(true);
@@ -2328,7 +2360,7 @@ export function WorkbenchAssistantPanel({
 
   const headerModelAndReset = (
     <>
-      {visibleModels.length > 0 && (
+      {visibleModels.length > 0 ? (
         <ModelPicker
           models={builderPickerModels}
           value={activeModel?.id ?? ''}
@@ -2354,6 +2386,52 @@ export function WorkbenchAssistantPanel({
                 : 'h-7 max-w-[144px] min-w-0 gap-1.5 px-2 text-[12px] text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]'
           }
         />
+      ) : modelCatalogState.status === 'loading' || modelCatalogState.status === 'idle' || retryingModels ? (
+        <span
+          data-testid="assistant-model-status-loading"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-2 text-[11.5px] text-muted-foreground"
+        >
+          <Loader2 size={12} className="shrink-0 animate-spin" aria-hidden="true" />
+          <span className="truncate">{t('workbench.assistant.modelsLoading', '加载模型…')}</span>
+        </span>
+      ) : modelCatalogState.status === 'unauthenticated' ? (
+        <button
+          type="button"
+          data-testid="assistant-model-status-unauthenticated"
+          onClick={() => {
+            const pluginId = modelCatalogState.provider_plugin_id;
+            void window.motusSeed?.requestNavigation?.({
+              destination: 'plugins',
+              ...(pluginId ? { pluginId } : {}),
+            });
+          }}
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+        >
+          <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{t('workbench.assistant.modelsConnectGateway', '连接数据网关')}</span>
+        </button>
+      ) : modelCatalogState.status === 'error' || modelCatalogState.status === 'degraded' ? (
+        <button
+          type="button"
+          data-testid="assistant-model-status-error"
+          onClick={() => syncAgentSettings(false, true)}
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 text-[11.5px] text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+        >
+          <RotateCcw size={12} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{t('workbench.assistant.modelsRetry', '模型加载失败 · 重试')}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="assistant-model-status-empty"
+          onClick={() => {
+            void window.motusSeed?.requestNavigation?.({ destination: 'agent-settings' });
+          }}
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-background/70 px-2 text-[11.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{t('workbench.assistant.modelsEmpty', '暂无可用模型')}</span>
+        </button>
       )}
       {isCopilot && (
         <div ref={historyPopoverRef} className="relative shrink-0">

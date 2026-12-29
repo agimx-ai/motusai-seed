@@ -81,6 +81,7 @@ const ipcChannels = {
   uninstallPlugin: 'seed:plugins:uninstall',
   cancelPluginInstall: 'seed:plugins:cancel-install',
   agentSettingsSnapshot: 'seed:agent:settings-snapshot',
+  requestNavigation: 'seed:app:request-navigation',
   agentSelectDefaultModel: 'seed:agent:select-default-model',
   agentSaveDualModelRouting: 'seed:agent:save-dual-model-routing',
   agentSaveCustomModels: 'seed:agent:save-custom-models',
@@ -353,7 +354,9 @@ const api: SeedApi = {
   updateAllPlugins: () => ipcRenderer.invoke(ipcChannels.updateAllPlugins),
   cancelPluginInstall: (pluginId: string) => ipcRenderer.invoke(ipcChannels.cancelPluginInstall, pluginId),
   uninstallPlugin: (pluginId: string) => ipcRenderer.invoke(ipcChannels.uninstallPlugin, pluginId),
-  agentSettingsSnapshot: () => ipcRenderer.invoke(ipcChannels.agentSettingsSnapshot),
+  agentSettingsSnapshot: (options?: { forceRefresh?: boolean }) =>
+    ipcRenderer.invoke(ipcChannels.agentSettingsSnapshot, options),
+  requestNavigation: (target) => ipcRenderer.invoke(ipcChannels.requestNavigation, target),
   agentSelectDefaultModel: (profileId: string) => ipcRenderer.invoke(ipcChannels.agentSelectDefaultModel, profileId),
   agentSaveDualModelRouting: (input) => ipcRenderer.invoke(ipcChannels.agentSaveDualModelRouting, input),
   agentSaveCustomModels: (input) => ipcRenderer.invoke(ipcChannels.agentSaveCustomModels, input),

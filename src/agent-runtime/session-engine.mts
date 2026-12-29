@@ -22,6 +22,7 @@ import {
   type BuiltinAgentExecutionModeTransition,
   type BuiltinAgentGoalRequest,
   type BuiltinAgentGoalState,
+  type BuiltinAgentModelCatalogState,
   type BuiltinAgentNextPrompt,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentPendingWorkModeRequest,
@@ -1231,7 +1232,7 @@ export class BuiltinAgentSessionEngine {
   constructor(
     private readonly dataPath: string,
     private readonly getConfig: () => BrainConfig,
-    private readonly getModelRuntime: () => Promise<ModelRuntime>,
+    private readonly getModelRuntime: (options?: { forceRefresh?: boolean }) => Promise<ModelRuntime>,
     private readonly memoryStore: BuiltinMemoryStore,
     private readonly skillRegistry: BuiltinSkillRegistry,
     private readonly onRunChanged: (ownerId: string, run: BuiltinAgentRunState) => void,
@@ -1248,6 +1249,7 @@ export class BuiltinAgentSessionEngine {
     private readonly listPluginSkillPaths?: () => Promise<string[]>,
     private readonly onSkillsChanged?: () => void,
     private readonly invokePersonal?: PersonalHostInvoker,
+    private readonly getModelCatalogState?: () => BuiltinAgentModelCatalogState | undefined,
   ) {
     this.statePath = join(dataPath, 'builtin-sessions-state.json');
     this.sessionsRoot = join(dataPath, 'sessions');
@@ -2451,11 +2453,37 @@ export class BuiltinAgentSessionEngine {
     slot.waiters.clear();
   }
 
-  private resolveModelSelection(
+  private buildNoModelError(): Error {
+    const catalogState = this.getModelCatalogState?.();
+    if (catalogState?.status === 'unauthenticated') {
+      const code = catalogState.error_code === 'unauthorized' ? 'edge_unauthorized' : 'edge_not_connected';
+      return Object.assign(
+        new Error('Seed Edge gateway is not connected or session expired. Sign in to the enterprise data gateway plugin.'),
+        { code },
+      );
+    }
+    if (catalogState?.status === 'error') {
+      return Object.assign(
+        new Error('Unable to fetch available AI models from Seed Edge. Check your network or VPN connection and try again.'),
+        { code: 'edge_models_unavailable' },
+      );
+    }
+    if (catalogState?.status === 'loading') {
+      return Object.assign(
+        new Error('Enterprise data gateway is still initializing. Please try again in a moment.'),
+        { code: 'models_loading' },
+      );
+    }
+    return Object.assign(new Error('No configured AI model is available. Configure a model in Seed Settings.'), {
+      code: 'model_not_configured',
+    });
+  }
+
+  private tryResolveModelSelection(
     modelRuntime: ModelRuntime,
     requestedModelId?: string,
     profileId?: BuiltinAgentProfileId,
-  ): { model: Model<Api>; profileId: string } {
+  ): { model: Model<Api>; profileId: string; matchedRequested: boolean } | null {
     const config = this.getConfig();
     const shouldUseDualVirtual =
       profileId === 'workbench-build' &&
@@ -2466,25 +2494,47 @@ export class BuiltinAgentSessionEngine {
     if (shouldUseDualVirtual) {
       const virtualModel = modelRuntime.getModel(DUAL_MODEL_VIRTUAL_PROVIDER, DUAL_MODEL_VIRTUAL_MODEL_ID);
       if (virtualModel) {
-        return { model: virtualModel, profileId: DUAL_MODEL_VIRTUAL_PROFILE_ID };
+        return { model: virtualModel, profileId: DUAL_MODEL_VIRTUAL_PROFILE_ID, matchedRequested: true };
       }
     }
 
-    const profile = requestedModelId
-      ? config.model_profiles.find((item) => item.id === requestedModelId || item.model === requestedModelId)
-      : resolveDefaultProfile(config);
-    if (!profile || !isModelProfileConfigured(profile)) {
-      throw Object.assign(new Error('No configured AI model is available. Configure a model in Seed Settings.'), {
-        code: 'model_not_configured',
-      });
+    if (requestedModelId) {
+      const exact = config.model_profiles.find(
+        (item) => (item.id === requestedModelId || item.model === requestedModelId) && isModelProfileConfigured(item),
+      );
+      if (exact) {
+        const model = resolveBuiltinModel(modelRuntime, exact);
+        if (model) return { model, profileId: exact.id, matchedRequested: true };
+      }
+      const fallback = resolveDefaultProfile(config);
+      if (fallback && isModelProfileConfigured(fallback)) {
+        const model = resolveBuiltinModel(modelRuntime, fallback);
+        if (model) return { model, profileId: fallback.id, matchedRequested: false };
+      }
+      return null;
     }
-    const model = resolveBuiltinModel(modelRuntime, profile);
+
+    const defaultProfile = resolveDefaultProfile(config);
+    if (!defaultProfile || !isModelProfileConfigured(defaultProfile)) {
+      return null;
+    }
+    const model = resolveBuiltinModel(modelRuntime, defaultProfile);
     if (!model) {
-      throw Object.assign(new Error(`Unable to resolve model "${profile.model}" for provider "${profile.provider}".`), {
-        code: 'model_capabilities_unavailable',
-      });
+      return null;
     }
-    return { model, profileId: profile.id };
+    return { model, profileId: defaultProfile.id, matchedRequested: true };
+  }
+
+  private resolveModelSelection(
+    modelRuntime: ModelRuntime,
+    requestedModelId?: string,
+    profileId?: BuiltinAgentProfileId,
+  ): { model: Model<Api>; profileId: string } {
+    const selection = this.tryResolveModelSelection(modelRuntime, requestedModelId, profileId);
+    if (!selection) {
+      throw this.buildNoModelError();
+    }
+    return { model: selection.model, profileId: selection.profileId };
   }
 
   private async prepareSessionRun(
@@ -2532,8 +2582,16 @@ export class BuiltinAgentSessionEngine {
     initialActiveToolNames?: string[];
     buildMode: WorkbenchBuildMode;
   }> {
-    const modelRuntime = await this.getModelRuntime();
-    const { model, profileId: resolvedProfileId } = this.resolveModelSelection(modelRuntime, input.model, input.profile);
+    let modelRuntime = await this.getModelRuntime();
+    let selection = this.tryResolveModelSelection(modelRuntime, input.model, input.profile);
+    if (!selection || (input.model && !selection.matchedRequested)) {
+      modelRuntime = await this.getModelRuntime({ forceRefresh: true });
+      selection = this.tryResolveModelSelection(modelRuntime, input.model, input.profile);
+    }
+    if (!selection) {
+      throw this.buildNoModelError();
+    }
+    const { model, profileId: resolvedProfileId } = selection;
     const modelInputModalities = Array.isArray(model.input) && model.input.length ? model.input : ['text'];
     const supportsImageInput = modelInputModalities.includes('image');
     if ((input.promptImagesCount ?? 0) > 0 && !supportsImageInput) {

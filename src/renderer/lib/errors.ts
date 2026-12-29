@@ -85,6 +85,15 @@ function translateKnownModelGatewayError(text: string): string | null {
   if (unknownParam?.[1]) {
     return `模型网关不支持参数「${unknownParam[1]}」，请联系管理员在模型配置中调整`;
   }
+  if (/Seed Edge gateway is not connected or session expired/i.test(text)) {
+    return '企业数据网关未登录或会话已过期，请先前往「插件」登录企业数据网关';
+  }
+  if (/Unable to fetch available AI models from Seed Edge/i.test(text)) {
+    return '暂时无法从企业内网获取可用模型，请确认内网或 VPN 正常后重试';
+  }
+  if (/Enterprise data gateway is still initializing/i.test(text)) {
+    return '企业数据网关正在初始化，请稍后重试';
+  }
   if (/No configured AI model is available/i.test(text)) {
     return '当前暂未配置可用模型，请前往「设置」或组织后台启用';
   }

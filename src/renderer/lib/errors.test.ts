@@ -91,6 +91,21 @@ describe('userFacingErrorMessage', () => {
     ).toBe('当前暂未配置可用模型，请前往「设置」或组织后台启用')
     expect(
       userFacingErrorMessage(
+        'Seed Edge gateway is not connected or session expired. Sign in to the enterprise data gateway plugin.',
+      ),
+    ).toBe('企业数据网关未登录或会话已过期，请先前往「插件」登录企业数据网关')
+    expect(
+      userFacingErrorMessage(
+        'Unable to fetch available AI models from Seed Edge. Check your network or VPN connection and try again.',
+      ),
+    ).toBe('暂时无法从企业内网获取可用模型，请确认内网或 VPN 正常后重试')
+    expect(
+      userFacingErrorMessage(
+        'Enterprise data gateway is still initializing. Please try again in a moment.',
+      ),
+    ).toBe('企业数据网关正在初始化，请稍后重试')
+    expect(
+      userFacingErrorMessage(
         'Upstream failed: {"error":{"message":"Service temporarily overloaded"}} (503)',
       ),
     ).toBe('Service temporarily overloaded')

@@ -5,6 +5,7 @@ import { VERSION as PI_CODING_AGENT_VERSION, type ModelRuntime } from '@earendil
 import {
   BUILTIN_AGENT_STORAGE_ID,
   type BuiltinAgentMemoryMode,
+  type BuiltinAgentModelCatalogState,
   type BuiltinAgentOperation,
   type BuiltinAgentRuntimeCommand,
   type BuiltinAgentRuntimeEvent,
@@ -21,6 +22,7 @@ import {
 } from './model-runtime.mjs';
 import {
   hostedProfileId,
+  isModelProfileConfigured,
   normalizeBrainConfig,
   normalizeDualModelConfig,
   preferredDefaultProfileId,
@@ -70,7 +72,9 @@ let startConfig: BuiltinAgentRuntimeStartConfig | null = null;
 let brainConfig: BrainConfig = normalizeBrainConfig({});
 let preferredDefaultId = '';
 let hostedModels: SeedCloudModel[] = [];
+let hostedModelsState: BuiltinAgentModelCatalogState = { status: 'idle' };
 let modelRuntime: ModelRuntime | null = null;
+let rebuildInFlight: { force: boolean; promise: Promise<ModelRuntime> } | null = null;
 let memoryStore: BuiltinMemoryStore | null = null;
 let skillRegistry: BuiltinSkillRegistry | null = null;
 let sessionEngine: BuiltinAgentSessionEngine | null = null;
@@ -91,45 +95,107 @@ async function writeStoredSetting(settingId: string, value: unknown): Promise<vo
   });
 }
 
-async function fetchHostedModels(): Promise<SeedCloudModel[]> {
+async function fetchHostedModels(options?: { allowCache?: boolean; force?: boolean }): Promise<SeedCloudModel[]> {
   try {
+    const allowCache = options?.allowCache === true;
+    const force = options?.force === true;
     const value = await invokeHost('seed.cloud.models', {
       capability_id: 'hosted_models',
       method: 'complete',
+      include_meta: true,
+      allow_cache: allowCache,
+      ...(force ? { force: true } : {}),
     });
-    hostedModels = Array.isArray(value) ? (value as SeedCloudModel[]) : [];
-  } catch {
-    // Keep cached hosted models when offline or signed out.
+    if (Array.isArray(value)) {
+      hostedModels = value as SeedCloudModel[];
+      hostedModelsState = {
+        status: hostedModels.length > 0 ? 'ready' : 'empty',
+        updated_at: Date.now(),
+      };
+    } else if (value && typeof value === 'object' && 'models' in value) {
+      const envelope = value as { models?: unknown; meta?: BuiltinAgentModelCatalogState };
+      hostedModels = Array.isArray(envelope.models) ? (envelope.models as SeedCloudModel[]) : [];
+      hostedModelsState = envelope.meta ?? {
+        status: hostedModels.length > 0 ? 'ready' : 'empty',
+        updated_at: Date.now(),
+      };
+    }
+  } catch (error) {
+    if (hostedModels.length > 0) {
+      hostedModelsState = {
+        ...hostedModelsState,
+        status: 'degraded',
+        error_code: 'network_error',
+        error_message: error instanceof Error ? error.message : String(error),
+        updated_at: Date.now(),
+      };
+    } else {
+      hostedModelsState = {
+        status: 'error',
+        error_code: 'network_error',
+        error_message: error instanceof Error ? error.message : String(error),
+        updated_at: Date.now(),
+      };
+    }
   }
   return hostedModels;
 }
 
-async function rebuildModelRuntime(): Promise<ModelRuntime> {
+async function rebuildModelRuntime(options?: { allowCache?: boolean; force?: boolean }): Promise<ModelRuntime> {
   if (!startConfig) throw new Error('Built-in Agent Runtime is not started.');
-  const models = await fetchHostedModels();
-  syncHostedModels(brainConfig, models, preferredDefaultId);
-  modelRuntime = await createBuiltinModelRuntime({
-    config: brainConfig,
-    dataPath: startConfig.dataPath,
-    cloudModels: models,
-    cloudRelay: (request) => {
-      const { operation, ...args } = request;
-      if (typeof operation !== 'string' || !['stream.start', 'stream.next', 'stream.close'].includes(operation)) {
-        throw new Error('Unsupported Cloud model stream operation.');
-      }
-      return invokeHost(`seed.cloud.relay.${operation}`, {
-        capability_id: 'hosted_models',
-        method: 'complete',
-        ...args,
-      });
-    },
-  });
-  return modelRuntime;
+  const wantForce = options?.force === true;
+  if (rebuildInFlight) {
+    if (wantForce && !rebuildInFlight.force) {
+      await rebuildInFlight.promise.catch(() => undefined);
+      return await rebuildModelRuntime({ allowCache: false, force: true });
+    }
+    return await rebuildInFlight.promise;
+  }
+
+  const work = (async (): Promise<ModelRuntime> => {
+    const models = await fetchHostedModels(options);
+    syncHostedModels(brainConfig, models, preferredDefaultId);
+    modelRuntime = await createBuiltinModelRuntime({
+      config: brainConfig,
+      dataPath: startConfig!.dataPath,
+      cloudModels: models,
+      cloudRelay: (request) => {
+        const { operation, ...args } = request;
+        if (typeof operation !== 'string' || !['stream.start', 'stream.next', 'stream.close'].includes(operation)) {
+          throw new Error('Unsupported Cloud model stream operation.');
+        }
+        return invokeHost(`seed.cloud.relay.${operation}`, {
+          capability_id: 'hosted_models',
+          method: 'complete',
+          ...args,
+        });
+      },
+    });
+    return modelRuntime;
+  })();
+
+  rebuildInFlight = { force: wantForce, promise: work };
+  try {
+    return await work;
+  } finally {
+    if (rebuildInFlight?.promise === work) {
+      rebuildInFlight = null;
+    }
+  }
 }
 
-async function ensureModelRuntime(): Promise<ModelRuntime> {
-  if (modelRuntime) return modelRuntime;
-  return await rebuildModelRuntime();
+async function ensureModelRuntime(options?: { forceRefresh?: boolean }): Promise<ModelRuntime> {
+  if (options?.forceRefresh) {
+    return await rebuildModelRuntime({ allowCache: false, force: true });
+  }
+  if (!modelRuntime) {
+    return await rebuildModelRuntime({ allowCache: true });
+  }
+  const hasConfiguredModel = brainConfig.model_profiles.some((item) => isModelProfileConfigured(item));
+  if (!hasConfiguredModel) {
+    return await rebuildModelRuntime({ allowCache: false, force: true });
+  }
+  return modelRuntime;
 }
 
 function normalizeMemoryMode(value: unknown): BuiltinAgentMemoryMode {
@@ -156,7 +222,7 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
       readStoredSetting('dual-model-routing').catch(() => undefined),
       readStoredSetting('browser-executor-model').catch(() => undefined),
       readStoredSetting('global-memory').catch(() => undefined),
-      fetchHostedModels(),
+      fetchHostedModels({ allowCache: true }),
     ]);
   preferredDefaultId = preferredDefaultProfileId(customModels, hostedSelection);
   brainConfig = normalizeBrainConfig(customModels, cloudModels, hostedSelection, dualModelRouting);
@@ -177,7 +243,7 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
   skillRegistry = new BuiltinSkillRegistry(config.dataPath);
   await skillRegistry.initialize();
 
-  await rebuildModelRuntime();
+  await rebuildModelRuntime({ allowCache: true });
 
   sessionEngine = new BuiltinAgentSessionEngine(
     config.dataPath,
@@ -227,6 +293,7 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
       signal?.throwIfAborted();
       return await invokeHost('seed.personal.invoke', { action, args });
     },
+    () => hostedModelsState,
   );
   await sessionEngine.initialize();
   emit({ type: 'ready', piVersion: PI_CODING_AGENT_VERSION });
@@ -240,11 +307,13 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
     case 'health':
       return { ok: true, pi_version: PI_CODING_AGENT_VERSION };
     case 'models.list': {
-      const runtime = await rebuildModelRuntime();
+      const force = operation.force !== false;
+      const runtime = await rebuildModelRuntime({ force, allowCache: !force });
       return { models: listAvailableModels(brainConfig, runtime, hostedModels) };
     }
     case 'settings.snapshot': {
-      const runtime = await rebuildModelRuntime();
+      const force = operation.force_refresh === true;
+      const runtime = await rebuildModelRuntime({ force, allowCache: !force });
       const customProfiles = brainConfig.model_profiles
         .filter((profile) => profile.provider !== 'seed')
         .map((profile) => ({
@@ -258,6 +327,7 @@ async function executeOperation(operation: BuiltinAgentOperation, signal: AbortS
         }));
       const snapshot: BuiltinAgentSettingsSnapshot = {
         models: listAvailableModels(brainConfig, runtime, hostedModels),
+        model_catalog: hostedModelsState,
         custom_profiles: customProfiles,
         default_model_profile_id: brainConfig.default_model_profile_id,
         dual_model_routing: brainConfig.dual_model_routing,

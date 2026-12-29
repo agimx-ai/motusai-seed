@@ -21,6 +21,10 @@ import {
   type WorkbenchPageInspectVisualMeta,
 } from './workbench/workbench-page-inspect';
 import {
+  ModelCatalogCoordinator,
+  toModelCatalogMeta,
+} from './agent/model-catalog-coordinator';
+import {
   normalizeWorkbenchCopilotConfig,
   type WorkbenchCopilotConfig,
 } from '@motus-ai/seed-sdk/workbench/contracts';
@@ -540,11 +544,7 @@ export class SeedRuntime {
   );
   private readonly billedRelayStreams = new Map<string, string>();
   private readonly edgeModelProviders = new Map<string, string>();
-  private hostedModelsCache: {
-    scopeKey: string;
-    models: unknown[];
-    edgeProviders: Map<string, string>;
-  } | null = null;
+  private modelCatalogCoordinator?: ModelCatalogCoordinator;
   private readonly edgeRelayStreams = new Map<string, string>();
   private readonly workbenchBadgesByProvider = new Map<
     string,
@@ -2190,8 +2190,7 @@ export class SeedRuntime {
       void this.announcements.refresh();
       await this.refreshPluginCatalog({ refreshEntitlements: false }).catch(() => undefined);
       if (this.user) {
-        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
-        this.emit({ type: 'org.models.changed' });
+        void this.refreshModelCatalog();
       }
     } catch (error) {
       // Keep the current session, but do not report a failed initial load as an empty catalog.
@@ -2230,8 +2229,7 @@ export class SeedRuntime {
         }
         await this.refreshPluginCatalog();
         if (this.user) {
-          void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
-          this.emit?.({ type: 'org.models.changed' });
+          void this.refreshModelCatalog();
         }
       })
       .catch(() => undefined);
@@ -2264,8 +2262,7 @@ export class SeedRuntime {
         void this.enqueuePluginCatalogRefresh({ refreshProfile: true, joinInFlight: true });
       }
       if (type === null || type === 'org.models.changed') {
-        void this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
-        this.emit({ type: 'org.models.changed' });
+        void this.refreshModelCatalog();
       }
       if (type === null || type === 'workmate.changed') {
         this.emit({ type: 'workmate.changed' });
@@ -2784,7 +2781,7 @@ export class SeedRuntime {
     await this.store.clearCloudSession();
     this.bumpCloudSessionGeneration();
     this.user = undefined;
-    this.hostedModelsCache = null;
+    this.modelCatalogCoordinator?.reset();
     this.edgeModelProviders?.clear();
     this.appNotifications.resetWorkmateState();
     this.appNotifications.resetBrowserHandoverState();
@@ -3815,7 +3812,7 @@ export class SeedRuntime {
         await this.store.clearCloudSession();
         this.bumpCloudSessionGeneration();
         this.user = undefined;
-        this.hostedModelsCache = null;
+        this.modelCatalogCoordinator?.reset();
         this.edgeModelProviders?.clear();
         this.cloudResources.reset();
         this.announcements.clear();
@@ -5987,8 +5984,7 @@ export class SeedRuntime {
               this.emit?.({ type: 'home.changed' });
             }
           });
-          void this.agentRuntime?.call?.({ type: 'models.list' }).catch(() => undefined);
-          this.emit({ type: 'org.models.changed' });
+          void this.refreshModelCatalog();
           if (this.hasEnterpriseBrandingProvider(packageId)) {
             void this.refreshEnterpriseBranding({ force: true });
           }
@@ -7102,118 +7098,126 @@ export class SeedRuntime {
     if (service === 'seed.cloud.models') {
       const enterpriseMode = this.isEnterpriseCloudMode();
       if (!this.user) {
-        this.hostedModelsCache = null;
+        this.modelCatalogCoordinator?.reset();
         this.edgeModelProviders?.clear();
-        return [];
+        return argumentsValue.include_meta === true
+          ? {
+              models: [],
+              meta: { status: 'unauthenticated', error_code: 'not_connected', updated_at: Date.now() },
+            }
+          : [];
       }
       const activeOrg = typeof this.resolveActiveOrganization === 'function' ? this.resolveActiveOrganization() : null;
       const scopeKey = `${this.user.id}:${activeOrg?.id ?? ''}:${enterpriseMode ? 'edge' : 'cloud'}`;
-      if (this.hostedModelsCache && this.hostedModelsCache.scopeKey !== scopeKey) {
-        this.hostedModelsCache = null;
-      }
+      const allowCache = argumentsValue.allow_cache === true;
+      const force = argumentsValue.force === true || !allowCache;
 
-      let cloudModels: unknown[] = [];
-      let cloudFetchFailed = false;
-      if (!enterpriseMode) {
-        try {
-          const fetched = await this.creditBilling.models({
-            plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
-            capability_id: 'hosted_models',
-            method: 'complete',
-          });
-          cloudModels = Array.isArray(fetched) ? fetched : [];
-        } catch (error) {
-          cloudFetchFailed = true;
-          this.diagnostics?.record?.({
-            level: 'warn',
-            source: 'main',
-            event: 'agent_runtime.hosted_models.fetch_failed',
-            ...errorDetails(error),
-          });
-        }
-      }
-
-      const edgeModels: Array<Record<string, unknown>> = [];
-      const nextEdgeProviders = new Map<string, string>();
-      const providers =
-        typeof this.findEnterpriseConnectorPlugins === 'function'
-          ? this.findEnterpriseConnectorPlugins('workbench_cloud')
-          : [];
-      let queriedEdgeProviders = 0;
-      let succeededEdgeProviders = 0;
-      for (const plugin of providers) {
-        const cap = this.pluginCapabilityCatalog
-          ?.capabilities(plugin)
-          .find((item) => item.id === 'workbench_cloud');
-        if (!cap?.methods.some((method) => method.name === 'list_org_models')) continue;
-        queriedEdgeProviders += 1;
-        try {
-          const res = (await this.connector.invokePluginCapability(
-            'builtin.workbench',
-            {
-              provider_plugin_id: plugin.package_id,
-              capability: 'workbench_cloud',
-              method: 'list_org_models',
-              arguments: {},
-              request_id: randomUUID(),
-            },
-            ['builtin.workbench'],
-          )) as { models?: Array<Record<string, unknown>> } | null;
-          succeededEdgeProviders += 1;
-          for (const model of Array.isArray(res?.models) ? res.models : []) {
-            const modelId = typeof model.model_id === 'string' ? model.model_id.trim() : '';
-            if (!modelId) continue;
-            nextEdgeProviders.set(modelId, plugin.package_id);
-            edgeModels.push({
-              ...model,
-              model_id: modelId,
-              source: 'organization',
-              billing_type: 'org_byok',
-              organization_id: activeOrg?.id ?? null,
-              organization_name: activeOrg?.name || (typeof model.provider_name === 'string' ? model.provider_name : 'Edge'),
-            });
-          }
-        } catch (error) {
-          this.diagnostics?.record?.({
-            level: 'warn',
-            source: 'main',
-            event: 'agent_runtime.edge_models.fetch_failed',
-            details: { provider_plugin_id: plugin.package_id },
-            ...errorDetails(error),
-          });
-          // In enterprise mode we still refuse to fall back to Cloud models below.
-        }
-      }
-
-      const allEdgeFailed = queriedEdgeProviders > 0 && succeededEdgeProviders === 0;
-      const fetchFailed = enterpriseMode ? allEdgeFailed : cloudFetchFailed;
-      if (fetchFailed) {
-        if (this.hostedModelsCache?.scopeKey === scopeKey) {
-          if (this.edgeModelProviders) {
-            this.edgeModelProviders.clear();
-            for (const [modelId, providerId] of this.hostedModelsCache.edgeProviders) {
-              this.edgeModelProviders.set(modelId, providerId);
+      const result = await this.getModelCatalogCoordinator().fetch({
+        scopeKey,
+        enterpriseMode,
+        allowCache,
+        force,
+        fetcher: async () => {
+          let cloudModels: unknown[] = [];
+          let cloudFetchFailed = false;
+          let lastError: unknown;
+          if (!enterpriseMode) {
+            try {
+              const fetched = await this.creditBilling.models({
+                plugin_id: LEGACY_AGENT_HARNESS_PLUGIN_ID,
+                capability_id: 'hosted_models',
+                method: 'complete',
+              });
+              cloudModels = Array.isArray(fetched) ? fetched : [];
+            } catch (error) {
+              cloudFetchFailed = true;
+              lastError = error;
+              this.diagnostics?.record?.({
+                level: 'warn',
+                source: 'main',
+                event: 'agent_runtime.hosted_models.fetch_failed',
+                ...errorDetails(error),
+              });
             }
           }
-          return [...this.hostedModelsCache.models];
-        }
-        this.edgeModelProviders?.clear();
-        return enterpriseMode ? [] : edgeModels;
-      }
+
+          const edgeModels: Array<Record<string, unknown>> = [];
+          const nextEdgeProviders = new Map<string, string>();
+          const providers =
+            typeof this.findEnterpriseConnectorPlugins === 'function'
+              ? this.findEnterpriseConnectorPlugins('workbench_cloud')
+              : [];
+          let queriedEdgeProviders = 0;
+          let succeededEdgeProviders = 0;
+          let providerPluginId: string | undefined;
+          for (const plugin of providers) {
+            providerPluginId = providerPluginId ?? plugin.package_id;
+            const cap = this.pluginCapabilityCatalog
+              ?.capabilities(plugin)
+              .find((item) => item.id === 'workbench_cloud');
+            if (!cap?.methods.some((method) => method.name === 'list_org_models')) continue;
+            queriedEdgeProviders += 1;
+            try {
+              const res = (await this.connector.invokePluginCapability(
+                'builtin.workbench',
+                {
+                  provider_plugin_id: plugin.package_id,
+                  capability: 'workbench_cloud',
+                  method: 'list_org_models',
+                  arguments: {},
+                  request_id: randomUUID(),
+                },
+                ['builtin.workbench'],
+              )) as { models?: Array<Record<string, unknown>> } | null;
+              succeededEdgeProviders += 1;
+              for (const model of Array.isArray(res?.models) ? res.models : []) {
+                const modelId = typeof model.model_id === 'string' ? model.model_id.trim() : '';
+                if (!modelId) continue;
+                nextEdgeProviders.set(modelId, plugin.package_id);
+                edgeModels.push({
+                  ...model,
+                  model_id: modelId,
+                  source: 'organization',
+                  billing_type: 'org_byok',
+                  organization_id: activeOrg?.id ?? null,
+                  organization_name: activeOrg?.name || (typeof model.provider_name === 'string' ? model.provider_name : 'Edge'),
+                });
+              }
+            } catch (error) {
+              lastError = error;
+              providerPluginId = plugin.package_id;
+              this.diagnostics?.record?.({
+                level: 'warn',
+                source: 'main',
+                event: 'agent_runtime.edge_models.fetch_failed',
+                details: { provider_plugin_id: plugin.package_id },
+                ...errorDetails(error),
+              });
+              // In enterprise mode we still refuse to fall back to Cloud models below.
+            }
+          }
+
+          return {
+            models: enterpriseMode ? edgeModels : [...edgeModels, ...cloudModels],
+            edgeProviders: nextEdgeProviders,
+            queriedEdgeProviders,
+            succeededEdgeProviders,
+            cloudFetchFailed,
+            lastError,
+            providerPluginId,
+          };
+        },
+      });
 
       if (this.edgeModelProviders) {
         this.edgeModelProviders.clear();
-        for (const [modelId, providerId] of nextEdgeProviders) {
+        for (const [modelId, providerId] of result.edgeProviders) {
           this.edgeModelProviders.set(modelId, providerId);
         }
       }
-      const resolvedModels = enterpriseMode ? edgeModels : [...edgeModels, ...cloudModels];
-      this.hostedModelsCache = {
-        scopeKey,
-        models: resolvedModels,
-        edgeProviders: nextEdgeProviders,
-      };
-      return resolvedModels;
+      return argumentsValue.include_meta === true
+        ? { models: result.models, meta: toModelCatalogMeta(result) }
+        : result.models;
     }
     if (service === 'seed.cloud.relay.stream.next') {
       const streamId = z.string().uuid().parse(argumentsValue.stream_id);
@@ -12535,9 +12539,27 @@ export class SeedRuntime {
     }
   }
 
-  async agentSettingsSnapshot(): Promise<import('../shared/agent-runtime').BuiltinAgentSettingsSnapshot> {
+  private getModelCatalogCoordinator(): ModelCatalogCoordinator {
+    if (!this.modelCatalogCoordinator) {
+      this.modelCatalogCoordinator = new ModelCatalogCoordinator();
+    }
+    return this.modelCatalogCoordinator;
+  }
+
+  private async refreshModelCatalog(): Promise<void> {
+    if (!this.user) return;
+    if (this.agentRuntime && typeof this.agentRuntime.call === 'function') {
+      await this.agentRuntime.call({ type: 'models.list' }).catch(() => undefined);
+    }
+    this.emit?.({ type: 'org.models.changed' });
+  }
+
+  async agentSettingsSnapshot(options?: {
+    forceRefresh?: boolean;
+  }): Promise<import('../shared/agent-runtime').BuiltinAgentSettingsSnapshot> {
     const snapshot = (await this.callBuiltinAgent({
       type: 'settings.snapshot',
+      ...(options?.forceRefresh ? { force_refresh: true } : {}),
     })) as import('../shared/agent-runtime').BuiltinAgentSettingsSnapshot;
     const entries = snapshot?.memory?.entries;
     if (!Array.isArray(entries) || entries.length === 0) return snapshot;
@@ -14037,7 +14059,7 @@ export class SeedRuntime {
     await this.nativeHost.stopAll();
     await this.creditBilling.closeAllRelayStreams();
     this.billedRelayStreams.clear();
-    this.hostedModelsCache = null;
+    this.modelCatalogCoordinator?.reset();
     this.edgeModelProviders.clear();
     this.edgeRelayStreams.clear();
     await this.connector.stop();

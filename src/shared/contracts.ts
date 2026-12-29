@@ -871,7 +871,8 @@ export type SeedApi = {
   updateAllPlugins(): Promise<void>;
   cancelPluginInstall(pluginId: string): Promise<boolean>;
   uninstallPlugin(pluginId: string): Promise<boolean>;
-  agentSettingsSnapshot(): Promise<BuiltinAgentSettingsSnapshot>;
+  agentSettingsSnapshot(options?: { forceRefresh?: boolean }): Promise<BuiltinAgentSettingsSnapshot>;
+  requestNavigation?(target: SeedAppNavigationTarget): Promise<void>;
   agentSelectDefaultModel(profileId: string): Promise<{ default_model_profile_id: string }>;
   agentSaveDualModelRouting(input: import('./agent-runtime').BuiltinAgentDualModelConfig): Promise<{
     dual_model_routing: import('./agent-runtime').BuiltinAgentDualModelConfig;
@@ -1517,6 +1518,7 @@ export const ipcChannels = {
   cancelPluginInstall: 'seed:plugins:cancel-install',
   uninstallPlugin: 'seed:plugins:uninstall',
   agentSettingsSnapshot: 'seed:agent:settings-snapshot',
+  requestNavigation: 'seed:app:request-navigation',
   agentSelectDefaultModel: 'seed:agent:select-default-model',
   agentSaveDualModelRouting: 'seed:agent:save-dual-model-routing',
   agentSaveCustomModels: 'seed:agent:save-custom-models',

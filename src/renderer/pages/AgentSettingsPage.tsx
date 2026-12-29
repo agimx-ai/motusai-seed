@@ -75,11 +75,13 @@ export function AgentSettingsPage({
   const [draftContextWindow, setDraftContextWindow] = useState('');
   const [draftMaxOutputTokens, setDraftMaxOutputTokens] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(undefined);
     try {
-      const next = await window.motusSeed.agentSettingsSnapshot();
+      const next = forceRefresh
+        ? await window.motusSeed.agentSettingsSnapshot({ forceRefresh: true })
+        : await window.motusSeed.agentSettingsSnapshot();
       setSnapshot(next);
       if (delegateEnabled && typeof window.motusSeed?.browserWorkGetState === 'function') {
         void window.motusSeed
@@ -423,6 +425,25 @@ export function AgentSettingsPage({
                   appearance={resolvedTheme}
                   onChange={(value) => void handleSelectDefault(value)}
                 />
+              ) : snapshot?.model_catalog?.status === 'loading' ? (
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                  <Loader2 size={12} className="animate-spin" />
+                  {t('agentSettings.modelsLoading', '正在加载可用模型…')}
+                </span>
+              ) : snapshot?.model_catalog?.status === 'unauthenticated' ? (
+                <span className="text-[12px] text-amber-600 dark:text-amber-400">
+                  {t('agentSettings.modelsUnauthenticated', '企业数据网关未登录或会话已过期，请先登录网关后重试')}
+                </span>
+              ) : snapshot?.model_catalog?.status === 'error' ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] text-amber-600 dark:text-amber-400">
+                    {t('agentSettings.modelsLoadFailed', '暂时无法获取可用模型，请确认内网或 VPN 正常后重试')}
+                  </span>
+                  <Button variant="outline" size="sm" onClick={() => void load(true)}>
+                    <RefreshCw size={12} />
+                    {t('agentSettings.retry')}
+                  </Button>
+                </div>
               ) : (
                 <span className="text-[12px] text-muted-foreground">{t('agentSettings.noModels')}</span>
               )

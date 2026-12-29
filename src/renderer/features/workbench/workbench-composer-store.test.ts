@@ -332,4 +332,21 @@ describe('workbench-composer-store', () => {
     // app-2 remains untouched
     expect(readAssistantModel('workbench-build', 'app-2')).toBe('gemini-pro');
   });
+
+  it('isolates assistant model preferences per organization scope while keeping clearAppComposerState exhaustive', () => {
+    writeAssistantModel('workbench-copilot', 'app-shared', 'edge-agimx', 'org:agimx');
+    writeAssistantModel('workbench-copilot', 'app-shared', 'edge-epl', 'org:epl');
+    writeAssistantThinking('workbench-copilot', 'app-shared', 'high', 'org:agimx');
+    writeAssistantThinking('workbench-copilot', 'app-shared', 'low', 'org:epl');
+
+    expect(readAssistantModel('workbench-copilot', 'app-shared', 'org:agimx')).toBe('edge-agimx');
+    expect(readAssistantModel('workbench-copilot', 'app-shared', 'org:epl')).toBe('edge-epl');
+    expect(readAssistantThinking('workbench-copilot', 'app-shared', 'org:agimx')).toBe('high');
+    expect(readAssistantThinking('workbench-copilot', 'app-shared', 'org:epl')).toBe('low');
+    expect(readAssistantModel('workbench-copilot', 'app-shared')).toBe('');
+
+    clearAppComposerState('app-shared');
+    expect(readAssistantModel('workbench-copilot', 'app-shared', 'org:agimx')).toBe('');
+    expect(readAssistantModel('workbench-copilot', 'app-shared', 'org:epl')).toBe('');
+  });
 });
