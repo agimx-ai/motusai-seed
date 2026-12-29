@@ -728,8 +728,14 @@ export type BuiltinAgentOperation =
       owner_id: string;
       prompt: string;
       system_prompt?: string;
-      json_schema: Record<string, unknown>;
+      json_schema?: Record<string, unknown>;
       model?: string;
+      thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+      max_tokens?: number;
+      images?: Array<{
+        mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+        data: string;
+      }>;
     };
 
 export type BuiltinAgentRuntimeStartConfig = {

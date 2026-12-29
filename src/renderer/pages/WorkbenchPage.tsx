@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CopyPlus,
+  Crosshair,
   Database,
   Loader2,
   Plug,
@@ -12,11 +13,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { Button, DialogContent, DialogDescription, DialogRoot, DialogTitle, Input, Tooltip, useReducedMotion } from '@motus-ai/seed-sdk/react';
-import type {
-  SeedAppImportInspection,
-  WorkbenchAppMeta,
-  WorkbenchGitCommit,
-  WorkbenchThemeBinding,
+import {
+  WORKBENCH_COPILOT_REFERENCE_MAX_ITEMS,
+  type NormalizedWorkbenchCopilotReference,
+  type SeedAppImportInspection,
+  type WorkbenchAppMeta,
+  type WorkbenchGitCommit,
+  type WorkbenchThemeBinding,
 } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { BuiltinAgentApprovalMode, WorkbenchAssistantProfile } from '../../shared/agent-runtime';
 import type { SeedInstalledPlugin, WorkbenchBuildAttachment } from '../../shared/contracts';
@@ -35,6 +38,7 @@ import { WorkbenchCopilotAvatar } from '../features/workbench/WorkbenchAssistant
 import {
   WorkbenchAssistantPanel,
   type CopilotCorner,
+  type WorkbenchPendingDraft,
   type WorkbenchPendingPrompt,
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
@@ -55,6 +59,7 @@ import {
 import { WorkbenchSandboxFrame } from '../features/workbench/WorkbenchSandboxFrame';
 import {
   buildAdaptiveAiCursors,
+  encodePromptWithCanvasSelections,
   type WorkbenchCanvasAiActivity,
   type WorkbenchCanvasRect,
   type WorkbenchCanvasSelection,
@@ -568,10 +573,13 @@ export function WorkbenchPage({
   const [editViewports, setEditViewports] = useState<Record<string, WorkbenchEditViewportState>>(readStoredEditViewports);
   const [stageScale, setStageScale] = useState(1);
   const [pendingPrompt, setPendingPrompt] = useState<WorkbenchPendingPrompt | null>(null);
+  const [pendingCopilotDraft, setPendingCopilotDraft] = useState<WorkbenchPendingDraft | null>(null);
   const [voiceTriggerSeq, setVoiceTriggerSeq] = useState(0);
   const { bindings: shortcutBindings } = useKeyboardShortcuts();
   const [selectMode, setSelectMode] = useState(false);
   const [canvasSelections, setCanvasSelections] = useState<WorkbenchCanvasSelection[]>([]);
+  const canvasSelectionsRef = useRef<WorkbenchCanvasSelection[]>(canvasSelections);
+  canvasSelectionsRef.current = canvasSelections;
   const [activeSelectionId, setActiveSelectionId] = useState<string | null>(null);
   const [focusSelectionReq, setFocusSelectionReq] = useState<{ id: string; seq: number } | null>(null);
   const [aiActivity, setAiActivity] = useState<WorkbenchCanvasAiActivity | null>(null);
@@ -1511,7 +1519,9 @@ export function WorkbenchPage({
       setCreatingNew(false);
       setSelectMode(false);
       setCanvasSelections([]);
+      canvasSelectionsRef.current = [];
       setActiveSelectionId(null);
+      setPendingCopilotDraft(null);
       setCopilotOpen(false);
       setHistoryOpen(false);
       setThemeOpen(false);
@@ -2039,6 +2049,11 @@ export function WorkbenchPage({
       setCopilotExitMounted(true);
     }
     setEditMode(true);
+    setSelectMode(false);
+    setCanvasSelections([]);
+    canvasSelectionsRef.current = [];
+    setActiveSelectionId(null);
+    setPendingCopilotDraft(null);
     setBuilderPanelOpen(true);
     workbenchSidebar.setBuilderPanelOpen(true);
     workbenchSidebar.setEditMode(true);
@@ -2060,7 +2075,9 @@ export function WorkbenchPage({
     setEditMode(false);
     setSelectMode(false);
     setCanvasSelections([]);
+    canvasSelectionsRef.current = [];
     setActiveSelectionId(null);
+    setPendingCopilotDraft(null);
     setHistoryOpen(false);
     setRenameDraft(null);
     setCopilotOpen(false);
@@ -2690,14 +2707,16 @@ export function WorkbenchPage({
   );
 
   const handleElementSelected = useCallback((selection: WorkbenchCanvasSelection) => {
+    const isEditing = editMode || Boolean(initialBuild);
     setCanvasSelections((prev) => {
+      let next: WorkbenchCanvasSelection[];
       if (selection.selector) {
         const existing = prev.find(
           (item) => item.mode === selection.mode && item.selector === selection.selector,
         );
         if (existing?.id) {
-          setActiveSelectionId(existing.id);
-          return prev.map((item) =>
+          if (isEditing) setActiveSelectionId(existing.id);
+          next = prev.map((item) =>
             item.id === existing.id
               ? {
                   ...item,
@@ -2707,24 +2726,41 @@ export function WorkbenchPage({
                 }
               : item,
           );
+          canvasSelectionsRef.current = next;
+          return next;
         }
       }
       const nextId = `sel-${++selectionSeqRef.current}-${Date.now().toString(36)}`;
-      setActiveSelectionId(nextId);
-      return [...prev, { ...selection, id: nextId, visible: true }];
+      if (isEditing) {
+        setActiveSelectionId(nextId);
+      } else {
+        setActiveSelectionId(null);
+      }
+      next = [...prev, { ...selection, id: nextId, visible: true }];
+      canvasSelectionsRef.current = next;
+      return next;
+    });
+  }, [editMode, initialBuild]);
+
+  const handleUpdateSelectionComment = useCallback((id: string, comment: string) => {
+    setCanvasSelections((prev) => {
+      const next = prev.map((item) => (item.id === id ? { ...item, comment } : item));
+      canvasSelectionsRef.current = next;
+      return next;
     });
   }, []);
 
-  const handleUpdateSelectionComment = useCallback((id: string, comment: string) => {
-    setCanvasSelections((prev) => prev.map((item) => (item.id === id ? { ...item, comment } : item)));
-  }, []);
-
   const handleRemoveSelection = useCallback((id: string) => {
-    setCanvasSelections((prev) => prev.filter((item) => item.id !== id));
+    setCanvasSelections((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      canvasSelectionsRef.current = next;
+      return next;
+    });
     setActiveSelectionId((prev) => (prev === id ? null : prev));
   }, []);
 
   const handleClearSelections = useCallback(() => {
+    canvasSelectionsRef.current = [];
     setCanvasSelections([]);
     setActiveSelectionId(null);
   }, []);
@@ -2733,6 +2769,174 @@ export function WorkbenchPage({
     setActiveSelectionId(id);
     setFocusSelectionReq({ id, seq: ++focusSeqRef.current });
   }, []);
+
+  const handleCopilotQuote = useCallback(
+    (input: {
+      appId: string;
+      references: NormalizedWorkbenchCopilotReference[];
+      prompt?: string;
+      autoSend?: boolean;
+      replace?: boolean;
+      open?: boolean;
+    }): { ok: boolean; count?: number } => {
+      const targetId = activeAppIdRef.current || activeAppId;
+      if (!input.appId || input.appId !== targetId) {
+        return { ok: false };
+      }
+      const isEditingNow = editMode || Boolean(initialBuild);
+      if (isEditingNow) {
+        toast.info(
+          t(
+            'workbench.assistant.quoteInEditModeHint',
+            '当前处于编辑模式，退出编辑后即可自动唤起业务助手并附带该引用。',
+          ),
+        );
+        return { ok: true, count: 0 };
+      }
+
+      const incomingItems: WorkbenchCanvasSelection[] = input.references.map((ref) => ({
+        id: ref.id,
+        mode: 'entity',
+        label: ref.label,
+        selector: '',
+        tagName: ref.kind || 'entity',
+        textSnippet: ref.summary || ref.label,
+        className: '',
+        rect: { x: 0, y: 0, width: 0, height: 0, viewportWidth: 0, viewportHeight: 0 },
+        htmlSnippet: '',
+        visible: false,
+        ...(ref.kind ? { entityKind: ref.kind } : {}),
+        ...(ref.summary ? { entitySummary: ref.summary } : {}),
+        ...(ref.data !== undefined ? { entityData: ref.data } : {}),
+        ...(ref.source ? { entitySource: ref.source } : {}),
+      }));
+
+      let next: WorkbenchCanvasSelection[];
+      if (input.replace) {
+        next = incomingItems.slice(0, WORKBENCH_COPILOT_REFERENCE_MAX_ITEMS);
+      } else {
+        const merged = [...canvasSelectionsRef.current];
+        for (const item of incomingItems) {
+          const existingIdx = merged.findIndex(
+            (existing) => existing.mode === 'entity' && existing.id === item.id,
+          );
+          if (existingIdx >= 0) {
+            merged[existingIdx] = item;
+          } else {
+            merged.push(item);
+          }
+        }
+        next = merged.slice(-WORKBENCH_COPILOT_REFERENCE_MAX_ITEMS);
+      }
+
+      const shouldOpen = input.open !== false;
+      if (shouldOpen) {
+        setCopilotOpen(true);
+      }
+
+      if (input.autoSend) {
+        const effectivePrompt =
+          input.prompt?.trim() ||
+          t('workbench.assistant.defaultPromptReferenceCopilot', '请结合我引用的内容分析关键信息并给出建议。');
+        const encoded = encodePromptWithCanvasSelections(effectivePrompt, next, 'copilot');
+        canvasSelectionsRef.current = [];
+        setCanvasSelections([]);
+        setActiveSelectionId(null);
+        setSelectMode(false);
+        setPendingCopilotDraft(null);
+        setPendingPrompt({
+          id: `copilot-quote-${Date.now()}-${++selectionSeqRef.current}`,
+          text: encoded,
+          autoOpen: shouldOpen,
+        });
+        return { ok: true, count: next.length };
+      }
+
+      canvasSelectionsRef.current = next;
+      setCanvasSelections(next);
+      setActiveSelectionId(null);
+      if (shouldOpen || input.prompt?.trim()) {
+        setPendingCopilotDraft({
+          id: `copilot-draft-${Date.now()}-${++selectionSeqRef.current}`,
+          ...(input.prompt?.trim() ? { text: input.prompt.trim() } : {}),
+          focus: shouldOpen,
+        });
+      }
+      return { ok: true, count: next.length };
+    },
+    [activeAppId, editMode, initialBuild, t],
+  );
+
+  const handleCopilotClearQuotes = useCallback(
+    (input: { appId: string; ids?: string[] }) => {
+      const targetId = activeAppIdRef.current || activeAppId;
+      if (!input.appId || input.appId !== targetId) return;
+      if (!input.ids || input.ids.length === 0) {
+        canvasSelectionsRef.current = [];
+        setCanvasSelections([]);
+        setActiveSelectionId(null);
+        return;
+      }
+      const removeSet = new Set(input.ids);
+      setCanvasSelections((prev) => {
+        const next = prev.filter((item) => !item.id || !removeSet.has(item.id));
+        canvasSelectionsRef.current = next;
+        return next;
+      });
+      setActiveSelectionId((prev) => (prev && removeSet.has(prev) ? null : prev));
+    },
+    [activeAppId],
+  );
+
+  const handleSandboxOpenAssistant = useCallback(
+    (input: {
+      appId?: string;
+      prompt?: string;
+      context?: Record<string, unknown>;
+      references?: NormalizedWorkbenchCopilotReference[];
+      autoSend?: boolean;
+      replace?: boolean;
+    }) => {
+      if (onOpenAssistant) {
+        onOpenAssistant({
+          ...(input.prompt ? { prompt: input.prompt } : {}),
+          ...(input.context ? { context: input.context } : {}),
+        });
+        return;
+      }
+      const targetAppId = input.appId || activeAppIdRef.current || activeAppId;
+      if (!targetAppId) return;
+      const refs: NormalizedWorkbenchCopilotReference[] =
+        input.references && input.references.length > 0
+          ? input.references
+          : input.context && Object.keys(input.context).length > 0
+            ? [
+                {
+                  id: `ctx:${targetAppId}`,
+                  kind: t('workbench.assistant.referenceKindContext', '上下文'),
+                  label: activeApp?.name || t('workbench.assistant.referenceKindDefault', '对象'),
+                  data: input.context,
+                },
+              ]
+            : [];
+      handleCopilotQuote({
+        appId: targetAppId,
+        references: refs,
+        ...(input.prompt ? { prompt: input.prompt } : {}),
+        ...(input.autoSend !== undefined ? { autoSend: input.autoSend } : {}),
+        ...(input.replace !== undefined ? { replace: input.replace } : {}),
+        open: true,
+      });
+    },
+    [activeApp?.name, activeAppId, handleCopilotQuote, onOpenAssistant, t],
+  );
+
+  useEffect(() => {
+    if (!editMode && !initialBuild && !copilotOpen) {
+      setSelectMode(false);
+      setActiveSelectionId(null);
+    }
+  }, [copilotOpen, editMode, initialBuild]);
 
   const handleSelectionsRectsChange = useCallback(
     (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => {
@@ -2764,12 +2968,16 @@ export function WorkbenchPage({
     [],
   );
 
-  const handleSubmitWithSelections = useCallback((selections: readonly WorkbenchCanvasSelection[]) => {
-    activeRunTargetRef.current = selections[0] ?? null;
-    setSelectMode(false);
-    setCanvasSelections([]);
-    setActiveSelectionId(null);
-  }, []);
+  const handleSubmitWithSelections = useCallback(
+    (selections: readonly WorkbenchCanvasSelection[]) => {
+      activeRunTargetRef.current = editMode || Boolean(initialBuild) ? (selections[0] ?? null) : null;
+      canvasSelectionsRef.current = [];
+      setSelectMode(false);
+      setCanvasSelections([]);
+      setActiveSelectionId(null);
+    },
+    [editMode, initialBuild],
+  );
 
   const handleAgentActivity = useCallback(
     (event: WorkbenchAgentActivityEvent) => {
@@ -3329,9 +3537,12 @@ export function WorkbenchPage({
               themeRevision={themeRevision}
               workbenchTheme={snapshot?.manifest.apps.find((app) => app.id === mountedId)?.theme}
               plugins={plugins}
-              selectMode={isFrameActive ? selectMode : false}
-              canvasSelections={isFrameActive ? canvasSelections : EMPTY_CANVAS_SELECTIONS}
-              activeSelectionId={isFrameActive ? activeSelectionId : null}
+              selectMode={isFrameActive && (isEditStage || copilotOpen) ? selectMode : false}
+              canvasSelections={
+                isFrameActive && (isEditStage || copilotOpen) ? canvasSelections : EMPTY_CANVAS_SELECTIONS
+              }
+              activeSelectionId={isFrameActive && (isEditStage || copilotOpen) ? activeSelectionId : null}
+              commentOverlayVariant={isEditStage ? 'annotation' : 'reference'}
               focusRequest={isFrameActive ? focusSelectionReq : null}
               previewScale={stageScale}
               voiceShortcutLabel={voiceShortcutLabel}
@@ -3351,7 +3562,9 @@ export function WorkbenchPage({
               onCapabilityRpcState={handleCapabilityRpcState}
               onRegisterWebSnapshotCapture={handleRegisterWebSnapshotCapture}
               onNavigateApp={onNavigateApp}
-              onOpenAssistant={onOpenAssistant}
+              onOpenAssistant={handleSandboxOpenAssistant}
+              onCopilotQuote={handleCopilotQuote}
+              onCopilotClearQuotes={handleCopilotClearQuotes}
               onRuntimeError={(err) =>
                 setRuntimeErrorsByAppId((prev) => ({
                   ...prev,
@@ -3372,6 +3585,32 @@ export function WorkbenchPage({
           </div>
         )}
       </AnimatePresence>
+
+      {!isEditStage && copilotOpen && selectMode && (
+        <div
+          data-slot="copilot-select-mode-banner"
+          className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center px-3"
+        >
+          <div className="pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border border-[#007aff]/25 bg-background/92 py-1 pr-1.5 pl-3 text-[12px] text-foreground shadow-lg backdrop-blur-xl dark:border-[#0a84ff]/35 dark:bg-[#1e2026]/92">
+            <Crosshair size={13} className="shrink-0 text-[#007aff] dark:text-[#60a5fa]" />
+            <span className="truncate text-muted-foreground">
+              {t('workbench.canvas.copilotSelectModeBanner', '点击元素或拖拽框选引用 · Esc 退出')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectMode(false)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[#007aff] px-2.5 py-0.5 text-[11.5px] font-medium text-white transition-opacity hover:opacity-90 dark:bg-[#0a84ff]"
+            >
+              <span>{t('workbench.preview.exitSelectArea', '退出圈选')}</span>
+              {canvasSelections.length > 0 && (
+                <span className="rounded-full bg-white/25 px-1.5 text-[10.5px] tabular-nums">
+                  {canvasSelections.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -3711,10 +3950,22 @@ export function WorkbenchPage({
                           setCopilotDocked((prev) => !prev);
                           setCopilotOpen(true);
                         }}
+                        canvasSelections={!isEditStage ? canvasSelections : EMPTY_CANVAS_SELECTIONS}
+                        activeSelectionId={!isEditStage ? activeSelectionId : null}
+                        selectMode={!isEditStage && copilotOpen && selectMode}
+                        onToggleSelectMode={!isEditStage ? handleToggleSelectMode : undefined}
+                        onFocusSelection={handleFocusSelection}
+                        onRemoveSelection={handleRemoveSelection}
+                        onClearSelections={handleClearSelections}
+                        onSubmitWithSelections={handleSubmitWithSelections}
                         onAgentActivity={handleAgentActivity}
                         aiActivity={aiActivity}
                         pendingPrompt={!isEditStage ? pendingPrompt : null}
                         onPendingPromptConsumed={() => setPendingPrompt(null)}
+                        pendingDraft={!isEditStage ? pendingCopilotDraft : null}
+                        onPendingDraftConsumed={(id) =>
+                          setPendingCopilotDraft((prev) => (prev && prev.id === id ? null : prev))
+                        }
                         onRunFinished={handleAssistantRunFinished}
                         voiceShortcutLabel={voiceShortcutLabel}
                         voiceTriggerSeq={voiceTriggerSeq}

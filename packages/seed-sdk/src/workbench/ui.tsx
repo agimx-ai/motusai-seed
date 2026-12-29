@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
 } from 'react';
-import { Download, Loader2, Maximize2 } from 'lucide-react';
+import { Download, Loader2, Maximize2, Sparkles } from 'lucide-react';
 import {
   normalizePreviewActions,
   normalizePreviewBadges,
@@ -18,6 +18,7 @@ import {
   type PreviewAssetBadge,
   type PreviewAssetInput,
   type PreviewAssetMetaItem,
+  type WorkbenchCopilotReferenceInput,
   type WorkbenchOrgDepartment,
   type WorkbenchOrgMember,
 } from './contracts.js';
@@ -35,7 +36,24 @@ import {
   type PdfJsEngine,
   type XlsxEngine,
 } from './preview/engine-loaders.js';
-import { previewAsset, useAsset, useLocale, useOrgDirectory, type AssetRef } from './sdk.js';
+import {
+  previewAsset,
+  quoteToCopilot,
+  useAsset,
+  useLocale,
+  useModels,
+  useOrgDirectory,
+  type AssetRef,
+  type SeedAgentModel,
+} from './sdk.js';
+import {
+  ModelPicker as HostModelPicker,
+  resolvePreferredThinkingLevel,
+  type ModelPickerProps as HostModelPickerProps,
+  type ModelPickerThinkingLabels,
+  type PickerModel,
+} from '../react/components/ModelPicker.js';
+import { buildAgentPickerModels } from '../react/components/agent-model-picker.js';
 import {
   AlertDialog,
   Badge as PrimitiveBadge,
@@ -1386,6 +1404,227 @@ export function MemberPicker(props: MemberPickerProps) {
       size={size}
       className={className}
       contentClassName={contentClassName}
+    />
+  );
+}
+
+export type CopilotQuoteButtonProps = Omit<PrimitiveButtonProps, 'onClick'> & {
+  /** Single business object or list of objects to attach to the host Workbench Copilot. */
+  reference: WorkbenchCopilotReferenceInput | WorkbenchCopilotReferenceInput[];
+  /** Optional draft prompt pre-filled in Copilot (or sent immediately when `autoSend` is true). */
+  prompt?: string;
+  /** Automatically send the message after attaching the reference(s). Defaults to false. */
+  autoSend?: boolean;
+  /** Replace existing attached references instead of appending/updating. Defaults to false. */
+  replace?: boolean;
+  /** Automatically expand the host Copilot drawer. Defaults to true. */
+  open?: boolean;
+  /** Tooltip text (defaults to "引用到业务助手" / "Quote to Copilot"). */
+  tooltip?: string;
+  /** Stop click propagation so parent row/card click handlers are not triggered. Defaults to true. */
+  stopPropagation?: boolean;
+  /** Optional callback after the host acknowledges the reference. */
+  onQuoted?: (result: { ok: boolean; count?: number }) => void;
+  /** Optional error callback if quoting fails. */
+  onQuoteError?: (error: Error) => void;
+};
+
+/**
+ * Compact drop-in trigger button for table rows, cards, and charts that pushes a structured
+ * business object into the host Workbench Copilot's unified reference tray.
+ */
+export function CopilotQuoteButton({
+  reference,
+  prompt,
+  autoSend,
+  replace,
+  open = true,
+  tooltip,
+  stopPropagation = true,
+  onQuoted,
+  onQuoteError,
+  variant = 'ghost',
+  size,
+  className,
+  children,
+  disabled,
+  type = 'button',
+  ...rest
+}: CopilotQuoteButtonProps) {
+  const locale = useLocale();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const [quoting, setQuoting] = useState(false);
+  const resolvedTooltip = tooltip ?? (isZh ? '引用到业务助手' : 'Quote to Copilot');
+  const hasLabel = Boolean(children);
+  const resolvedSize = size ?? (hasLabel ? 'xs' : 'icon-xs');
+
+  const button = (
+    <PrimitiveButton
+      type={type}
+      variant={variant}
+      size={resolvedSize}
+      disabled={disabled || quoting}
+      aria-label={rest['aria-label'] ?? resolvedTooltip}
+      className={cn(
+        hasLabel ? 'gap-1.5 text-muted-foreground hover:text-foreground' : 'text-muted-foreground hover:text-foreground',
+        className,
+      )}
+      onClick={(event) => {
+        if (stopPropagation) {
+          event.stopPropagation();
+        }
+        if (quoting) return;
+        setQuoting(true);
+        void quoteToCopilot(reference, {
+          ...(prompt ? { prompt } : {}),
+          ...(autoSend !== undefined ? { autoSend } : {}),
+          ...(replace !== undefined ? { replace } : {}),
+          open,
+        })
+          .then((result) => {
+            onQuoted?.(result);
+          })
+          .catch((cause) => {
+            const err = cause instanceof Error ? cause : new Error(String(cause));
+            onQuoteError?.(err);
+          })
+          .finally(() => {
+            setQuoting(false);
+          });
+      }}
+      {...rest}
+    >
+      {quoting ? (
+        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+      ) : (
+        <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+      )}
+      {children}
+    </PrimitiveButton>
+  );
+
+  if (!resolvedTooltip) return button;
+  return <Tooltip content={resolvedTooltip}>{button}</Tooltip>;
+}
+
+// =============================================================================
+// Host-Identical Model & Thinking Level Picker (reuses @motus-ai/seed-sdk/react)
+// =============================================================================
+
+export { resolvePreferredThinkingLevel };
+export type { ModelPickerThinkingLabels, PickerModel };
+
+export type ModelPickerProps = Omit<HostModelPickerProps, 'models'> & {
+  /** Optional explicit model list; omit to auto-load via `useModels()`. */
+  models?: readonly SeedAgentModel[];
+  /** Restrict choices to vision-capable models (`input_modalities` includes `'image'`). */
+  requireVision?: boolean;
+  /** Optional custom model filter predicate. */
+  filterModel?: (model: SeedAgentModel) => boolean;
+};
+
+function readDocumentThemeAppearance(): 'light' | 'dark' {
+  if (typeof document === 'undefined') return 'light';
+  const root = document.documentElement;
+  if (root.classList.contains('dark') || root.getAttribute('data-theme') === 'dark') {
+    return 'dark';
+  }
+  return 'light';
+}
+
+const EN_THINKING_LABELS: ModelPickerThinkingLabels = {
+  label: 'Thinking level',
+  default: 'Default',
+  unselected: 'Not selected',
+  unsupported: 'This model does not support adjusting thinking level',
+  levels: {
+    off: 'Off',
+    minimal: 'Minimal',
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+    xhigh: 'Extra high',
+    max: 'Max',
+  },
+};
+
+/**
+ * Host-identical model & thinking-level selector for Workbench micro-apps.
+ * Automatically loads authorized models via `useModels()`, tracks light/dark theme,
+ * renders organization groups, vision/thinking badges, hover details, and thinking slider.
+ */
+export function ModelPicker({
+  models: explicitModels,
+  requireVision = false,
+  filterModel,
+  appearance: explicitAppearance,
+  loading: explicitLoading,
+  thinkingLabels: explicitThinkingLabels,
+  placeholder,
+  unavailableText,
+  loadingText,
+  searchPlaceholder,
+  emptyText,
+  ariaLabelPrefix,
+  ...rest
+}: ModelPickerProps) {
+  const locale = useLocale();
+  const isEn = locale.toLowerCase().startsWith('en');
+  const { models: fetchedModels, loading: fetchedLoading } = useModels({
+    enabled: !explicitModels,
+  });
+  const [detectedAppearance, setDetectedAppearance] = useState<'light' | 'dark'>(
+    () => explicitAppearance ?? readDocumentThemeAppearance(),
+  );
+
+  useEffect(() => {
+    if (explicitAppearance) {
+      setDetectedAppearance(explicitAppearance);
+      return;
+    }
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => setDetectedAppearance(readDocumentThemeAppearance());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme'],
+    });
+    return () => observer.disconnect();
+  }, [explicitAppearance]);
+
+  const resolvedAppearance = explicitAppearance ?? detectedAppearance;
+  const rawModels = explicitModels ?? fetchedModels;
+
+  const pickerModels = useMemo(() => {
+    const filtered = rawModels.filter((model) => {
+      if (requireVision && !(Array.isArray(model.input_modalities) && model.input_modalities.includes('image'))) {
+        return false;
+      }
+      if (filterModel && !filterModel(model)) {
+        return false;
+      }
+      return true;
+    });
+    return buildAgentPickerModels(filtered, {
+      locale,
+      resolvedTheme: resolvedAppearance,
+    });
+  }, [rawModels, requireVision, filterModel, locale, resolvedAppearance]);
+
+  return (
+    <HostModelPicker
+      models={pickerModels}
+      loading={explicitLoading ?? (!explicitModels && fetchedLoading)}
+      appearance={resolvedAppearance}
+      thinkingLabels={explicitThinkingLabels ?? (isEn ? EN_THINKING_LABELS : undefined)}
+      placeholder={placeholder ?? (isEn ? 'Select model' : '选择模型')}
+      unavailableText={unavailableText ?? (isEn ? 'Model unavailable' : '模型不可用')}
+      loadingText={loadingText ?? (isEn ? 'Loading models…' : '正在加载列表…')}
+      searchPlaceholder={searchPlaceholder ?? (isEn ? 'Search models…' : '搜索模型…')}
+      emptyText={emptyText ?? (isEn ? 'No matching models' : '未找到匹配的模型')}
+      ariaLabelPrefix={ariaLabelPrefix ?? (isEn ? 'Model' : '模型')}
+      {...rest}
     />
   );
 }

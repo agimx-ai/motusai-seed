@@ -97,6 +97,7 @@ type MarkdownNode = {
   type: string;
   url?: string;
   tagName?: string;
+  data?: { hProperties?: Record<string, unknown> };
   properties?: Record<string, unknown>;
   children?: MarkdownNode[];
 };
@@ -106,13 +107,23 @@ function walk(node: MarkdownNode, visit: (node: MarkdownNode) => void) {
   node.children?.forEach((child) => walk(child, visit));
 }
 
-export function restrictedMarkdownMedia(images: ReadonlyMap<string, string>): BytemdPlugin {
-  const approvedUrls = new Set(images.values());
+export function restrictedMarkdownMedia(
+  images: ReadonlyMap<string, string>,
+  videos?: ReadonlyMap<string, string>,
+): BytemdPlugin {
+  const approvedImages = new Set(images.values());
+  const approvedVideos = new Set(videos?.values() ?? []);
   return {
     remark: (processor) => processor.use(() => (tree: unknown) => {
       walk(tree as MarkdownNode, (node) => {
         if (node.type === 'image' || node.type === 'definition') {
-          const url = images.get(node.url ?? '');
+          const rawUrl = node.url ?? '';
+          const videoUrl = node.type === 'image' ? videos?.get(rawUrl) : undefined;
+          if (videoUrl) {
+            node.url = videoUrl;
+            return;
+          }
+          const url = images.get(rawUrl);
           if (url) node.url = url;
         }
       });
@@ -120,13 +131,29 @@ export function restrictedMarkdownMedia(images: ReadonlyMap<string, string>): By
     rehype: (processor) => processor.use(() => (tree: unknown) => {
       walk(tree as MarkdownNode, (node) => {
         if (node.tagName === 'img') {
-          if (approvedUrls.has(String(node.properties?.src))) {
+          const src = String(node.properties?.src ?? '');
+          if (approvedVideos.has(src)) {
+            const alt = typeof node.properties?.alt === 'string' ? node.properties.alt : '';
+            node.tagName = 'video';
+            node.properties = {
+              src,
+              controls: true,
+              preload: 'metadata',
+              playsInline: true,
+              ...(alt ? { ariaLabel: alt } : {}),
+            };
+            node.children = [];
+          } else if (approvedImages.has(src)) {
             node.properties = { ...node.properties, loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' };
           } else {
             node.tagName = 'span';
             node.properties = {};
             node.children = [];
           }
+        } else if (node.tagName === 'video') {
+          node.tagName = 'span';
+          node.properties = {};
+          node.children = [];
         }
         if (node.tagName === 'a' && node.properties) delete node.properties.href;
       });

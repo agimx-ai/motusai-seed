@@ -1018,12 +1018,27 @@ export type SeedApi = {
     result?: unknown;
     error?: string;
   }): Promise<{ ok: true }>;
+  workbenchListModels(input?: { force?: boolean }): Promise<{ models: BuiltinAgentModelSummary[] }>;
   workbenchRunAI(input: {
     prompt: string;
     systemPrompt?: string;
-    jsonSchema: Record<string, unknown>;
+    jsonSchema?: Record<string, unknown>;
     model?: string;
-  }): Promise<{ object: unknown; raw_text: string }>;
+    thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    maxTokens?: number;
+    images?: Array<{
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      data: string;
+    }>;
+  }): Promise<{
+    object?: unknown;
+    text?: string;
+    raw_text: string;
+    reasoning?: string;
+    usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    model_id?: string;
+    finish_reason?: string;
+  }>;
   workbenchInvokeCapability(input: {
     appId: string;
     capability: string;
@@ -1549,6 +1564,7 @@ export const ipcChannels = {
   workbenchCopilotInvokeAction: 'seed:workbench:copilot-action-invoke',
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchPageInspectResult: 'seed:workbench:page-inspect-result',
+  workbenchListModels: 'seed:workbench:list-models',
   workbenchRunAI: 'seed:workbench:run-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
   workbenchVoiceStart: 'seed:workbench:voice-start',

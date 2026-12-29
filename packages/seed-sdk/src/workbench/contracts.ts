@@ -832,6 +832,96 @@ export type WorkbenchAudioTranscriptionResult = {
   meeting_id?: string;
 };
 
+export const WORKBENCH_AI_MAX_IMAGES = 10;
+export const WORKBENCH_AI_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const WORKBENCH_AI_MAX_IMAGE_BASE64_CHARS = 14_000_000;
+export const WORKBENCH_AI_MAX_TOTAL_IMAGE_BASE64_CHARS = 28_000_000;
+export const WORKBENCH_AI_ALLOWED_IMAGE_MIMES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+] as const;
+export const WORKBENCH_AI_THINKING_LEVELS = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+export type WorkbenchAIImageMimeType = (typeof WORKBENCH_AI_ALLOWED_IMAGE_MIMES)[number];
+export type WorkbenchAIThinkingLevel = (typeof WORKBENCH_AI_THINKING_LEVELS)[number];
+
+export type WorkbenchAIImageWire = {
+  mimeType: WorkbenchAIImageMimeType;
+  data: string;
+};
+
+export type WorkbenchAIImageInput =
+  | Blob
+  | string
+  | {
+      mimeType?: string;
+      data?: string;
+      dataUrl?: string;
+    };
+
+export type WorkbenchAIUsage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+};
+
+export type WorkbenchAITextResult = {
+  text: string;
+  reasoning?: string;
+  usage?: WorkbenchAIUsage;
+  model_id?: string;
+  finish_reason?: string;
+};
+
+export type WorkbenchAIObjectResult<T = unknown> = {
+  object: T;
+  raw_text: string;
+  reasoning?: string;
+  usage?: WorkbenchAIUsage;
+  model_id?: string;
+};
+
+export function normalizeWorkbenchAIImageMime(
+  raw?: string | null,
+  filename?: string | null,
+): WorkbenchAIImageMimeType | null {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase().split(';')[0]?.trim() ?? '' : '';
+  if (clean === 'image/jpg' || clean === 'image/jpeg') return 'image/jpeg';
+  if (clean === 'image/png') return 'image/png';
+  if (clean === 'image/webp') return 'image/webp';
+  if (clean === 'image/gif') return 'image/gif';
+  if (!clean && typeof filename === 'string') {
+    const lowerName = filename.trim().toLowerCase();
+    if (lowerName.endsWith('.png')) return 'image/png';
+    if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+    if (lowerName.endsWith('.webp')) return 'image/webp';
+    if (lowerName.endsWith('.gif')) return 'image/gif';
+  }
+  return null;
+}
+
+export function parseWorkbenchAIImageDataUrl(
+  raw: string,
+): { mimeType: WorkbenchAIImageMimeType; data: string } | null {
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(raw.trim());
+  if (!match) return null;
+  const mimeType = normalizeWorkbenchAIImageMime(match[1]);
+  if (!mimeType) return null;
+  const data = match[2]!.replace(/\s+/g, '');
+  if (!data) return null;
+  return { mimeType, data };
+}
+
 export type WorkbenchBridgeRequest =
   | { type: 'edge.command'; command: EdgeCommand }
   | { type: 'db.query'; table: string; where?: Record<string, unknown>; orderBy?: string; desc?: boolean; limit?: number }
@@ -855,7 +945,29 @@ export type WorkbenchBridgeRequest =
   | { type: 'voice.start' }
   | { type: 'voice.stop'; sessionId: string }
   | { type: 'voice.cancel'; sessionId?: string }
-  | { type: 'ai.generateObject'; prompt: string; systemPrompt?: string; jsonSchema: Record<string, unknown>; model?: string }
+  | {
+      type: 'ai.models';
+      force?: boolean;
+    }
+  | {
+      type: 'ai.generateText';
+      prompt: string;
+      systemPrompt?: string;
+      model?: string;
+      thinking?: WorkbenchAIThinkingLevel;
+      maxTokens?: number;
+      images?: WorkbenchAIImageWire[];
+    }
+  | {
+      type: 'ai.generateObject';
+      prompt: string;
+      systemPrompt?: string;
+      jsonSchema: Record<string, unknown>;
+      model?: string;
+      thinking?: WorkbenchAIThinkingLevel;
+      maxTokens?: number;
+      images?: WorkbenchAIImageWire[];
+    }
   | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string }
   | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean }
   | {
@@ -899,6 +1011,21 @@ export type WorkbenchBridgeRequest =
       type: 'ui.open_assistant';
       prompt?: string;
       context?: Record<string, unknown>;
+      references?: NormalizedWorkbenchCopilotReference[];
+      autoSend?: boolean;
+      replace?: boolean;
+    }
+  | {
+      type: 'ui.copilot_quote';
+      references: NormalizedWorkbenchCopilotReference[];
+      prompt?: string;
+      autoSend?: boolean;
+      replace?: boolean;
+      open?: boolean;
+    }
+  | {
+      type: 'ui.copilot_clear_quotes';
+      ids?: string[];
     }
   | {
       type: 'user.current';
@@ -1189,6 +1316,120 @@ export type WorkbenchCopilotStateSnapshot = {
   context: Record<string, unknown>;
   copilot?: WorkbenchCopilotConfig | null;
 };
+
+export const WORKBENCH_COPILOT_REFERENCE_MAX_ITEMS = 12;
+export const WORKBENCH_COPILOT_REFERENCE_MAX_DATA_CHARS = 16_000;
+export const WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS = 4_000;
+
+export type WorkbenchCopilotReferenceInput = {
+  /** Stable business identifier (e.g. "sku:14010002" or "po:PO-2026-008"); used to deduplicate/update existing references. */
+  id?: string;
+  /** Short category badge displayed in the Copilot reference tray (e.g. "SKU", "订单", "客户"). */
+  kind?: string;
+  /** Concise human-readable title shown in the reference pill and chat bubble. */
+  label: string;
+  /** Optional 1-2 line summary shown below the title in the preview card. */
+  summary?: string;
+  /** Optional structured business payload forwarded to the Copilot model (row object, IDs, metrics, etc.). */
+  data?: unknown;
+  /** Optional logical source identifier or UI path. */
+  source?: string;
+};
+
+export type NormalizedWorkbenchCopilotReference = {
+  id: string;
+  kind?: string;
+  label: string;
+  summary?: string;
+  data?: unknown;
+  source?: string;
+};
+
+export type WorkbenchCopilotQuoteOptions = {
+  /** Optional draft prompt pre-filled into the Copilot composer (or sent immediately when `autoSend: true`). */
+  prompt?: string;
+  /** Automatically send the prompt with the attached references instead of waiting for user input. Defaults to false. */
+  autoSend?: boolean;
+  /** Replace any currently attached references instead of appending/updating. Defaults to false. */
+  replace?: boolean;
+  /** Automatically expand the host Copilot drawer/floating panel. Defaults to true. */
+  open?: boolean;
+};
+
+export type WorkbenchOpenCopilotOptions = {
+  /** Optional business reference(s) to attach when opening Copilot. */
+  references?: WorkbenchCopilotReferenceInput | WorkbenchCopilotReferenceInput[];
+  /** Optional draft prompt to pre-fill (or send when `autoSend: true`). */
+  prompt?: string;
+  /** Automatically send immediately after opening. Defaults to false. */
+  autoSend?: boolean;
+  /** Replace existing attached references when `references` are supplied. Defaults to false. */
+  replace?: boolean;
+};
+
+function sanitizeCopilotReferenceData(raw: unknown): unknown {
+  if (raw === undefined) return undefined;
+  try {
+    const seen = new WeakSet<object>();
+    const serialized = JSON.stringify(raw, (_key, value) => {
+      if (typeof value === 'bigint') return value.toString();
+      if (typeof value === 'function' || typeof value === 'symbol') return undefined;
+      if (value && typeof value === 'object') {
+        if (seen.has(value)) return '[Circular]';
+        seen.add(value);
+      }
+      return value;
+    });
+    if (serialized === undefined) return undefined;
+    if (serialized.length > WORKBENCH_COPILOT_REFERENCE_MAX_DATA_CHARS) {
+      return {
+        _truncated: true,
+        preview: serialized.slice(0, WORKBENCH_COPILOT_REFERENCE_MAX_DATA_CHARS),
+      };
+    }
+    return JSON.parse(serialized);
+  } catch {
+    return String(raw).slice(0, 1_000);
+  }
+}
+
+export function normalizeWorkbenchCopilotReference(
+  raw: unknown,
+  fallbackIndex = 1,
+): NormalizedWorkbenchCopilotReference | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const label = typeof obj.label === 'string' ? obj.label.trim().slice(0, 160) : '';
+  if (!label) return null;
+  const kind = typeof obj.kind === 'string' ? obj.kind.trim().slice(0, 32) : '';
+  const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 600) : '';
+  const source = typeof obj.source === 'string' ? obj.source.trim().slice(0, 200) : '';
+  const rawId = typeof obj.id === 'string' ? obj.id.trim().slice(0, 128) : '';
+  const id = rawId || `${kind || 'ref'}:${label}`.slice(0, 128) || `ref-${fallbackIndex}`;
+  const data = sanitizeCopilotReferenceData(obj.data);
+  return {
+    id,
+    ...(kind ? { kind } : {}),
+    label,
+    ...(summary ? { summary } : {}),
+    ...(data !== undefined ? { data } : {}),
+    ...(source ? { source } : {}),
+  };
+}
+
+export function normalizeWorkbenchCopilotReferences(
+  raw: unknown,
+): NormalizedWorkbenchCopilotReference[] {
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+  const byId = new Map<string, NormalizedWorkbenchCopilotReference>();
+  for (let i = 0; i < list.length; i += 1) {
+    const normalized = normalizeWorkbenchCopilotReference(list[i], i + 1);
+    if (!normalized) continue;
+    byId.set(normalized.id, normalized);
+    if (byId.size >= WORKBENCH_COPILOT_REFERENCE_MAX_ITEMS) break;
+  }
+  return Array.from(byId.values());
+}
 
 export type WorkbenchDataInvalidationEvent = {
   scope: 'collection' | 'db' | 'kv' | 'cloud' | 'all';

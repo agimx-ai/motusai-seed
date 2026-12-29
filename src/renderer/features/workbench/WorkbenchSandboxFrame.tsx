@@ -4,6 +4,9 @@ import { toast } from '@motus-ai/seed-sdk';
 import { useReducedMotion } from '@motus-ai/seed-sdk/react';
 import {
   normalizeWorkbenchCopilotConfig,
+  normalizeWorkbenchCopilotReferences,
+  WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS,
+  type NormalizedWorkbenchCopilotReference,
   type PreviewAssetWireItem,
   type WorkbenchBridgeRequest,
   type WorkbenchThemeBinding,
@@ -224,7 +227,24 @@ type WorkbenchSandboxFrameProps = {
     view?: string;
     params?: Record<string, unknown>;
   }) => void;
-  onOpenAssistant?: (input: { prompt?: string; context?: Record<string, unknown> }) => void;
+  onOpenAssistant?: (input: {
+    appId?: string;
+    prompt?: string;
+    context?: Record<string, unknown>;
+    references?: NormalizedWorkbenchCopilotReference[];
+    autoSend?: boolean;
+    replace?: boolean;
+  }) => void;
+  onCopilotQuote?: (input: {
+    appId: string;
+    references: NormalizedWorkbenchCopilotReference[];
+    prompt?: string;
+    autoSend?: boolean;
+    replace?: boolean;
+    open?: boolean;
+  }) => { ok?: boolean; count?: number } | void;
+  onCopilotClearQuotes?: (input: { appId: string; ids?: string[] }) => void;
+  commentOverlayVariant?: 'annotation' | 'reference';
   onSelectionsRectsChange?: (updates: Array<{ id: string; rect: WorkbenchCanvasRect; visible: boolean }>) => void;
   onBundleMounted?: (info: { appId: string; bundleHash: string; source: 'published' | 'staging' }) => void;
   onCapabilityRpcState?: (info: { appId: string; failed: boolean }) => void;
@@ -268,6 +288,9 @@ export function WorkbenchSandboxFrame({
   onRegisterWebSnapshotCapture,
   onNavigateApp,
   onOpenAssistant,
+  onCopilotQuote,
+  onCopilotClearQuotes,
+  commentOverlayVariant = 'annotation',
   onRuntimeError,
   onRequestAutoFix,
   onRequestRollback,
@@ -407,6 +430,8 @@ export function WorkbenchSandboxFrame({
     onRegisterWebSnapshotCapture,
     onNavigateApp,
     onOpenAssistant,
+    onCopilotQuote,
+    onCopilotClearQuotes,
   });
   callbacksRef.current = {
     onRuntimeError,
@@ -421,6 +446,8 @@ export function WorkbenchSandboxFrame({
     onRegisterWebSnapshotCapture,
     onNavigateApp,
     onOpenAssistant,
+    onCopilotQuote,
+    onCopilotClearQuotes,
   };
 
   useEffect(() => {
@@ -877,12 +904,30 @@ export function WorkbenchSandboxFrame({
                 result = await window.motusSeed.workbenchVoiceCancel(req.sessionId);
                 break;
               }
+              case 'ai.models':
+                result = await window.motusSeed.workbenchListModels(
+                  req.force ? { force: true } : undefined,
+                );
+                break;
+              case 'ai.generateText':
+                result = await window.motusSeed.workbenchRunAI({
+                  prompt: req.prompt,
+                  ...(req.systemPrompt ? { systemPrompt: req.systemPrompt } : {}),
+                  ...(req.model ? { model: req.model } : {}),
+                  ...(req.thinking ? { thinking: req.thinking } : {}),
+                  ...(typeof req.maxTokens === 'number' ? { maxTokens: req.maxTokens } : {}),
+                  ...(Array.isArray(req.images) && req.images.length > 0 ? { images: req.images } : {}),
+                });
+                break;
               case 'ai.generateObject':
                 result = await window.motusSeed.workbenchRunAI({
                   prompt: req.prompt,
                   ...(req.systemPrompt ? { systemPrompt: req.systemPrompt } : {}),
                   jsonSchema: req.jsonSchema,
                   ...(req.model ? { model: req.model } : {}),
+                  ...(req.thinking ? { thinking: req.thinking } : {}),
+                  ...(typeof req.maxTokens === 'number' ? { maxTokens: req.maxTokens } : {}),
+                  ...(Array.isArray(req.images) && req.images.length > 0 ? { images: req.images } : {}),
                 });
                 break;
               case 'ui.toast':
@@ -911,13 +956,56 @@ export function WorkbenchSandboxFrame({
                 });
                 result = { ok: true };
                 break;
-              case 'ui.open_assistant':
+              case 'ui.open_assistant': {
+                const refs = req.references ? normalizeWorkbenchCopilotReferences(req.references) : [];
+                const prompt =
+                  typeof req.prompt === 'string' && req.prompt.trim()
+                    ? req.prompt.trim().slice(0, WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS)
+                    : undefined;
                 callbacksRef.current.onOpenAssistant?.({
-                  ...(req.prompt ? { prompt: req.prompt } : {}),
+                  appId: currentAppId,
+                  ...(prompt ? { prompt } : {}),
                   ...(req.context ? { context: req.context } : {}),
+                  ...(refs.length > 0 ? { references: refs } : {}),
+                  ...(req.autoSend !== undefined ? { autoSend: Boolean(req.autoSend) } : {}),
+                  ...(req.replace !== undefined ? { replace: Boolean(req.replace) } : {}),
                 });
                 result = { ok: true };
                 break;
+              }
+              case 'ui.copilot_quote': {
+                const refs = normalizeWorkbenchCopilotReferences(req.references);
+                const prompt =
+                  typeof req.prompt === 'string' && req.prompt.trim()
+                    ? req.prompt.trim().slice(0, WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS)
+                    : undefined;
+                const quoteRes = callbacksRef.current.onCopilotQuote?.({
+                  appId: currentAppId,
+                  references: refs,
+                  ...(prompt ? { prompt } : {}),
+                  ...(req.autoSend !== undefined ? { autoSend: Boolean(req.autoSend) } : {}),
+                  ...(req.replace !== undefined ? { replace: Boolean(req.replace) } : {}),
+                  ...(req.open !== undefined ? { open: Boolean(req.open) } : { open: true }),
+                });
+                result = {
+                  ok: quoteRes && typeof quoteRes.ok === 'boolean' ? quoteRes.ok : true,
+                  ...(quoteRes && typeof quoteRes.count === 'number' ? { count: quoteRes.count } : {}),
+                };
+                break;
+              }
+              case 'ui.copilot_clear_quotes': {
+                const ids = Array.isArray(req.ids)
+                  ? req.ids
+                      .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+                      .map((item) => item.trim().slice(0, 128))
+                  : undefined;
+                callbacksRef.current.onCopilotClearQuotes?.({
+                  appId: currentAppId,
+                  ...(ids && ids.length > 0 ? { ids } : {}),
+                });
+                result = { ok: true };
+                break;
+              }
               case 'user.current':
                 result = await window.motusSeed.workbenchCall({ type: 'user.current' });
                 break;
@@ -1252,8 +1340,12 @@ export function WorkbenchSandboxFrame({
     });
   }, [sandboxReady, appId, bundle]);
 
+  const visualCanvasSelections = useMemo(
+    () => canvasSelections.filter((item) => item.mode !== 'entity'),
+    [canvasSelections],
+  );
   const hasActiveSelection = Boolean(
-    activeSelectionId && canvasSelections.some((item) => item.id === activeSelectionId),
+    activeSelectionId && visualCanvasSelections.some((item) => item.id === activeSelectionId),
   );
   const effectiveSelectMode = active && selectMode && !hasActiveSelection;
 
@@ -1277,7 +1369,7 @@ export function WorkbenchSandboxFrame({
     }
     postToSandbox({
       channel: 'seed-workbench:sync-selections',
-      selections: canvasSelections.map((item) => ({
+      selections: visualCanvasSelections.map((item) => ({
         id: item.id,
         mode: item.mode,
         selector: item.selector,
@@ -1286,7 +1378,7 @@ export function WorkbenchSandboxFrame({
       })),
       activeId: activeSelectionId,
     });
-  }, [sandboxReady, active, canvasSelections, activeSelectionId]);
+  }, [sandboxReady, active, visualCanvasSelections, activeSelectionId]);
 
   useEffect(() => {
     if (!sandboxReady || !active || !focusRequest?.id) return;
@@ -1480,6 +1572,7 @@ export function WorkbenchSandboxFrame({
         <WorkbenchCanvasCommentOverlay
           selections={canvasSelections}
           activeSelectionId={activeSelectionId}
+          variant={commentOverlayVariant}
           resolvedTheme={resolvedTheme}
           previewScale={previewScale}
           voiceShortcutLabel={voiceShortcutLabel}

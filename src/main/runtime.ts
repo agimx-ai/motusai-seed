@@ -34,6 +34,7 @@ import {
   LEGACY_AGENT_HARNESS_PLUGIN_ID,
   resolveAgentToolName,
   type BuiltinAgentMemoryAttachment,
+  type BuiltinAgentModelSummary,
   type BuiltinAgentOperation,
   type BuiltinAgentPendingQuestion,
   type BuiltinAgentQuestionResponseItem,
@@ -10715,20 +10716,86 @@ export class SeedRuntime {
     })) as { ok: true };
   }
 
+  async workbenchListModels(input?: { force?: boolean }): Promise<{ models: BuiltinAgentModelSummary[] }> {
+    const res = (await this.agentRuntime.call({
+      type: 'models.list',
+      force: input?.force === true,
+    })) as { models?: BuiltinAgentModelSummary[] };
+    const models = Array.isArray(res?.models)
+      ? res.models.filter((item) => item && item.provider !== 'seed-router')
+      : [];
+    return { models };
+  }
+
   async workbenchRunAI(input: {
     prompt: string;
     systemPrompt?: string;
     jsonSchema: Record<string, unknown>;
     model?: string;
+    thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    maxTokens?: number;
+    images?: Array<{
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      data: string;
+    }>;
+  }): Promise<{
+    object: unknown;
+    raw_text: string;
+    reasoning?: string;
+    usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    model_id?: string;
+  }>;
+  async workbenchRunAI(input: {
+    prompt: string;
+    systemPrompt?: string;
+    jsonSchema?: Record<string, unknown>;
+    model?: string;
+    thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    maxTokens?: number;
+    images?: Array<{
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      data: string;
+    }>;
+  }): Promise<{
+    object?: unknown;
+    text?: string;
+    raw_text: string;
+    reasoning?: string;
+    usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    model_id?: string;
+    finish_reason?: string;
+  }>;
+  async workbenchRunAI(input: {
+    prompt: string;
+    systemPrompt?: string;
+    jsonSchema?: Record<string, unknown>;
+    model?: string;
+    thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    maxTokens?: number;
+    images?: Array<{
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      data: string;
+    }>;
   }) {
     return (await this.agentRuntime.call({
       type: 'workbench.generate_object',
       owner_id: 'builtin.workbench',
       prompt: input.prompt,
       ...(input.systemPrompt ? { system_prompt: input.systemPrompt } : {}),
-      json_schema: input.jsonSchema,
+      ...(input.jsonSchema ? { json_schema: input.jsonSchema } : {}),
       ...(input.model ? { model: input.model } : {}),
-    })) as { object: unknown; raw_text: string };
+      ...(input.thinking ? { thinking: input.thinking } : {}),
+      ...(typeof input.maxTokens === 'number' ? { max_tokens: input.maxTokens } : {}),
+      ...(input.images?.length ? { images: input.images } : {}),
+    })) as {
+      object?: unknown;
+      text?: string;
+      raw_text: string;
+      reasoning?: string;
+      usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+      model_id?: string;
+      finish_reason?: string;
+    };
   }
 
   async workbenchInvokeCapability(input: {

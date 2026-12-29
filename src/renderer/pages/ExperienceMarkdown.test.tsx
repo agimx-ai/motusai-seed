@@ -57,3 +57,46 @@ it('opens approved Markdown images from the shadow root and restores focus on cl
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(root?.activeElement).toBe(image);
 });
+
+it('renders approved experience videos as controlled video elements and strips unapproved videos', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('motusSeed', {
+    snapshot: async () => ({ languagePreference: 'en-US', locale: 'en-US' }),
+    subscribe: () => () => {},
+  });
+
+  const videoSrc = 'https://cloud.example.test/demo.mp4?ticket=test';
+  const article: ExperienceTipArticle = {
+    id: 'article-video',
+    tip_id: 'tip-video',
+    title: 'Video Fixture',
+    author: 'Author',
+    state: 'published',
+    submitted_at: null,
+    published_at: null,
+    body: '![Demo clip](experience-video:vid-1)\n\n![Blocked clip](experience-video:vid-2)\n\n<video src="https://evil.example/x.mp4"></video>',
+    images: [{ id: 'vid-1', url: videoSrc, mime_type: 'video/mp4' }],
+  };
+  const { container } = render(
+    <SeedI18nProvider>
+      <ExperienceMarkdown article={article} dark={false} onReadingMinutes={vi.fn()} onImageError={vi.fn()} />
+    </SeedI18nProvider>,
+  );
+  const root = container.querySelector('.experience-article-body')?.shadowRoot;
+  const video = await waitFor(() => {
+    const candidate = root?.querySelector<HTMLVideoElement>('video');
+    expect(candidate).toBeTruthy();
+    return candidate!;
+  });
+  expect(root?.querySelectorAll('video')).toHaveLength(1);
+  expect(video.getAttribute('src')).toBe(videoSrc);
+  expect(video.hasAttribute('controls')).toBe(true);
+  expect(video.getAttribute('preload')).toBe('metadata');
+  expect(video.getAttribute('aria-label')).toBe('Demo clip');
+  expect(root?.querySelectorAll('img')).toHaveLength(0);
+  fireEvent.click(video);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

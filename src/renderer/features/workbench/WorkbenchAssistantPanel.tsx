@@ -14,6 +14,7 @@ import {
   Pencil,
   PictureInPicture2,
   RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -326,6 +327,12 @@ export type WorkbenchPendingPrompt = {
   autoOpen?: boolean;
 };
 
+export type WorkbenchPendingDraft = {
+  id: string;
+  text?: string;
+  focus?: boolean;
+};
+
 type WorkbenchAssistantPanelProps = {
   appId: string;
   appName?: string;
@@ -339,6 +346,8 @@ type WorkbenchAssistantPanelProps = {
   onToggleCopilotDock?: () => void;
   canvasSelections?: readonly WorkbenchCanvasSelection[];
   activeSelectionId?: string | null;
+  selectMode?: boolean;
+  onToggleSelectMode?: () => void;
   onFocusSelection?: (id: string) => void;
   onRemoveSelection?: (id: string) => void;
   onClearSelections?: () => void;
@@ -347,6 +356,8 @@ type WorkbenchAssistantPanelProps = {
   aiActivity?: WorkbenchCanvasAiActivity | null;
   pendingPrompt?: WorkbenchPendingPrompt | null;
   onPendingPromptConsumed?: (id: string) => void;
+  pendingDraft?: WorkbenchPendingDraft | null;
+  onPendingDraftConsumed?: (id: string) => void;
   onRunFinished?: (profile: WorkbenchAssistantProfile) => void;
   voiceShortcutLabel?: string;
   voiceTriggerSeq?: number;
@@ -387,6 +398,8 @@ export function WorkbenchAssistantPanel({
   onToggleCopilotDock,
   canvasSelections = [],
   activeSelectionId = null,
+  selectMode = false,
+  onToggleSelectMode,
   onFocusSelection,
   onRemoveSelection,
   onClearSelections,
@@ -395,6 +408,8 @@ export function WorkbenchAssistantPanel({
   aiActivity = null,
   pendingPrompt,
   onPendingPromptConsumed,
+  pendingDraft,
+  onPendingDraftConsumed,
   onRunFinished,
   voiceShortcutLabel,
   voiceTriggerSeq = 0,
@@ -468,7 +483,9 @@ export function WorkbenchAssistantPanel({
     }
     return map;
   });
-  const [annotationsPreviewOpen, setAnnotationsPreviewOpen] = useState(false);
+  const [annotationsHovered, setAnnotationsHovered] = useState(false);
+  const [annotationsPinned, setAnnotationsPinned] = useState(false);
+  const annotationsPreviewOpen = annotationsHovered || annotationsPinned;
   const annotationsCloseTimerRef = useRef<number | null>(null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionMatch, setMentionMatch] = useState<PromptRichMentionMatch | null>(null);
@@ -1154,10 +1171,27 @@ export function WorkbenchAssistantPanel({
 
   // Keep main editor focus untouched while user is typing in an active inline comment capsule.
   useEffect(() => {
-    if (canvasSelections.length > 0 && !activeSelectionId) {
-      editorRef.current?.focus();
+    if (open && canvasSelections.length > 0 && !activeSelectionId) {
+      editorRef.current?.focus('end');
     }
-  }, [activeSelectionId, canvasSelections.length]);
+  }, [activeSelectionId, canvasSelections.length, open]);
+
+  const consumedDraftRef = useRef('');
+  useEffect(() => {
+    if (!pendingDraft || !open || pendingDraft.id === consumedDraftRef.current) return;
+    consumedDraftRef.current = pendingDraft.id;
+    if (typeof pendingDraft.text === 'string' && pendingDraft.text.trim()) {
+      setInput(pendingDraft.text);
+    }
+    onPendingDraftConsumed?.(pendingDraft.id);
+    if (pendingDraft.focus !== false) {
+      const timer = window.setTimeout(() => {
+        editorRef.current?.focus('end');
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [onPendingDraftConsumed, open, pendingDraft]);
 
   const consumedPromptRef = useRef('');
   const pendingPromptDispatchRef = useRef(false);
@@ -1857,11 +1891,20 @@ export function WorkbenchAssistantPanel({
     }
   };
 
-  useEffect(() => {
-    if (canvasSelections.length === 0) {
-      setAnnotationsPreviewOpen(false);
+  const closeAnnotationsPreview = useCallback(() => {
+    if (annotationsCloseTimerRef.current !== null) {
+      window.clearTimeout(annotationsCloseTimerRef.current);
+      annotationsCloseTimerRef.current = null;
     }
-  }, [canvasSelections.length]);
+    setAnnotationsHovered(false);
+    setAnnotationsPinned(false);
+  }, []);
+
+  useEffect(() => {
+    if (canvasSelections.length === 0 || !open) {
+      closeAnnotationsPreview();
+    }
+  }, [canvasSelections.length, closeAnnotationsPreview, open]);
 
   useEffect(() => {
     return () => {
@@ -1876,7 +1919,7 @@ export function WorkbenchAssistantPanel({
       window.clearTimeout(annotationsCloseTimerRef.current);
       annotationsCloseTimerRef.current = null;
     }
-    setAnnotationsPreviewOpen(true);
+    setAnnotationsHovered(true);
   };
 
   const scheduleCloseAnnotationsPreview = () => {
@@ -1885,11 +1928,24 @@ export function WorkbenchAssistantPanel({
     }
     annotationsCloseTimerRef.current = window.setTimeout(() => {
       annotationsCloseTimerRef.current = null;
-      setAnnotationsPreviewOpen(false);
+      setAnnotationsHovered(false);
     }, 140);
   };
 
-  const hasCommentedSelections = !isCopilot && canvasSelections.some((item) => Boolean(item.comment?.trim()));
+  const toggleAnnotationsPreview = () => {
+    if (annotationsCloseTimerRef.current !== null) {
+      window.clearTimeout(annotationsCloseTimerRef.current);
+      annotationsCloseTimerRef.current = null;
+    }
+    setAnnotationsPinned((prev) => {
+      const next = !prev;
+      if (!next) setAnnotationsHovered(false);
+      return next;
+    });
+  };
+
+  const hasCommentedSelections = canvasSelections.some((item) => Boolean(item.comment?.trim()));
+  const hasSendableSelections = isCopilot ? canvasSelections.length > 0 : hasCommentedSelections;
 
   const buildOutgoingItem = (text: string): WorkbenchQueuedMessage | null => {
     const parsed = !isCopilot ? parseWorkbenchSlashCommand(text) : { cleanText: text };
@@ -1901,7 +1957,7 @@ export function WorkbenchAssistantPanel({
       selectedDatasets.length === 0 &&
       selectedWorkbenches.length === 0 &&
       selectedResources.length === 0 &&
-      !hasCommentedSelections
+      !hasSendableSelections
     ) {
       handleSelectBuildMode(parsed.modeOverride);
       setInput('');
@@ -1915,7 +1971,7 @@ export function WorkbenchAssistantPanel({
         selectedDatasets.length === 0 &&
         selectedWorkbenches.length === 0 &&
         selectedResources.length === 0 &&
-        !hasCommentedSelections) ||
+        !hasSendableSelections) ||
       !appId
     ) {
       return null;
@@ -1943,11 +1999,17 @@ export function WorkbenchAssistantPanel({
               ? t('workbench.assistant.defaultPromptResourceCopilot', '请结合我引用的外部资料内容分析并回答。')
               : t('workbench.assistant.defaultPromptResourceBuilder', '请参考我引用的外部资料内容来更新当前工作台。')
             : attachments.length > 0
-            ? isCopilot
-              ? t('workbench.assistant.defaultPromptAttachmentCopilot', '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。')
-              : t('workbench.assistant.defaultPromptAttachmentBuilder', '请参考我上传的附件来调整当前工作台。')
-            : '');
-    const encoded = isCopilot ? rawPrompt : encodePromptWithCanvasSelections(rawPrompt, canvasSelections);
+              ? isCopilot
+                ? t('workbench.assistant.defaultPromptAttachmentCopilot', '请读取我上传的文件内容，并在当前工作台中按需协助查数或填报。')
+                : t('workbench.assistant.defaultPromptAttachmentBuilder', '请参考我上传的附件来调整当前工作台。')
+              : isCopilot && canvasSelections.length > 0 && !hasCommentedSelections
+                ? t('workbench.assistant.defaultPromptReferenceCopilot', '请结合我引用的内容分析关键信息并给出建议。')
+                : '');
+    const encoded = encodePromptWithCanvasSelections(
+      rawPrompt,
+      canvasSelections,
+      isCopilot ? 'copilot' : 'builder',
+    );
     const outgoingAttachments: WorkbenchBuildAttachment[] = [
       ...attachments.map((item) => item.attachment),
       ...selectedDatasets.map(datasetItemToAttachment),
@@ -1960,6 +2022,7 @@ export function WorkbenchAssistantPanel({
       selectedDatasets[0]?.displayName ||
       selectedResources[0]?.label ||
       attachments[0]?.attachment.name ||
+      canvasSelections[0]?.label ||
       rawPrompt;
 
     const captured: WorkbenchQueuedMessage = {
@@ -1971,11 +2034,11 @@ export function WorkbenchAssistantPanel({
       attachments: outgoingAttachments,
       draftAttachments: [...attachments],
       selectedDatasets: [...selectedDatasets],
-      canvasSelections: isCopilot ? [] : [...canvasSelections],
+      canvasSelections: [...canvasSelections],
       createdAt: Date.now(),
     };
 
-    if (!isCopilot) onSubmitWithSelections?.([...canvasSelections]);
+    onSubmitWithSelections?.([...canvasSelections]);
     suggestionReqSeqRef.current += 1;
     setNextStepSuggestion('');
     if (scopeKey) clearComposerDraft(scopeKey);
@@ -2208,7 +2271,7 @@ export function WorkbenchAssistantPanel({
         selectedDatasets.length > 0 ||
         selectedWorkbenches.length > 0 ||
         selectedResources.length > 0 ||
-        hasCommentedSelections,
+        hasSendableSelections,
     ) &&
     Boolean(appId) &&
     !imageBlockedByModel;
@@ -2324,7 +2387,17 @@ export function WorkbenchAssistantPanel({
 
   const hasText = input.trim().length > 0;
   const placeholder = isCopilot
-    ? copilotConfig?.placeholder || t('workbench.canvas.copilotPlaceholder')
+    ? canvasSelections.length === 1
+      ? t('workbench.canvas.copilotPlaceholderSelected', {
+          label: canvasSelections[0]!.label,
+          defaultValue: `针对「${canvasSelections[0]!.label}」提问…`,
+        })
+      : canvasSelections.length > 1
+        ? t('workbench.canvas.copilotPlaceholderMultiSelected', {
+            count: canvasSelections.length,
+            defaultValue: `针对已引用的 ${canvasSelections.length} 项内容提问…`,
+          })
+        : copilotConfig?.placeholder || t('workbench.canvas.copilotPlaceholder')
     : canvasSelections.length === 1
       ? t('workbench.canvas.placeholderSelected', { label: canvasSelections[0]!.label })
       : canvasSelections.length > 1
@@ -2625,19 +2698,32 @@ export function WorkbenchAssistantPanel({
                         <Message key={message.id} from="user">
                           {parsed.selectionItems && parsed.selectionItems.length > 0 && (
                             <div className="flex max-w-[90%] flex-wrap justify-end gap-1">
-                              {parsed.selectionItems.map((item) => (
-                                <span
-                                  key={`${message.id}-sel-${item.index}`}
-                                  title={item.comment ? `${item.label}：${item.comment}` : item.label}
-                                  className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#007aff]/25 bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:text-[#0a84ff]"
-                                >
-                                  <Crosshair size={10} className="shrink-0" />
-                                  <span className="truncate">
-                                    #{item.index} {item.label}
-                                    {item.comment ? `：${item.comment}` : ''}
+                              {parsed.selectionItems.map((item) => {
+                                const isEntity = item.mode === 'entity';
+                                const displayLabel =
+                                  isEntity && item.kind ? `${item.kind} · ${item.label}` : item.label;
+                                const detailText = item.comment || item.summary || '';
+                                const showIndexPrefix = !isEntity || parsed.selectionItems!.length > 1;
+                                return (
+                                  <span
+                                    key={`${message.id}-sel-${item.index}`}
+                                    data-slot={isEntity ? 'workbench-bubble-entity-ref' : 'workbench-bubble-canvas-ref'}
+                                    title={detailText ? `${displayLabel}：${detailText}` : displayLabel}
+                                    className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#007aff]/25 bg-[#007aff]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#007aff] dark:text-[#0a84ff]"
+                                  >
+                                    {isEntity ? (
+                                      <Sparkles size={10} className="shrink-0" />
+                                    ) : (
+                                      <Crosshair size={10} className="shrink-0" />
+                                    )}
+                                    <span className="truncate">
+                                      {showIndexPrefix ? `#${item.index} ` : ''}
+                                      {displayLabel}
+                                      {item.comment ? `：${item.comment}` : ''}
+                                    </span>
                                   </span>
-                                </span>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                           {imageParts.length > 0 && (
@@ -3586,12 +3672,45 @@ export function WorkbenchAssistantPanel({
                   attachLabel={attachFilesLabel}
                   attachDisabled={scaffolding}
                   leftActions={
-                    <WorkbenchApprovalModeSelector
-                      value={effectiveApprovalMode}
-                      defaultMode={defaultApprovalMode}
-                      disabled={scaffolding}
-                      onChange={handleSelectConversationApprovalMode}
-                    />
+                    <>
+                      {onToggleSelectMode && (
+                        <Tooltip
+                          content={
+                            selectMode
+                              ? t('workbench.assistant.exitSelectReference', '退出圈选引用')
+                              : t('workbench.assistant.selectReference', '圈选页面内容引用')
+                          }
+                          shortcut={selectMode ? 'Esc' : undefined}
+                        >
+                          <button
+                            type="button"
+                            data-slot="copilot-select-reference-trigger"
+                            aria-pressed={selectMode}
+                            aria-label={
+                              selectMode
+                                ? t('workbench.assistant.exitSelectReference', '退出圈选引用')
+                                : t('workbench.assistant.selectReference', '圈选页面内容引用')
+                            }
+                            disabled={scaffolding || !appId}
+                            onClick={onToggleSelectMode}
+                            className={cn(
+                              'grid size-7 shrink-0 cursor-pointer place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40',
+                              selectMode
+                                ? 'bg-[#007aff]/14 text-[#007aff] hover:bg-[#007aff]/20 dark:bg-[#0a84ff]/20 dark:text-[#60a5fa] dark:hover:bg-[#0a84ff]/28'
+                                : 'text-black/45 hover:bg-black/[0.05] hover:text-black/75 dark:text-white/45 dark:hover:bg-white/[0.07] dark:hover:text-white/80',
+                            )}
+                          >
+                            <Crosshair className="size-4" strokeWidth={1.85} />
+                          </button>
+                        </Tooltip>
+                      )}
+                      <WorkbenchApprovalModeSelector
+                        value={effectiveApprovalMode}
+                        defaultMode={defaultApprovalMode}
+                        disabled={scaffolding}
+                        onChange={handleSelectConversationApprovalMode}
+                      />
+                    </>
                   }
                   rightActions={steerRightAction}
                   streaming={busy}
@@ -3602,7 +3721,8 @@ export function WorkbenchAssistantPanel({
                       attachments.length === 0 &&
                       selectedDatasets.length === 0 &&
                       selectedWorkbenches.length === 0 &&
-                      selectedResources.length === 0) ||
+                      selectedResources.length === 0 &&
+                      !hasSendableSelections) ||
                     !appId ||
                     imageBlockedByModel
                   }
@@ -3610,8 +3730,82 @@ export function WorkbenchAssistantPanel({
                   streamingSubmitLabel={t('workbench.assistant.queueSendHint', '排队发送（Enter），等本轮完成后自动执行')}
                   stopLabel={t('workbench.builder.stop')}
                   hiddenInputs={hiddenFileInput}
-                  headerSlot={hasAttachmentTrayContent ? renderAttachmentTray('sm', 'px-0.5 pt-0 pb-0.5') : undefined}
-                  overlaySlot={mentionPopoverEl}
+                  headerSlot={
+                    hasAttachmentTrayContent || canvasSelections.length > 0 ? (
+                      <div className="flex flex-col gap-1.5">
+                        {renderAttachmentTray('sm', 'px-0.5 pt-0 pb-0.5')}
+                        {canvasSelections.length > 0 && (
+                          <div className="flex items-center px-1.5 pt-0.5">
+                            <CanvasAnnotationsSummaryPill
+                              count={canvasSelections.length}
+                              variant="reference"
+                              singleLabel={canvasSelections[0]?.label}
+                              singleKind={
+                                canvasSelections[0]?.mode === 'entity'
+                                  ? canvasSelections[0]?.entityKind
+                                  : undefined
+                              }
+                              onMouseEnter={openAnnotationsPreview}
+                              onMouseLeave={scheduleCloseAnnotationsPreview}
+                              onClick={toggleAnnotationsPreview}
+                              onClearAll={
+                                onClearSelections
+                                  ? () => {
+                                      closeAnnotationsPreview();
+                                      onClearSelections();
+                                    }
+                                  : undefined
+                              }
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ) : undefined
+                  }
+                  overlaySlot={
+                    <>
+                      {mentionPopoverEl}
+                      {canvasSelections.length > 0 && annotationsPreviewOpen && (
+                        <CanvasAnnotationsPreviewCard
+                          variant="reference"
+                          items={canvasSelections.map((sel, idx) => ({
+                            id: sel.id,
+                            key: sel.id || `${sel.selector}-${idx}`,
+                            index: idx + 1,
+                            label: sel.label,
+                            tagName: sel.tagName,
+                            mode: sel.mode,
+                            kind: sel.entityKind,
+                            summary: sel.entitySummary,
+                            comment: sel.comment,
+                          }))}
+                          onMouseEnter={openAnnotationsPreview}
+                          onMouseLeave={scheduleCloseAnnotationsPreview}
+                          onFocusItem={
+                            onFocusSelection
+                              ? (id) => {
+                                  closeAnnotationsPreview();
+                                  onFocusSelection(id);
+                                }
+                              : undefined
+                          }
+                          onRemoveItem={
+                            onRemoveSelection || onClearSelections
+                              ? (id) => {
+                                  if (id && onRemoveSelection) onRemoveSelection(id);
+                                  else onClearSelections?.();
+                                }
+                              : undefined
+                          }
+                          className={
+                            isDockedCopilot
+                              ? 'absolute bottom-full left-0 z-40 mb-2'
+                              : 'absolute right-2.5 bottom-full left-2.5 z-40 mb-2 w-auto max-w-[360px]'
+                          }
+                        />
+                      )}
+                    </>
+                  }
                 />
               </motion.div>
             )}
@@ -4045,7 +4239,7 @@ export function WorkbenchAssistantPanel({
               selectedDatasets.length === 0 &&
               selectedWorkbenches.length === 0 &&
               selectedResources.length === 0 &&
-              !hasCommentedSelections) ||
+              !hasSendableSelections) ||
             !appId ||
             imageBlockedByModel
           }
@@ -4063,11 +4257,11 @@ export function WorkbenchAssistantPanel({
                       count={canvasSelections.length}
                       onMouseEnter={openAnnotationsPreview}
                       onMouseLeave={scheduleCloseAnnotationsPreview}
-                      onClick={() => setAnnotationsPreviewOpen((prev) => !prev)}
+                      onClick={toggleAnnotationsPreview}
                       onClearAll={
                         onClearSelections
                           ? () => {
-                              setAnnotationsPreviewOpen(false);
+                              closeAnnotationsPreview();
                               onClearSelections();
                             }
                           : undefined
@@ -4097,7 +4291,7 @@ export function WorkbenchAssistantPanel({
                   onFocusItem={
                     onFocusSelection
                       ? (id) => {
-                          setAnnotationsPreviewOpen(false);
+                          closeAnnotationsPreview();
                           onFocusSelection(id);
                         }
                       : undefined

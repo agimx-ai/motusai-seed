@@ -511,7 +511,7 @@ function ProgressIndicator() {
 | `markdownThemeIds` / `defaultMarkdownTheme` | 可用主题 ID 列表 / 默认主题 ID |
 | `isTheme(value)` / `Theme` | 检查主题 ID / 主题类型 |
 | `markdownSurface(dark)` | 返回深色或浅色阅读背景与前景颜色 `{ paper, ink }` |
-| `restrictedMarkdownMedia(images)` | 创建媒体限制插件，将图片标识映射到允许的 URL，移除其他图片及链接地址 |
+| `restrictedMarkdownMedia(images, videos?)` | 创建媒体限制插件，将受控图片/视频标识映射到允许的 URL（视频渲染为 `<video controls preload="metadata">`），移除未授权媒体及链接地址 |
 | `remarkRehype` | Markdown 转 HTML 时使用的选项，关闭原始 HTML |
 
 两个样式函数接收主题 ID 和深色模式布尔值，返回 CSS 字符串。无效主题 ID 会抛出错误。嵌入页面时可通过 Shadow DOM 隔离文章主题：
@@ -1882,8 +1882,8 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useVoiceInput`、`useAudioTranscription`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
-     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`MemberPicker`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview` 等）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useVoiceInput`、`useAudioTranscription`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`quoteToCopilot`、`clearCopilotQuotes`、`openWorkbenchCopilot`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`MemberPicker`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview`、`CopilotQuoteButton` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
    - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、侧边栏角标推送（`ctx.badge`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
@@ -2023,6 +2023,49 @@ useWorkbenchAction<{ protectCustomers?: string[] }>({
   - `starterPrompts` 芯片的 `prompt` 与 `presentation.title` 应使用终端用户可读的纯业务语言，避免包含内部动作 ID、函数名或英文枚举值。
   - `metrics` 的 `polarity` 支持 `'lower-is-better'`（下降变绿、上升变红）、`'higher-is-better'` 与 `'neutral'`。
   - `actions` 点击后不经过 LLM 往返，直接零延迟触发对应已注册的 `useWorkbenchAction`（支持 `'primary' | 'secondary' | 'destructive'` 样式）。
+
+#### 向业务助手一键引用业务对象（`quoteToCopilot` 与 `<CopilotQuoteButton />`）
+
+宿主将构建态画布圈选与运行态业务对象绑定统一为一套「引用」机制。工作台无需自行弹窗或复制文本，可在表格行、异常卡片或图表节点直接调用 `@workbench/sdk` 的 `quoteToCopilot`（或直接使用 `@workbench/ui` 的 `<CopilotQuoteButton />`）将精准结构化业务对象推入宿主原生业务助手的引用托盘，自动展开右下角业务助手并聚焦输入框：
+
+```tsx
+import { quoteToCopilot, clearCopilotQuotes, openWorkbenchCopilot } from '@workbench/sdk';
+import { CopilotQuoteButton } from '@workbench/ui';
+
+// 1. 声明式行级引用按钮（自带 Sparkles 图标、Tooltip 与 stopPropagation）
+<CopilotQuoteButton
+  reference={{
+    id: `sku:${row.skuCode}`,
+    kind: 'SKU',
+    label: row.productName,
+    summary: `现货 ${row.stock} 件 · 周转 ${row.turnoverDays} 天`,
+    data: row,
+  }}
+/>
+
+// 2. 命令式引用单条或多条对象（同 id 自动去重更新，默认累加最多 12 条，支持预填 prompt 或 autoSend）
+await quoteToCopilot(
+  {
+    id: `po:${order.id}`,
+    kind: '采购单',
+    label: `${order.code} · ${order.supplierName}`,
+    summary: `金额 ¥${order.amount} · 状态：${order.statusLabel}`,
+    data: order,
+  },
+  {
+    prompt: '帮我核对这张采购单的交期风险与替代供应商',
+    autoSend: false, // 设为 true 时直接发送
+    replace: false,  // 设为 true 时替换已有引用
+  },
+);
+
+// 3. 清理全部或指定引用，或仅展开业务助手
+await clearCopilotQuotes();
+await openWorkbenchCopilot({ prompt: '汇总今日待处理异常' });
+```
+
+- **统一引用体验**：通过 `quoteToCopilot` 推送的业务对象与用户在业务助手输入框点击「圈选页面内容引用」手动圈选的图表/区域共享同一套引用托盘（`N 条引用 ×` 胶囊、悬停预览卡、逐条移除）和聊天气泡回显，允许混合引用多条对象与画布区块后一次提问。
+- **安全与大小边界**：单条 `data` 经宿主安全 JSON 序列化并在超出 16,000 字符时自动截断保护；同 `id` 重复点击自动覆盖更新，总引用数上限 12 条。
 
 ### 工作台统一附件预览（`previewAsset` 与 `<AssetPreview />`）
 

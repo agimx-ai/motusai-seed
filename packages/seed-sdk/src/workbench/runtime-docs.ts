@@ -200,6 +200,28 @@ export default defineEdgeExtension({
   - **强制指定接收人**：\`ctx.notify.wecom\` 与 \`ctx.notify.dingtalk\` **严禁留空接收人**（必须显式传 \`userIds\` 或 \`touser\` / \`userid_list\`；仅在用户明确要求全员群发时才传 \`'@all'\`）；若支持 \`dry_run\` 参数，必须在调用 \`ctx.notify\` **之前**短路返回，且禁止把失败的群机器人 Webhook 静默回退到无接收人的应用通知。
   - **优先传 Edge \`userIds\`（免手填企微/钉钉 ID）**：服务端会自动把 Edge 员工 ID 解析为对应的企微/钉钉账号。用户说「发给我 / 每月定时发给我」时，直接在云函数里传 \`userIds: [ctx.user.id]\`（定时任务 \`schedules\` 会自动以工作台创建人身份运行，\`ctx.user.id\` 即“我”）；需要发给指定同事或多人时，前端使用 \`<MemberPicker multiple />\`（可默认预填 \`useCurrentUser().user?.id\`）保存 Edge 员工 ID 数组并传给 \`userIds\`，**无需让员工手工查找企微英文 userid**。
   - **企微直接发导出文件（Excel / CSV / PDF）**：\`ctx.notify.wecom\` 原生支持 \`file: { filename, data_base64, mime_type }\` 或 \`file: { fileId }\`（上限 20 MB），可配合 \`ctx.excel.build(...)\` 一步生成并直发给 \`userIds: [ctx.user.id]\`，无需搭建企微群机器人 Webhook 或申请出网白名单。
+- **微应用内模型选择、思考等级与多模态 AI 推理（\`<ModelPicker />\` / \`useModels\` / \`useWorkbenchAI\`）**：
+  - 让用户在微应用内选模型和思考等级时，直接使用 \`@workbench/ui\` 同源组件 **\`<ModelPicker />\`**（内部自动调用 \`useModels()\`，自带搜索、组织分组、视觉/推理能力徽标与思考等级滑块；仅需看图模型时加 \`requireVision\`，禁止手写模型下拉框）；
+  - 需要纯文本/看图问答/模型评测时调用 \`useWorkbenchAI().generateText({ prompt, images?, systemPrompt?, model?, thinking?, maxTokens? })\`（返回 \`{ text, reasoning?, usage?, model_id?, finish_reason? }\`），需要严格 JSON 结构化输出时调用 \`generateObject({ ..., jsonSchema })\`；
+  - **图片必须通过 \`images\` 数组传入**（原生支持 \`File\` / \`Blob\`、\`data:image/...;base64,...\` Data URL 或 \`{ mimeType, data }\`，单次最多 10 张 PNG/JPEG/WebP/GIF，单张上限 10 MB），**严禁把图片 Base64 拼进纯文本 \`prompt\`**。最小写法骨架：
+
+\`\`\`tsx
+import { useState } from 'react';
+import { useWorkbenchAI } from '@workbench/sdk';
+import { ModelPicker } from '@workbench/ui';
+
+const [modelId, setModelId] = useState('');
+const [thinking, setThinking] = useState('');
+const { generateText, busy } = useWorkbenchAI();
+
+<ModelPicker
+  requireVision
+  value={modelId}
+  thinkingValue={thinking}
+  onSelectionChange={(id, level) => { setModelId(id); setThinking(level); }}
+/>;
+const res = await generateText({ prompt: '分析这张质检图', images: [file], model: modelId, thinking: thinking as never });
+\`\`\`
 - **端侧能力与代劳剧本采数（\`useBrowserPlaybook\` / \`useSeedCapability\`）**：
   - **首选官方 Hook \`useBrowserPlaybook(playbookId, options)\`（3 行完成 0-Token RPA 取数 + 表头映射 + Edge 落库，自动防吞错）**：只需传入随包剧本 ID（\`'workbench:<slug>'\`）或个人剧本 ID，即可自动按严格入参执行 \`browser.run_playbook\`、检查 \`res.ok\` 并向上抛错（绝不吞错伪造成功）、提取 \`res.outputs[outputKey]?.rows\`、按 \`columnMap\`/\`mapRow\` 映射字段，并可选通过 \`syncToCollection\` + \`upsertOn\` 直接写入 Edge 托管表并自动刷新 \`useItems\`（需在 \`meta.json\` \`capabilities\` 声明 \`"browser"\`）：
 
@@ -299,7 +321,8 @@ useWorkbenchCopilot({
 
 ## 业务助手与宿主提醒集成
 
-- **上下文与动作暴露**：对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\`、\`useWorkbenchAction\` 与 \`useWorkbenchCopilot\`：通过 \`useWorkbenchCopilot({ name, icon, badge, placeholder, instructions, starterPrompts })\` 为宿主原生业务助手定制专属身份、快捷策略指令与实时领域规则（**禁止另外自建悬浮或右侧聊天栏**）；\`useWorkbenchAction\` 返回对象支持可选 \`presentation: { title, summary, metrics, actions }\`，让业务助手在回复中直接渲染指标变化芯片与零延迟快捷操作按钮。
+- **上下文与动作暴露**：对包含筛选、表单录入、批量填报、状态切换或草稿保存的工作台，从 \`@workbench/sdk\` 引入 \`useWorkbenchContext\`、\`useWorkbenchAction\`、\`useWorkbenchCopilot\` 与 \`quoteToCopilot\`：通过 \`useWorkbenchCopilot({ name, icon, badge, placeholder, instructions, starterPrompts })\` 为宿主原生业务助手定制专属身份、快捷策略指令与实时领域规则（**禁止另外自建悬浮或右侧聊天栏**）；\`useWorkbenchAction\` 返回对象支持可选 \`presentation: { title, summary, metrics, actions }\`，让业务助手在回复中直接渲染指标变化芯片与零延迟快捷操作按钮。
+- **行级 / 卡片业务对象引用（\`quoteToCopilot\` / \`<CopilotQuoteButton />\`）**：需要点击表格行、异常卡片或图表节点一键唤起右下角业务助手并带上该业务记录时，直接调用 \`quoteToCopilot({ id, kind, label, summary, data }, { prompt?, autoSend?, replace?, open? })\`（或直接使用 \`@workbench/ui\` 的 \`<CopilotQuoteButton reference={...} />\`），宿主会自动展开原生业务助手、将该对象挂入统一引用托盘（支持连点多条累加、同 \`id\` 自动更新、悬停预览、点击移除）并聚焦输入框；另提供 \`clearCopilotQuotes(ids?)\` 与 \`openWorkbenchCopilot(options?)\`。
 - **用户体验规范**：\`starterPrompts\` 的 \`prompt\` 必须写用户真实自然语言，\`presentation.title\` 与助手回复须使用面向用户的产品/业务语言（严禁向用户暴露内部 \`action\` 名称、英文枚举代码或参数字段）。
 - **最小示例**：
   \`\`\`tsx
@@ -903,13 +926,85 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     error: string | null;
     reset: () => void;
   };
+  export type SeedAgentModel = {
+    id: string;
+    name: string;
+    provider: string;
+    model?: string;
+    is_default: boolean;
+    thinking_levels: string[];
+    default_thinking_level?: string;
+    input_modalities?: string[];
+    output_modalities?: string[];
+    supported_parameters?: string[];
+    context_window?: number;
+    max_output_tokens?: number;
+    reasoning_mandatory?: boolean;
+    icon_data_url?: string;
+    icon_dark_data_url?: string;
+    badge?: string;
+    display_original_multiplier_basis_points?: number;
+    display_discounted_multiplier_basis_points?: number;
+    source?: 'platform' | 'organization';
+    organization_id?: string;
+    organization_name?: string;
+    billing_type?: 'credits' | 'org_byok';
+  };
+  export function listModels(options?: { forceRefresh?: boolean }): Promise<SeedAgentModel[]>;
+  export function useModels(options?: { enabled?: boolean }): {
+    models: SeedAgentModel[];
+    defaultModel: SeedAgentModel | null;
+    loading: boolean;
+    error: string | null;
+    refresh: () => Promise<SeedAgentModel[]>;
+  };
+  export type WorkbenchAIThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  export type WorkbenchAIImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  export type WorkbenchAIImageInput =
+    | Blob
+    | string
+    | {
+        mimeType?: string;
+        data?: string;
+        dataUrl?: string;
+      };
+  export type WorkbenchAIUsage = {
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  };
+  export type WorkbenchAITextResult = {
+    text: string;
+    reasoning?: string;
+    usage?: WorkbenchAIUsage;
+    model_id?: string;
+    finish_reason?: string;
+  };
+  export type WorkbenchAIObjectResult<T = unknown> = {
+    object: T;
+    raw_text: string;
+    reasoning?: string;
+    usage?: WorkbenchAIUsage;
+    model_id?: string;
+  };
   export function useWorkbenchAI(): {
+    generateText: (input: {
+      prompt: string;
+      systemPrompt?: string;
+      model?: string;
+      thinking?: WorkbenchAIThinkingLevel | '';
+      maxTokens?: number;
+      images?: WorkbenchAIImageInput[];
+    }) => Promise<WorkbenchAITextResult>;
     generateObject: <T = unknown>(input: {
       prompt: string;
       systemPrompt?: string;
       jsonSchema: Record<string, unknown>;
       model?: string;
-    }) => Promise<{ object: T; raw_text: string }>;
+      thinking?: WorkbenchAIThinkingLevel | '';
+      maxTokens?: number;
+      images?: WorkbenchAIImageInput[];
+    }) => Promise<WorkbenchAIObjectResult<T>>;
     busy: boolean;
   };
   export type WorkbenchCopilotStarterPrompt = {
@@ -951,6 +1046,36 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     data?: TData;
     presentation?: WorkbenchActionPresentation;
   };
+  export type WorkbenchCopilotReferenceInput = {
+    /** Stable business identifier (e.g. "sku:14010002" or "po:PO-2026-008"); deduplicates/updates existing references. */
+    id?: string;
+    /** Short category badge displayed in the Copilot reference tray (e.g. "SKU", "订单", "客户"). */
+    kind?: string;
+    /** Concise human-readable title shown in the reference pill and chat bubble. */
+    label: string;
+    /** Optional 1-2 line summary shown below the title in the preview card. */
+    summary?: string;
+    /** Optional structured business payload forwarded to Copilot (row object, IDs, metrics, etc.). */
+    data?: unknown;
+    /** Optional logical source identifier or UI path. */
+    source?: string;
+  };
+  export type WorkbenchCopilotQuoteOptions = {
+    /** Optional draft prompt pre-filled into the Copilot composer (or sent immediately when \`autoSend: true\`). */
+    prompt?: string;
+    /** Automatically send the prompt with the attached references instead of waiting for user input (default false). */
+    autoSend?: boolean;
+    /** Replace any currently attached references instead of appending/updating (default false). */
+    replace?: boolean;
+    /** Automatically expand the host Copilot drawer/floating panel (default true). */
+    open?: boolean;
+  };
+  export type WorkbenchOpenCopilotOptions = {
+    references?: WorkbenchCopilotReferenceInput | WorkbenchCopilotReferenceInput[];
+    prompt?: string;
+    autoSend?: boolean;
+    replace?: boolean;
+  };
   export function useWorkbenchCopilot(config: WorkbenchCopilotConfig | null | undefined): void;
   export function useWorkbenchContext(key: string, value: unknown): void;
   export function useWorkbenchAction<
@@ -962,6 +1087,17 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     parameters?: Record<string, unknown>;
     handler: (args: TArgs) => TResult | Promise<TResult>;
   }): void;
+  /** Push structured business object reference(s) into the host Workbench Copilot's unified reference tray and expand Copilot. */
+  export function quoteToCopilot(
+    input: WorkbenchCopilotReferenceInput | WorkbenchCopilotReferenceInput[],
+    options?: WorkbenchCopilotQuoteOptions,
+  ): Promise<{ ok: boolean; count?: number }>;
+  /** Clear all attached references (or only the specified reference IDs) from the host Workbench Copilot tray. */
+  export function clearCopilotQuotes(ids?: string | string[]): Promise<{ ok: boolean }>;
+  /** Expand the host Workbench Copilot drawer directly, optionally attaching references and/or pre-filling/sending a prompt. */
+  export function openWorkbenchCopilot(
+    options?: WorkbenchOpenCopilotOptions,
+  ): Promise<{ ok: boolean; count?: number }>;
   export type WorkbenchLocale = string;
   export function getLocale(): WorkbenchLocale;
   export function onLocaleChange(listener: (locale: WorkbenchLocale) => void): () => void;
@@ -1744,6 +1880,54 @@ export const WORKBENCH_UI_DTS = `declare module '@workbench/ui' {
   export type MemberPickerProps = MemberPickerSingleProps | MemberPickerMultipleProps;
   /** Unified organization member picker bound to Edge \`user_ref\` IDs; auto-loads via \`useOrgDirectory()\`. */
   export function MemberPicker(props: MemberPickerProps): ReactNode;
+
+  export type CopilotQuoteButtonProps = Omit<ButtonProps, 'onClick'> & {
+    reference: import('@workbench/sdk').WorkbenchCopilotReferenceInput | import('@workbench/sdk').WorkbenchCopilotReferenceInput[];
+    prompt?: string;
+    autoSend?: boolean;
+    replace?: boolean;
+    open?: boolean;
+    tooltip?: string;
+    stopPropagation?: boolean;
+    onQuoted?: (result: { ok: boolean; count?: number }) => void;
+    onQuoteError?: (error: Error) => void;
+  };
+  /** Compact drop-in trigger button for table rows, cards, and charts that quotes a business object into the host Workbench Copilot. */
+  export function CopilotQuoteButton(props: CopilotQuoteButtonProps): ReactNode;
+
+  export type ModelPickerProps = {
+    models?: readonly import('@workbench/sdk').SeedAgentModel[];
+    requireVision?: boolean;
+    filterModel?: (model: import('@workbench/sdk').SeedAgentModel) => boolean;
+    value?: string;
+    defaultValue?: string;
+    onChange?: (id: string) => void;
+    thinkingValue?: string;
+    onThinkingChange?: (level: string) => void;
+    onSelectionChange?: (modelId: string, thinkingLevel: string) => void;
+    searchable?: boolean;
+    disabled?: boolean;
+    loading?: boolean;
+    size?: 'sm' | 'md' | 'form';
+    surfaceVariant?: 'solid' | 'glass';
+    appearance?: 'light' | 'dark';
+    iconOnly?: boolean;
+    triggerClassName?: string;
+    placeholder?: string;
+    unavailableText?: string;
+    loadingText?: string;
+    searchPlaceholder?: string;
+    emptyText?: string;
+    ariaLabelPrefix?: string;
+    className?: string;
+  };
+  /** Host-identical model & thinking-level selector; auto-loads models via \`useModels()\` and supports \`requireVision\`. */
+  export function ModelPicker(props: ModelPickerProps): ReactNode;
+  export function resolvePreferredThinkingLevel(
+    levels: readonly string[] | undefined,
+    currentValue?: string,
+    defaultEffort?: string | null,
+  ): string;
 }
 `;
 
@@ -1753,7 +1937,7 @@ export const WORKBENCH_UI_CATALOG_MD = `# @workbench/ui 组件目录（Studio Ad
 
 - **shadcn/ui 原语**：\`Button\`（\`default\`/\`outline\`/\`secondary\`/\`ghost\`/\`destructive\`/\`link\`）、\`Badge\`、\`Input\`、\`Textarea\`、\`Label\`、\`Checkbox\`（支持 \`indeterminate\` 与 \`label\`）、\`Combobox\`（可搜索单选 / \`multiple\` 多选）、\`DatePicker\`（\`YYYY-MM-DD\`）、\`MonthPicker\`（支持 \`valueFormat="YYYYMM"\` 与 \`YYYY-MM\`）、\`Select\` / \`SelectTrigger\` / \`SelectValue\` / \`SelectContent\` / \`SelectItem\`、\`DropdownMenu\`（支持声明式 \`items\` 与 \`destructive\`）、\`Switch\`、\`Tabs\` / \`TabsList\` / \`TabsTrigger\` / \`TabsContent\`、\`Card\` / \`CardHeader\` / \`CardTitle\` / \`CardDescription\` / \`CardContent\` / \`CardFooter\`、\`Dialog\`、\`AlertDialog\`（二次确认 / \`variant="destructive"\`）、\`Popover\`、\`Tooltip\`、\`Separator\`、\`Skeleton\`
 - **Studio Admin 复合组件**：\`PageHeader\`、\`MetricCard\`、\`DataTable\`（自带圆角外框与横向滚动容器 \`bordered=true\`，支持 \`sortable\` / \`stickyHeader\` / \`pagination\` / \`ColumnDef\`；请直接渲染 \`<DataTable />\`，禁止再套 \`<Card><CardContent className="p-0">\` 造成双层边框，需搭配 \`<CardHeader>\` 时使用 \`<Card padded={false}>\` + \`<DataTable bordered={false} />\`）、\`Pagination\`（统一紧凑分页条，支持每页条数切换、省略号页码、跳页及 \`summary\` 汇总槽位）、\`StatusBadge\`（白底描边克制胶囊）、\`SearchInput\`、\`FilterChipGroup\`、\`HealthBar\`、\`EmptyState\`、\`SplitExplorer\`（双栏 Master-Detail）、\`EditorWorkspace\` + \`FormSection\`
-- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`MemberPicker\`（统一组织成员选择器，自动调用 \`useOrgDirectory()\`，支持单选 / \`multiple\` 多选、按 \`department\` 含子部门过滤、\`filterMember\` 自定义筛选、当前用户 \`(我)\` 标记与历史 ID 回显）、\`AssetPreview\`（统一内嵌附件预览容器，Props：\`source\` / \`title\` / \`subtitle\` / \`badges\` / \`metadata\` / \`allowDownload\` / \`watermark\` / \`initialPage\` / \`initialSheet\` / \`actions\` / \`onAction\` / \`showExpandButton\` / \`height\`；原生支持 PDF / Word \`.docx\` / Excel & CSV / 图片 / 音视频 / Markdown / JSON / 文本，自带缩放、翻页、Sheet 切换、分表面自适应水印、窄栏 \`< 840px\` 自动双行工具栏、友好格式提示及一键全屏放大进 \`previewAsset\`；严禁再用 \`<iframe src={blobUrl} />\` 预览 PDF）、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
+- **工作台图表与布局**：\`BarChart\`（多系列分组 / \`stacked\` 堆叠柱状图）、\`LineChart\`（多系列折线 / \`area\` 渐变面积图）、\`PieChart\`（环形 \`donut\` / 饼图与图例）、\`SimpleBarChart\`、\`MemberPicker\`（统一组织成员选择器，自动调用 \`useOrgDirectory()\`，支持单选 / \`multiple\` 多选、按 \`department\` 含子部门过滤、\`filterMember\` 自定义筛选、当前用户 \`(我)\` 标记与历史 ID 回显）、\`ModelPicker\`（与客户端同源的模型与思考等级选择器，自动调用 \`useModels()\`，支持搜索、组织分组、视觉/深度思考徽标、思考等级滑块与 \`requireVision\` 视觉模型筛选，配合 \`useWorkbenchAI()\` 使用）、\`AssetPreview\`（统一内嵌附件预览容器，Props：\`source\` / \`title\` / \`subtitle\` / \`badges\` / \`metadata\` / \`allowDownload\` / \`watermark\` / \`initialPage\` / \`initialSheet\` / \`actions\` / \`onAction\` / \`showExpandButton\` / \`height\`；原生支持 PDF / Word \`.docx\` / Excel & CSV / 图片 / 音视频 / Markdown / JSON / 文本，自带缩放、翻页、Sheet 切换、分表面自适应水印、窄栏 \`< 840px\` 自动双行工具栏、友好格式提示及一键全屏放大进 \`previewAsset\`；严禁再用 \`<iframe src={blobUrl} />\` 预览 PDF）、\`CopilotQuoteButton\`（行级/卡片级业务助手一键引用按钮，传入 \`reference\` 后自动调用 \`quoteToCopilot\` 唤起宿主业务助手并挂入统一引用托盘）、\`WorkbenchPage\`、\`Section\`、\`StatGrid\`、\`FilterBar\`、\`FormField\`、\`Alert\`、\`KeyValueList\`
 - **工具栏与控件一致性**：同一工具栏内的 \`SearchInput\`、\`SelectTrigger\`、\`FilterChipGroup\`、\`TabsList\`、\`Button\` 必须使用相同 \`size\`（表格工具栏统一推荐 \`size="sm"\`，与 32px 控件齐平），禁止额外覆写 \`rounded-*\` 或 \`h-*\`；搜索栏统一用 \`SearchInput\`（不要用裸 \`Input\`）；单选/多选筛选统一用 \`FilterChipGroup\` 或 \`Tabs\`（不要手写零散 \`<button>\`），且选项 \`label\` 必须渲染人类可读文案（禁止暴露原始枚举 key）。`;
 
 export function formatDataCatalogMarkdown(catalog: DataCatalog | null): string {

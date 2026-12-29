@@ -6,6 +6,7 @@ import {
   useUiLocale,
 } from '../react/i18n/index.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeSeedAgentModels, type SeedAgentModel } from '../agent.js';
 import { createUnifiedEdgeClient } from '../edge/client.js';
 import { createBridgeTransport } from '../edge/transports.js';
 import type {
@@ -20,17 +21,27 @@ import {
   normalizePreviewActions,
   normalizePreviewBadges,
   normalizePreviewMetadata,
+  normalizeWorkbenchAIImageMime,
   normalizeWorkbenchBadgePayload,
   normalizeWorkbenchCopilotConfig,
+  normalizeWorkbenchCopilotReferences,
   normalizeWorkbenchCurrentUser,
   normalizeWorkbenchOrgDirectory,
+  parseWorkbenchAIImageDataUrl,
   PREVIEW_ASSET_MAX_BLOB_BYTES,
   PREVIEW_ASSET_MAX_ITEMS,
+  WORKBENCH_AI_MAX_IMAGE_BASE64_CHARS,
+  WORKBENCH_AI_MAX_IMAGE_BYTES,
+  WORKBENCH_AI_MAX_IMAGES,
+  WORKBENCH_AI_MAX_TOTAL_IMAGE_BASE64_CHARS,
+  WORKBENCH_AI_THINKING_LEVELS,
+  WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS,
   type BrowserPlaybookHookRunResult,
   type CloudDataRecord,
   type DatasetAssetResult,
   type DatasetAssetWireResult,
   type DatasetQuery,
+  type NormalizedWorkbenchCopilotReference,
   type PreviewAssetAction,
   type PreviewAssetBadge,
   type PreviewAssetHandle,
@@ -42,6 +53,13 @@ import {
   type SeedBrowserTableOutput,
   type SeedCapabilityInvokeFn,
   type UseBrowserPlaybookOptions,
+  type WorkbenchAIImageInput,
+  type WorkbenchAIImageMimeType,
+  type WorkbenchAIImageWire,
+  type WorkbenchAIObjectResult,
+  type WorkbenchAITextResult,
+  type WorkbenchAIThinkingLevel,
+  type WorkbenchAIUsage,
   type WorkbenchAudioTranscriptSegment,
   type WorkbenchAudioTranscriptionResult,
   type WorkbenchBadgeInput,
@@ -49,8 +67,11 @@ import {
   type WorkbenchBridgeRequest,
   type WorkbenchCopilotActionDescriptor,
   type WorkbenchCopilotConfig,
+  type WorkbenchCopilotQuoteOptions,
+  type WorkbenchCopilotReferenceInput,
   type WorkbenchCurrentUser,
   type WorkbenchDataInvalidationEvent,
+  type WorkbenchOpenCopilotOptions,
   type WorkbenchOrgDepartment,
   type WorkbenchOrgDirectory,
   type WorkbenchOrgMember,
@@ -112,6 +133,8 @@ let cachedCurrentUser: { resolved: true; value: WorkbenchCurrentUser | null } | 
 let inFlightCurrentUser: Promise<WorkbenchCurrentUser | null> | null = null;
 let cachedOrgDirectory: { resolved: true; value: WorkbenchOrgDirectory | null } | null = null;
 let inFlightOrgDirectory: Promise<WorkbenchOrgDirectory | null> | null = null;
+let cachedWorkbenchModels: { resolved: true; value: SeedAgentModel[] } | null = null;
+let inFlightWorkbenchModels: Promise<SeedAgentModel[]> | null = null;
 
 export function resetWorkbenchSdkRuntimeStateForTest(): void {
   edgeAuthBreaker = null;
@@ -120,6 +143,8 @@ export function resetWorkbenchSdkRuntimeStateForTest(): void {
   inFlightCurrentUser = null;
   cachedOrgDirectory = null;
   inFlightOrgDirectory = null;
+  cachedWorkbenchModels = null;
+  inFlightWorkbenchModels = null;
   for (const entry of pendingLocalInvalidations.values()) clearTimeout(entry.timer);
   pendingLocalInvalidations.clear();
   for (const session of activePreviewSessions.values()) {
@@ -138,6 +163,8 @@ export function setWorkbenchBridgeTransport(transport: WorkbenchBridgeTransport 
   inFlightCurrentUser = null;
   cachedOrgDirectory = null;
   inFlightOrgDirectory = null;
+  cachedWorkbenchModels = null;
+  inFlightWorkbenchModels = null;
 }
 
 type RegisteredCopilotAction = {
@@ -397,6 +424,16 @@ function ensureSandboxMessageListener(): void {
   });
 }
 
+const WORKBENCH_BRIDGE_DEFAULT_TIMEOUT_MS = 60_000;
+const WORKBENCH_BRIDGE_AI_TIMEOUT_MS = 180_000;
+
+export function resolveWorkbenchBridgeTimeoutMs(request: WorkbenchBridgeRequest): number {
+  if (request.type === 'ai.generateObject' || request.type === 'ai.generateText') {
+    return WORKBENCH_BRIDGE_AI_TIMEOUT_MS;
+  }
+  return WORKBENCH_BRIDGE_DEFAULT_TIMEOUT_MS;
+}
+
 function defaultWindowBridgeTransport(): WorkbenchBridgeTransport {
   let seq = 0;
 
@@ -406,10 +443,11 @@ function defaultWindowBridgeTransport(): WorkbenchBridgeTransport {
     }
     ensureSandboxMessageListener();
     const requestId = `wb-${Date.now()}-${++seq}`;
+    const timeoutMs = resolveWorkbenchBridgeTimeoutMs(request);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (pendingBridgeRequests.delete(requestId)) reject(new Error(`Workbench bridge timeout: ${request.type}`));
-      }, 60_000);
+      }, timeoutMs);
       pendingBridgeRequests.set(requestId, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -1465,20 +1503,265 @@ export function useBrowserPlaybook<TRow extends Record<string, unknown> = Record
   );
 }
 
+export type {
+  SeedAgentModel,
+  WorkbenchAIImageInput,
+  WorkbenchAIImageMimeType,
+  WorkbenchAIImageWire,
+  WorkbenchAIObjectResult,
+  WorkbenchAITextResult,
+  WorkbenchAIThinkingLevel,
+  WorkbenchAIUsage,
+};
+
+const VALID_WORKBENCH_THINKING_SET = new Set<string>(WORKBENCH_AI_THINKING_LEVELS);
+const EMPTY_WORKBENCH_MODELS: SeedAgentModel[] = [];
+
+/** List available models authorized for the current user/organization (safe metadata only, never credentials). */
+export async function listModels(options?: { forceRefresh?: boolean }): Promise<SeedAgentModel[]> {
+  if (!options?.forceRefresh && cachedWorkbenchModels) {
+    return cachedWorkbenchModels.value;
+  }
+  if (!options?.forceRefresh && inFlightWorkbenchModels) {
+    return inFlightWorkbenchModels;
+  }
+  const promise = invokeWorkbenchBridge<{ models?: unknown } | unknown[]>({
+    type: 'ai.models',
+    ...(options?.forceRefresh ? { force: true } : {}),
+  })
+    .then((raw) => {
+      const list = Array.isArray(raw)
+        ? raw
+        : raw && typeof raw === 'object' && Array.isArray((raw as { models?: unknown }).models)
+          ? (raw as { models: unknown[] }).models
+          : [];
+      const normalized = normalizeSeedAgentModels(list);
+      cachedWorkbenchModels = { resolved: true, value: normalized };
+      return normalized;
+    })
+    .finally(() => {
+      if (inFlightWorkbenchModels === promise) {
+        inFlightWorkbenchModels = null;
+      }
+    });
+  inFlightWorkbenchModels = promise;
+  return promise;
+}
+
+/** Reactive hook for listing authorized models (with vision flags, thinking levels, icons, and default selection). */
+export function useModels(options?: { enabled?: boolean }): {
+  models: SeedAgentModel[];
+  defaultModel: SeedAgentModel | null;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<SeedAgentModel[]>;
+} {
+  const enabled = options?.enabled !== false;
+  const [models, setModels] = useState<SeedAgentModel[]>(
+    () => (enabled && cachedWorkbenchModels ? cachedWorkbenchModels.value : EMPTY_WORKBENCH_MODELS),
+  );
+  const [loading, setLoading] = useState<boolean>(() => enabled && !cachedWorkbenchModels);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (!enabled) {
+      setLoading(false);
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+    if (cachedWorkbenchModels) {
+      setModels(cachedWorkbenchModels.value);
+      setLoading(false);
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+    setLoading(true);
+    setError(null);
+    void listModels()
+      .then((next) => {
+        if (!mountedRef.current) return;
+        setModels(next);
+        setLoading(false);
+      })
+      .catch((cause) => {
+        if (!mountedRef.current) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [enabled]);
+
+  const refresh = useCallback(async () => {
+    if (!enabled) return EMPTY_WORKBENCH_MODELS;
+    if (mountedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+    try {
+      const next = await listModels({ forceRefresh: true });
+      if (mountedRef.current) {
+        setModels(next);
+        setLoading(false);
+      }
+      return next;
+    } catch (cause) {
+      if (mountedRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setLoading(false);
+      }
+      throw cause;
+    }
+  }, [enabled]);
+
+  const defaultModel = useMemo(
+    () => models.find((item) => item.is_default) ?? models[0] ?? null,
+    [models],
+  );
+
+  return { models, defaultModel, loading, error, refresh };
+}
+
+async function serializeWorkbenchAIImages(
+  images: WorkbenchAIImageInput[],
+): Promise<WorkbenchAIImageWire[]> {
+  if (images.length === 0) return [];
+  if (images.length > WORKBENCH_AI_MAX_IMAGES) {
+    throw new Error(`useWorkbenchAI: 最多支持单次传入 ${WORKBENCH_AI_MAX_IMAGES} 张图片。`);
+  }
+
+  const out: WorkbenchAIImageWire[] = [];
+  let totalBase64Chars = 0;
+
+  for (let index = 0; index < images.length; index += 1) {
+    const item = images[index];
+    let mimeType: WorkbenchAIImageMimeType | null = null;
+    let data = '';
+
+    if (item instanceof Blob) {
+      if (item.size === 0) {
+        throw new Error(`useWorkbenchAI: 第 ${index + 1} 张图片内容为空。`);
+      }
+      if (item.size > WORKBENCH_AI_MAX_IMAGE_BYTES) {
+        throw new Error(`useWorkbenchAI: 第 ${index + 1} 张图片超过 10 MB 大小上限。`);
+      }
+      const filename = 'name' in item && typeof item.name === 'string' ? item.name : undefined;
+      mimeType = normalizeWorkbenchAIImageMime(item.type, filename);
+      if (!mimeType) {
+        throw new Error(
+          `useWorkbenchAI: 第 ${index + 1} 张图片格式不支持（仅支持 PNG / JPEG / WebP / GIF）。`,
+        );
+      }
+      data = await blobToBase64Payload(item);
+    } else if (typeof item === 'string') {
+      const parsed = parseWorkbenchAIImageDataUrl(item);
+      if (!parsed) {
+        throw new Error(
+          `useWorkbenchAI: 第 ${index + 1} 张图片字符串必须是合法的 data:image/(png|jpeg|webp|gif);base64,... Data URL。`,
+        );
+      }
+      mimeType = parsed.mimeType;
+      data = parsed.data;
+    } else if (item && typeof item === 'object') {
+      const rawDataUrl = typeof item.dataUrl === 'string' ? item.dataUrl.trim() : '';
+      const rawData = typeof item.data === 'string' ? item.data.trim() : '';
+
+      if (rawDataUrl) {
+        const parsed = parseWorkbenchAIImageDataUrl(rawDataUrl);
+        if (!parsed) {
+          throw new Error(
+            `useWorkbenchAI: 第 ${index + 1} 张图片的 dataUrl 不是合法的 PNG / JPEG / WebP / GIF Base64 Data URL。`,
+          );
+        }
+        mimeType = normalizeWorkbenchAIImageMime(item.mimeType) ?? parsed.mimeType;
+        data = parsed.data;
+      } else if (rawData.startsWith('data:')) {
+        const parsed = parseWorkbenchAIImageDataUrl(rawData);
+        if (!parsed) {
+          throw new Error(
+            `useWorkbenchAI: 第 ${index + 1} 张图片格式不支持（仅支持 PNG / JPEG / WebP / GIF）。`,
+          );
+        }
+        mimeType = normalizeWorkbenchAIImageMime(item.mimeType) ?? parsed.mimeType;
+        data = parsed.data;
+      } else {
+        mimeType = normalizeWorkbenchAIImageMime(item.mimeType);
+        data = rawData.replace(/\s+/g, '');
+        if (!mimeType) {
+          throw new Error(
+            `useWorkbenchAI: 第 ${index + 1} 张图片缺少有效的 mimeType（仅支持 image/png、image/jpeg、image/webp、image/gif）。`,
+          );
+        }
+      }
+    } else {
+      throw new Error(`useWorkbenchAI: 第 ${index + 1} 张图片参数无效。`);
+    }
+
+    if (!data) {
+      throw new Error(`useWorkbenchAI: 第 ${index + 1} 张图片缺少 Base64 数据。`);
+    }
+    if (data.length > WORKBENCH_AI_MAX_IMAGE_BASE64_CHARS) {
+      throw new Error(`useWorkbenchAI: 第 ${index + 1} 张图片超过 10 MB 大小上限。`);
+    }
+    totalBase64Chars += data.length;
+    if (totalBase64Chars > WORKBENCH_AI_MAX_TOTAL_IMAGE_BASE64_CHARS) {
+      throw new Error('useWorkbenchAI: 单次请求图片总大小超过 20 MB 上限。');
+    }
+
+    out.push({ mimeType, data });
+  }
+
+  return out;
+}
+
+type WorkbenchAIBaseInput = {
+  prompt: string;
+  systemPrompt?: string;
+  model?: string;
+  thinking?: WorkbenchAIThinkingLevel | '';
+  maxTokens?: number;
+  images?: WorkbenchAIImageInput[];
+};
+
+async function prepareWorkbenchAIRequestFields(input: WorkbenchAIBaseInput) {
+  const serializedImages =
+    Array.isArray(input.images) && input.images.length > 0
+      ? await serializeWorkbenchAIImages(input.images)
+      : undefined;
+  const cleanThinking =
+    typeof input.thinking === 'string' && VALID_WORKBENCH_THINKING_SET.has(input.thinking.trim())
+      ? (input.thinking.trim() as WorkbenchAIThinkingLevel)
+      : undefined;
+  const cleanMaxTokens =
+    typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens) && input.maxTokens >= 1
+      ? Math.min(65_536, Math.floor(input.maxTokens))
+      : undefined;
+  return {
+    prompt: input.prompt,
+    ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
+    ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+    ...(cleanThinking ? { thinking: cleanThinking } : {}),
+    ...(cleanMaxTokens !== undefined ? { maxTokens: cleanMaxTokens } : {}),
+    ...(serializedImages?.length ? { images: serializedImages } : {}),
+  };
+}
+
 export function useWorkbenchAI() {
   const [busy, setBusy] = useState(false);
-  const generateObject = useCallback(
-    async <T = unknown>(input: {
-      prompt: string;
-      systemPrompt?: string;
-      jsonSchema: Record<string, unknown>;
-      model?: string;
-    }): Promise<{ object: T; raw_text: string }> => {
+
+  const generateText = useCallback(
+    async (input: WorkbenchAIBaseInput): Promise<WorkbenchAITextResult> => {
       setBusy(true);
       try {
-        return await invokeWorkbenchBridge<{ object: T; raw_text: string }>({
-          type: 'ai.generateObject',
-          ...input,
+        const fields = await prepareWorkbenchAIRequestFields(input);
+        return await invokeWorkbenchBridge<WorkbenchAITextResult>({
+          type: 'ai.generateText',
+          ...fields,
         });
       } finally {
         setBusy(false);
@@ -1486,7 +1769,27 @@ export function useWorkbenchAI() {
     },
     [],
   );
-  return { generateObject, busy };
+
+  const generateObject = useCallback(
+    async <T = unknown>(
+      input: WorkbenchAIBaseInput & { jsonSchema: Record<string, unknown> },
+    ): Promise<WorkbenchAIObjectResult<T>> => {
+      setBusy(true);
+      try {
+        const fields = await prepareWorkbenchAIRequestFields(input);
+        return await invokeWorkbenchBridge<WorkbenchAIObjectResult<T>>({
+          type: 'ai.generateObject',
+          ...fields,
+          jsonSchema: input.jsonSchema,
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  return { generateText, generateObject, busy };
 }
 
 export function useWorkbenchContext(key: string, value: unknown): void {
@@ -1783,6 +2086,9 @@ export type WorkbenchNavigateAppInput = {
 export type WorkbenchOpenAssistantInput = {
   prompt?: string;
   context?: Record<string, unknown>;
+  references?: WorkbenchCopilotReferenceInput | WorkbenchCopilotReferenceInput[];
+  autoSend?: boolean;
+  replace?: boolean;
 };
 
 export async function navigateApp(input: WorkbenchNavigateAppInput): Promise<{ ok: boolean }> {
@@ -1798,12 +2104,95 @@ export async function navigateApp(input: WorkbenchNavigateAppInput): Promise<{ o
 }
 
 export async function openAssistant(input: WorkbenchOpenAssistantInput = {}): Promise<{ ok: boolean }> {
+  const references = input.references ? normalizeWorkbenchCopilotReferences(input.references) : [];
   const res = await invokeWorkbenchBridge({
     type: 'ui.open_assistant',
-    ...(typeof input.prompt === 'string' && input.prompt.trim() ? { prompt: input.prompt } : {}),
+    ...(typeof input.prompt === 'string' && input.prompt.trim()
+      ? { prompt: input.prompt.trim().slice(0, WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS) }
+      : {}),
     ...(input.context ? { context: input.context } : {}),
+    ...(references.length > 0 ? { references } : {}),
+    ...(input.autoSend !== undefined ? { autoSend: Boolean(input.autoSend) } : {}),
+    ...(input.replace !== undefined ? { replace: Boolean(input.replace) } : {}),
   });
   return res && typeof res === 'object' ? (res as { ok: boolean }) : { ok: true };
+}
+
+/**
+ * Push one or more structured business object references into the host Workbench Copilot's
+ * unified reference tray and (by default) expand the Copilot drawer + focus its composer.
+ */
+export async function quoteToCopilot(
+  input: WorkbenchCopilotReferenceInput | WorkbenchCopilotReferenceInput[],
+  options: WorkbenchCopilotQuoteOptions = {},
+): Promise<{ ok: boolean; count?: number }> {
+  const references: NormalizedWorkbenchCopilotReference[] = normalizeWorkbenchCopilotReferences(input);
+  if (references.length === 0) {
+    throw new Error('quoteToCopilot requires at least one reference with a non-empty label.');
+  }
+  const cleanPrompt =
+    typeof options.prompt === 'string' && options.prompt.trim()
+      ? options.prompt.trim().slice(0, WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS)
+      : undefined;
+  const res = await invokeWorkbenchBridge<{ ok?: boolean; count?: number }>({
+    type: 'ui.copilot_quote',
+    references,
+    ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
+    ...(options.autoSend !== undefined ? { autoSend: Boolean(options.autoSend) } : {}),
+    ...(options.replace !== undefined ? { replace: Boolean(options.replace) } : {}),
+    ...(options.open !== undefined ? { open: Boolean(options.open) } : { open: true }),
+  });
+  return {
+    ok: res && typeof res === 'object' && typeof res.ok === 'boolean' ? res.ok : true,
+    ...(res && typeof res === 'object' && typeof res.count === 'number' ? { count: res.count } : {}),
+  };
+}
+
+/**
+ * Clear all attached references (or only specific reference IDs) from the host Workbench Copilot tray.
+ */
+export async function clearCopilotQuotes(ids?: string | string[]): Promise<{ ok: boolean }> {
+  const normalizedIds =
+    typeof ids === 'string'
+      ? ids.trim()
+        ? [ids.trim().slice(0, 128)]
+        : []
+      : Array.isArray(ids)
+        ? ids
+            .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+            .map((item) => item.trim().slice(0, 128))
+        : undefined;
+  const res = await invokeWorkbenchBridge<{ ok?: boolean }>({
+    type: 'ui.copilot_clear_quotes',
+    ...(normalizedIds && normalizedIds.length > 0 ? { ids: normalizedIds } : {}),
+  });
+  return { ok: res && typeof res === 'object' && typeof res.ok === 'boolean' ? res.ok : true };
+}
+
+/**
+ * Expand the host Workbench Copilot drawer directly, optionally attaching business references
+ * and/or pre-filling (or immediately sending) a prompt.
+ */
+export async function openWorkbenchCopilot(
+  options: WorkbenchOpenCopilotOptions = {},
+): Promise<{ ok: boolean; count?: number }> {
+  const references = options.references ? normalizeWorkbenchCopilotReferences(options.references) : [];
+  const cleanPrompt =
+    typeof options.prompt === 'string' && options.prompt.trim()
+      ? options.prompt.trim().slice(0, WORKBENCH_COPILOT_QUOTE_MAX_PROMPT_CHARS)
+      : undefined;
+  const res = await invokeWorkbenchBridge<{ ok?: boolean; count?: number }>({
+    type: 'ui.copilot_quote',
+    references,
+    open: true,
+    ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
+    ...(options.autoSend !== undefined ? { autoSend: Boolean(options.autoSend) } : {}),
+    ...(options.replace !== undefined ? { replace: Boolean(options.replace) } : {}),
+  });
+  return {
+    ok: res && typeof res === 'object' && typeof res.ok === 'boolean' ? res.ok : true,
+    ...(res && typeof res === 'object' && typeof res.count === 'number' ? { count: res.count } : {}),
+  };
 }
 
 /** Read the current authenticated user identity (Edge employee in Edge mode, otherwise Seed account). */

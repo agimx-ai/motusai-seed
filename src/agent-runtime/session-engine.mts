@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core';
-import { contentText, type Api, type ImageContent, type Model, type ToolResultMessage } from '@earendil-works/pi-ai';
+import {
+  clampThinkingLevel,
+  contentText,
+  type Api,
+  type ImageContent,
+  type Model,
+  type ModelThinkingLevel,
+  type ToolResultMessage,
+} from '@earendil-works/pi-ai';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -4903,23 +4911,76 @@ export class BuiltinAgentSessionEngine {
   }
 
   /**
-   * Restricted workbench-run structured inference: zero tools, zero memory write,
-   * strict JSON output enforcement for personal workbench micro-apps.
+   * Restricted workbench-run inference: zero tools, zero memory write.
+   * Supports free-text (`json_schema` omitted) or strict JSON object output (`json_schema` provided),
+   * multimodal image blocks, and optional thinking level / max_tokens controls.
    */
   async generateWorkbenchObject(input: {
     prompt: string;
     system_prompt?: string;
-    json_schema: Record<string, unknown>;
+    json_schema?: Record<string, unknown>;
     model?: string;
+    thinking?: ModelThinkingLevel;
+    max_tokens?: number;
+    images?: Array<{
+      mimeType: string;
+      data: string;
+    }>;
     signal?: AbortSignal;
-  }): Promise<{ object: unknown; raw_text: string }> {
+  }): Promise<{
+    object?: unknown;
+    text?: string;
+    raw_text: string;
+    reasoning?: string;
+    usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+    model_id?: string;
+    finish_reason?: string;
+  }> {
     const modelRuntime = await this.getModelRuntime();
     const { model } = this.resolveModelSelection(modelRuntime, input.model);
+    const normalizedImages: Array<{ type: 'image'; data: string; mimeType: string }> = [];
+    for (const raw of input.images ?? []) {
+      const rawMime = typeof raw?.mimeType === 'string' ? raw.mimeType.trim().toLowerCase() : '';
+      let mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      let data = typeof raw?.data === 'string' ? raw.data.trim() : '';
+      if (data.startsWith('data:')) {
+        const match = /^data:([^;,]+);base64,(.+)$/s.exec(data);
+        if (match) {
+          const parsedMime = match[1]!.trim().toLowerCase();
+          mimeType = parsedMime === 'image/jpg' ? 'image/jpeg' : parsedMime;
+          data = match[2]!.replace(/\s+/g, '');
+        }
+      } else {
+        data = data.replace(/\s+/g, '');
+      }
+      if (
+        (mimeType === 'image/png' ||
+          mimeType === 'image/jpeg' ||
+          mimeType === 'image/webp' ||
+          mimeType === 'image/gif') &&
+        data.length > 0
+      ) {
+        normalizedImages.push({ type: 'image', data, mimeType });
+      }
+    }
+    if (normalizedImages.length > 0) {
+      const modelInputModalities = Array.isArray(model.input) && model.input.length ? model.input : ['text'];
+      if (!modelInputModalities.includes('image')) {
+        throw Object.assign(
+          new Error(
+            `当前所选模型「${model.name || model.id}」不支持图片多模态输入，请切换支持视觉的模型，或移除图片后重试。`,
+          ),
+          { code: 'model_image_input_unsupported' },
+        );
+      }
+    }
+
     const policy = getProfilePolicy('workbench-run');
+    const jsonSchema = input.json_schema;
     const systemPrompt = [
       policy.systemPromptPrefix,
       input.system_prompt?.trim() || '',
-      `Respond ONLY with valid JSON matching this JSON Schema:\n${JSON.stringify(input.json_schema)}`,
+      jsonSchema ? `Respond ONLY with valid JSON matching this JSON Schema:\n${JSON.stringify(jsonSchema)}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -4928,7 +4989,53 @@ export class BuiltinAgentSessionEngine {
       typeof model.maxTokens === 'number' && Number.isFinite(model.maxTokens) && model.maxTokens > 0
         ? model.maxTokens
         : 8192;
-    const initialMaxTokens = Math.min(modelMaxTokens, 8192);
+    const requestedMaxTokens =
+      typeof input.max_tokens === 'number' && Number.isFinite(input.max_tokens) && input.max_tokens > 0
+        ? Math.floor(input.max_tokens)
+        : undefined;
+    const initialMaxTokens = Math.min(modelMaxTokens, requestedMaxTokens ?? 8192);
+
+    let effectiveReasoning: Exclude<ModelThinkingLevel, 'off'> | undefined;
+    if (input.thinking && input.thinking !== 'off') {
+      const clamped = clampThinkingLevel(model, input.thinking);
+      if (clamped !== 'off') {
+        effectiveReasoning = clamped;
+      }
+    }
+
+    const buildUserContent = (text: string) =>
+      normalizedImages.length > 0
+        ? [{ type: 'text' as const, text }, ...normalizedImages]
+        : text;
+
+    const extractReasoning = (content: unknown): string | undefined => {
+      if (!Array.isArray(content)) return undefined;
+      const joined = content
+        .filter(
+          (item): item is { type: 'thinking'; thinking?: string } =>
+            Boolean(item && typeof item === 'object' && (item as { type?: unknown }).type === 'thinking'),
+        )
+        .map((item) => (typeof item.thinking === 'string' ? item.thinking : ''))
+        .join('')
+        .trim();
+      return joined || undefined;
+    };
+
+    const extractUsage = (
+      raw: unknown,
+    ): { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined => {
+      if (!raw || typeof raw !== 'object') return undefined;
+      const u = raw as { input?: unknown; output?: unknown; cacheRead?: unknown; totalTokens?: unknown };
+      const promptTokens = (Number(u.input ?? 0) || 0) + (Number(u.cacheRead ?? 0) || 0);
+      const completionTokens = Number(u.output ?? 0) || 0;
+      const totalTokens = Number(u.totalTokens ?? 0) || promptTokens + completionTokens;
+      if (promptTokens <= 0 && completionTokens <= 0 && totalTokens <= 0) return undefined;
+      return {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: totalTokens,
+      };
+    };
 
     const assertResponseOk = (res: { stopReason?: string; errorMessage?: string }) => {
       if (res.stopReason === 'aborted') {
@@ -4942,25 +5049,50 @@ export class BuiltinAgentSessionEngine {
       }
     };
 
+    const baseStreamOptions = {
+      signal: input.signal,
+      ...(effectiveReasoning ? { reasoning: effectiveReasoning } : {}),
+    };
+
     const response = await modelRuntime.completeSimple(
       model,
       {
         systemPrompt,
-        messages: [{ role: 'user', content: input.prompt, timestamp: Date.now() }],
+        messages: [{ role: 'user', content: buildUserContent(input.prompt), timestamp: Date.now() }],
       },
-      { signal: input.signal, maxTokens: initialMaxTokens },
+      { ...baseStreamOptions, maxTokens: initialMaxTokens },
     );
     assertResponseOk(response);
     const rawText = contentText(response.content).trim();
     if (!rawText && response.errorMessage?.trim()) {
       throw Object.assign(new Error(response.errorMessage.trim()), { code: 'model_invocation_failed' });
     }
+    const reasoning = extractReasoning(response.content);
+    const usage = extractUsage((response as { usage?: unknown }).usage);
+
+    if (!jsonSchema) {
+      return {
+        text: rawText,
+        raw_text: rawText,
+        ...(reasoning ? { reasoning } : {}),
+        ...(usage ? { usage } : {}),
+        ...(model.id ? { model_id: model.id } : {}),
+        ...(response.stopReason ? { finish_reason: response.stopReason } : {}),
+      };
+    }
+
     try {
       const parsed = parseGeneratedJsonObject(
         rawText,
-        response.stopReason === 'length' ? undefined : input.json_schema,
+        response.stopReason === 'length' ? undefined : jsonSchema,
       );
-      return { object: parsed, raw_text: rawText };
+      return {
+        object: parsed,
+        raw_text: rawText,
+        ...(reasoning ? { reasoning } : {}),
+        ...(usage ? { usage } : {}),
+        ...(model.id ? { model_id: model.id } : {}),
+      };
     } catch (firstError) {
       if (input.signal?.aborted) throw firstError;
       const truncated = response.stopReason === 'length';
@@ -4975,24 +5107,32 @@ export class BuiltinAgentSessionEngine {
           messages: [
             {
               role: 'user',
-              content: `${input.prompt}\n\n---\n${retryInstruction}`,
+              content: buildUserContent(`${input.prompt}\n\n---\n${retryInstruction}`),
               timestamp: Date.now(),
             },
           ],
         },
-        { signal: input.signal, maxTokens: retryMaxTokens },
+        { ...baseStreamOptions, maxTokens: retryMaxTokens },
       );
       assertResponseOk(retryResponse);
       const retryRawText = contentText(retryResponse.content).trim();
       if (!retryRawText && retryResponse.errorMessage?.trim()) {
         throw Object.assign(new Error(retryResponse.errorMessage.trim()), { code: 'model_invocation_failed' });
       }
+      const retryReasoning = extractReasoning(retryResponse.content);
+      const retryUsage = extractUsage((retryResponse as { usage?: unknown }).usage);
       try {
         const parsed = parseGeneratedJsonObject(
           retryRawText,
-          retryResponse.stopReason === 'length' ? undefined : input.json_schema,
+          retryResponse.stopReason === 'length' ? undefined : jsonSchema,
         );
-        return { object: parsed, raw_text: retryRawText };
+        return {
+          object: parsed,
+          raw_text: retryRawText,
+          ...(retryReasoning ? { reasoning: retryReasoning } : {}),
+          ...(retryUsage ? { usage: retryUsage } : {}),
+          ...(model.id ? { model_id: model.id } : {}),
+        };
       } catch {
         if (retryResponse.stopReason === 'length' || truncated) {
           throw new Error('AI 生成内容过长被截断，未能输出完整 JSON，请重试。');

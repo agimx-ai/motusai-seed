@@ -6,6 +6,7 @@ import type { WorkbenchCanvasSelection } from './workbench-canvas-context';
 type WorkbenchCanvasCommentOverlayProps = {
   selections: readonly WorkbenchCanvasSelection[];
   activeSelectionId: string | null;
+  variant?: 'annotation' | 'reference';
   resolvedTheme: 'light' | 'dark';
   previewScale?: number;
   voiceShortcutLabel?: string;
@@ -21,6 +22,7 @@ type WorkbenchCanvasCommentOverlayProps = {
 export function WorkbenchCanvasCommentOverlay({
   selections,
   activeSelectionId,
+  variant = 'annotation',
   resolvedTheme,
   previewScale = 1,
   voiceShortcutLabel,
@@ -29,6 +31,10 @@ export function WorkbenchCanvasCommentOverlay({
   onRemoveSelection,
 }: WorkbenchCanvasCommentOverlayProps) {
   const { t } = useTranslation();
+  const isReference = variant === 'reference';
+  const indexedVisualSelections = selections
+    .map((item, idx) => ({ item, index: idx + 1 }))
+    .filter(({ item }) => item.mode !== 'entity');
   const containerRef = useRef<HTMLDivElement>(null);
   const voiceActiveRef = useRef(false);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
@@ -36,7 +42,8 @@ export function WorkbenchCanvasCommentOverlay({
     height: 800,
   });
 
-  const activeSelection = selections.find((item) => item.id && item.id === activeSelectionId) ?? null;
+  const activeSelection =
+    indexedVisualSelections.find(({ item }) => item.id && item.id === activeSelectionId)?.item ?? null;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -52,7 +59,7 @@ export function WorkbenchCanvasCommentOverlay({
     return () => observer.disconnect();
   }, []);
 
-  if (selections.length === 0) return null;
+  if (indexedVisualSelections.length === 0) return null;
 
   const safeScale = previewScale > 0.2 && Number.isFinite(previewScale) ? previewScale : 1;
   const inverseZoom = safeScale !== 1 ? 1 / safeScale : undefined;
@@ -80,9 +87,8 @@ export function WorkbenchCanvasCommentOverlay({
           className="pointer-events-auto absolute inset-0 z-0"
         />
       )}
-      {selections.map((item, idx) => {
+      {indexedVisualSelections.map(({ item, index }) => {
         if (!item.id || item.visible === false) return null;
-        const index = idx + 1;
         const isActive = item.id === activeSelectionId;
         const hasComment = Boolean(item.comment?.trim());
 
@@ -132,10 +138,15 @@ export function WorkbenchCanvasCommentOverlay({
                 title={
                   hasComment
                     ? `${item.label}：${item.comment}`
-                    : t('workbench.commentOverlay.clickToComment', {
-                        label: item.label,
-                        defaultValue: `${item.label} · 点击添加评论`,
-                      })
+                    : isReference
+                      ? t('workbench.commentOverlay.clickToAddNote', {
+                          label: item.label,
+                          defaultValue: `${item.label} · 点击补充说明`,
+                        })
+                      : t('workbench.commentOverlay.clickToComment', {
+                          label: item.label,
+                          defaultValue: `${item.label} · 点击添加评论`,
+                        })
                 }
                 className={`group relative grid h-7 w-7 cursor-pointer place-items-center rounded-full rounded-bl-[4px] border-2 border-white bg-[#2b92ff] text-[11px] font-semibold text-white shadow-[0_6px_18px_-3px_rgba(43,146,255,0.58)] transition-transform hover:scale-105 ${
                   isActive ? 'scale-110 ring-2 ring-[#2b92ff]/35' : ''
@@ -162,6 +173,7 @@ export function WorkbenchCanvasCommentOverlay({
                   index={index}
                   label={item.label}
                   comment={item.comment ?? ''}
+                  variant={variant}
                   resolvedTheme={resolvedTheme}
                   inverseZoom={inverseZoom}
                   voiceShortcutLabel={voiceShortcutLabel}

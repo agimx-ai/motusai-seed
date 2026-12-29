@@ -12,6 +12,7 @@ export type CanvasCommentPillProps = {
   index: number;
   label: string;
   comment: string;
+  variant?: 'annotation' | 'reference';
   resolvedTheme: 'light' | 'dark';
   inverseZoom?: number;
   voiceShortcutLabel?: string;
@@ -31,6 +32,7 @@ export function CanvasCommentPill({
   index,
   label,
   comment,
+  variant = 'annotation',
   resolvedTheme,
   inverseZoom,
   voiceShortcutLabel,
@@ -41,6 +43,7 @@ export function CanvasCommentPill({
   onVoiceActiveChange,
 }: CanvasCommentPillProps) {
   const { t } = useTranslation();
+  const isReference = variant === 'reference';
   const reducedMotion = useReducedMotion();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [draftComment, setDraftComment] = useState(comment);
@@ -171,11 +174,22 @@ export function CanvasCommentPill({
                 void handleSubmit();
               }
             }}
-            aria-label={t('workbench.commentOverlay.addCommentAria', {
-              label,
-              defaultValue: `为「${label}」添加评论`,
-            })}
-            placeholder={t('workbench.commentOverlay.placeholder', '添加评论或操作要求…')}
+            aria-label={
+              isReference
+                ? t('workbench.commentOverlay.addReferenceNoteAria', {
+                    label,
+                    defaultValue: `为引用「${label}」补充说明`,
+                  })
+                : t('workbench.commentOverlay.addCommentAria', {
+                    label,
+                    defaultValue: `为「${label}」添加评论`,
+                  })
+            }
+            placeholder={
+              isReference
+                ? t('workbench.commentOverlay.referencePlaceholder', '补充说明或提问要求…')
+                : t('workbench.commentOverlay.placeholder', '添加评论或操作要求…')
+            }
             className="my-auto max-h-32 min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[13px] leading-[21px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none dark:text-white dark:placeholder:text-white/45"
           />
 
@@ -223,10 +237,21 @@ export function CanvasCommentPill({
                 )}
               </button>
             </Tooltip>
-            <Tooltip content={t('workbench.commentOverlay.saveComment', '保存评论')} shortcut="Enter">
+            <Tooltip
+              content={
+                isReference
+                  ? t('workbench.commentOverlay.saveReferenceNote', '保存说明')
+                  : t('workbench.commentOverlay.saveComment', '保存评论')
+              }
+              shortcut="Enter"
+            >
               <button
                 type="submit"
-                aria-label={t('workbench.commentOverlay.saveComment', '保存评论')}
+                aria-label={
+                  isReference
+                    ? t('workbench.commentOverlay.saveReferenceNote', '保存说明')
+                    : t('workbench.commentOverlay.saveComment', '保存评论')
+                }
                 className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full transition-colors ${
                   trimmedDraft
                     ? 'bg-[#007aff] text-white shadow-[0_4px_12px_-2px_rgba(0,122,255,0.48)] hover:opacity-90 dark:bg-[#0a84ff]'

@@ -2208,4 +2208,285 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
     unmount();
     expect(workbenchVoiceCancel).toHaveBeenCalledWith('voice-1');
   });
+
+  it('bridges ui.copilot_quote and ui.copilot_clear_quotes RPCs and omits entity references from canvas sync-selections', async () => {
+    const onCopilotQuote = vi.fn().mockReturnValue({ ok: true, count: 2 });
+    const onCopilotClearQuotes = vi.fn();
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="quote-demo"
+        bundle={null}
+        resolvedTheme="light"
+        canvasSelections={[
+          {
+            id: 'sku:14010002',
+            mode: 'entity',
+            label: '阿芙11籽眼部精华油',
+            selector: '',
+            tagName: 'SKU',
+            textSnippet: '现货 45 件',
+            className: '',
+            rect: { x: 0, y: 0, width: 0, height: 0, viewportWidth: 0, viewportHeight: 0 },
+            htmlSnippet: '',
+            entityKind: 'SKU',
+            entitySummary: '现货 45 件',
+            visible: false,
+          },
+          {
+            id: 'sel-dom-1',
+            mode: 'element',
+            label: '销售趋势',
+            selector: '#trend',
+            tagName: 'section',
+            textSnippet: '销售趋势',
+            className: '',
+            rect: { x: 10, y: 20, width: 300, height: 180, viewportWidth: 1200, viewportHeight: 800 },
+            htmlSnippet: '<section id="trend"></section>',
+            visible: true,
+          },
+        ]}
+        onCopilotQuote={onCopilotQuote}
+        onCopilotClearQuotes={onCopilotClearQuotes}
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: { channel: 'seed-workbench:ready' },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      const syncCall = postMessage.mock.calls.find(
+        ([payload]) => (payload as { channel?: string })?.channel === 'seed-workbench:sync-selections',
+      );
+      expect(syncCall).toBeTruthy();
+      expect((syncCall?.[0] as { selections: Array<{ id: string }> }).selections).toEqual([
+        expect.objectContaining({ id: 'sel-dom-1', mode: 'element', selector: '#trend' }),
+      ]);
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-quote-1',
+            request: {
+              type: 'ui.copilot_quote',
+              references: [
+                {
+                  id: 'sku:14010002',
+                  kind: 'SKU',
+                  label: '阿芙11籽眼部精华油',
+                  summary: '现货 45 件',
+                  data: { stock: 45 },
+                },
+              ],
+              prompt: '核对库存',
+              open: true,
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(onCopilotQuote).toHaveBeenCalledWith({
+        appId: 'quote-demo',
+        references: [
+          {
+            id: 'sku:14010002',
+            kind: 'SKU',
+            label: '阿芙11籽眼部精华油',
+            summary: '现货 45 件',
+            data: { stock: 45 },
+          },
+        ],
+        prompt: '核对库存',
+        open: true,
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-quote-1',
+          ok: true,
+          result: { ok: true, count: 2 },
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-clear-1',
+            request: { type: 'ui.copilot_clear_quotes', ids: ['sku:14010002'] },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(onCopilotClearQuotes).toHaveBeenCalledWith({
+        appId: 'quote-demo',
+        ids: ['sku:14010002'],
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-clear-1',
+          ok: true,
+          result: { ok: true },
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+  });
+
+  it('forwards ai.models, ai.generateText, and ai.generateObject (with thinking and images) across the sandbox bridge', async () => {
+    const workbenchListModels = vi.fn().mockResolvedValue({
+      models: [{ id: 'm-vis', name: 'Vision Model', provider: 'seed', is_default: true, thinking_levels: ['off', 'high'] }],
+    });
+    const workbenchRunAI = vi
+      .fn()
+      .mockResolvedValueOnce({
+        object: { label: '发票' },
+        raw_text: '{"label":"发票"}',
+      })
+      .mockResolvedValueOnce({
+        text: '这是一张清晰的发票。',
+        raw_text: '这是一张清晰的发票。',
+        reasoning: '看到标题',
+      });
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue(undefined),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchListModels,
+        workbenchRunAI,
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="demo-app"
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-ai-models',
+            request: { type: 'ai.models', force: true },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-ai-vision',
+            request: {
+              type: 'ai.generateObject',
+              prompt: '识别单据类型',
+              model: 'm-vis',
+              thinking: 'high',
+              maxTokens: 1024,
+              jsonSchema: { type: 'object', properties: { label: { type: 'string' } } },
+              images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-ai-text',
+            request: {
+              type: 'ai.generateText',
+              prompt: '描述图片',
+              model: 'm-vis',
+              thinking: 'off',
+              images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchListModels).toHaveBeenCalledWith({ force: true });
+      expect(workbenchRunAI).toHaveBeenNthCalledWith(1, {
+        prompt: '识别单据类型',
+        model: 'm-vis',
+        thinking: 'high',
+        maxTokens: 1024,
+        jsonSchema: { type: 'object', properties: { label: { type: 'string' } } },
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+      });
+      expect(workbenchRunAI).toHaveBeenNthCalledWith(2, {
+        prompt: '描述图片',
+        model: 'm-vis',
+        thinking: 'off',
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-ai-text',
+          ok: true,
+          result: {
+            text: '这是一张清晰的发票。',
+            raw_text: '这是一张清晰的发票。',
+            reasoning: '看到标题',
+          },
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+  });
 });

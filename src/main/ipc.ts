@@ -567,13 +567,40 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.workbenchPageInspectResult(parsed);
   });
+  handle(ipcChannels.workbenchListModels, (_event, input) => {
+    const parsed = z
+      .object({
+        force: z.boolean().optional(),
+      })
+      .strict()
+      .optional()
+      .parse(input);
+    return runtime.workbenchListModels(parsed);
+  });
   handle(ipcChannels.workbenchRunAI, (_event, input) => {
     const parsed = z
       .object({
         prompt: z.string().trim().min(1).max(100_000),
         systemPrompt: z.string().max(50_000).optional(),
-        jsonSchema: z.record(z.string(), z.unknown()),
+        jsonSchema: z.record(z.string(), z.unknown()).optional(),
         model: z.string().min(1).max(200).optional(),
+        thinking: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
+        maxTokens: z.number().int().min(1).max(65_536).optional(),
+        images: z
+          .array(
+            z
+              .object({
+                mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+                data: z.string().min(1).max(14_000_000),
+              })
+              .strict(),
+          )
+          .max(10)
+          .refine(
+            (items) => items.reduce((sum, item) => sum + item.data.length, 0) <= 28_000_000,
+            '单次请求图片总大小超过 20 MB 上限。',
+          )
+          .optional(),
       })
       .strict()
       .parse(input);

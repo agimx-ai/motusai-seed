@@ -12,9 +12,11 @@ export type WorkbenchCanvasAnchor = {
   y: number;
 };
 
+export type WorkbenchCanvasSelectionMode = 'element' | 'region' | 'entity';
+
 export type WorkbenchCanvasSelection = {
   id?: string;
-  mode: 'element' | 'region';
+  mode: WorkbenchCanvasSelectionMode;
   label: string;
   selector: string;
   tagName: string;
@@ -27,7 +29,18 @@ export type WorkbenchCanvasSelection = {
   comment?: string;
   anchor?: WorkbenchCanvasAnchor;
   visible?: boolean;
+  /** Structured business category badge for SDK-bound `mode: 'entity'` references (e.g. "SKU", "订单"). */
+  entityKind?: string;
+  /** Short human-readable summary for SDK-bound `mode: 'entity'` references. */
+  entitySummary?: string;
+  /** Structured business payload forwarded to Copilot for `mode: 'entity'` references. */
+  entityData?: unknown;
+  /** Optional logical source/path for `mode: 'entity'` references. */
+  entitySource?: string;
 };
+
+/** Semantic alias for unified workbench references (DOM element/region selections + SDK business entities). */
+export type WorkbenchReferenceItem = WorkbenchCanvasSelection;
 
 export type WorkbenchAiCursorTarget = {
   id: string;
@@ -166,9 +179,46 @@ export function buildAdaptiveAiCursors(params: {
 
 const SELECTION_START_TAG = '[画布选区上下文]';
 const SELECTION_END_TAG = '[/画布选区上下文]';
+const REFERENCE_START_TAG = '[工作台引用上下文]';
+const REFERENCE_END_TAG = '[/工作台引用上下文]';
 
-function serializeSelectionItem(selection: WorkbenchCanvasSelection, index?: number) {
+export type WorkbenchSelectionEncodingProfile = 'builder' | 'copilot';
+
+function serializeSelectionItem(
+  selection: WorkbenchCanvasSelection,
+  index?: number,
+  profile: WorkbenchSelectionEncodingProfile = 'builder',
+) {
   const cleanComment = selection.comment?.trim();
+  if (selection.mode === 'entity') {
+    const cleanKind = selection.entityKind?.trim();
+    const cleanSummary = selection.entitySummary?.trim();
+    const cleanSource = selection.entitySource?.trim();
+    return {
+      ...(typeof index === 'number' ? { index } : {}),
+      mode: 'entity' as const,
+      ...(selection.id ? { id: selection.id } : {}),
+      ...(cleanKind ? { kind: cleanKind } : {}),
+      label: selection.label,
+      ...(cleanSummary ? { summary: cleanSummary } : {}),
+      ...(cleanComment ? { comment: cleanComment } : {}),
+      ...(cleanSource ? { source: cleanSource } : {}),
+      ...(selection.entityData !== undefined ? { data: selection.entityData } : {}),
+    };
+  }
+  if (profile === 'copilot') {
+    return {
+      ...(typeof index === 'number' ? { index } : {}),
+      mode: selection.mode,
+      label: selection.label,
+      tagName: selection.tagName,
+      ...(selection.selector ? { selector: selection.selector } : {}),
+      ...(cleanComment ? { comment: cleanComment } : {}),
+      ...(selection.nearbyHeading ? { nearbyHeading: selection.nearbyHeading } : {}),
+      ...(selection.textSnippet ? { text: selection.textSnippet } : {}),
+      ...(selection.childSummary?.length ? { elementsInRegion: selection.childSummary } : {}),
+    };
+  }
   return {
     ...(typeof index === 'number' ? { index } : {}),
     mode: selection.mode,
@@ -193,22 +243,27 @@ function serializeSelectionItem(selection: WorkbenchCanvasSelection, index?: num
 }
 
 /**
- * Encodes a user prompt together with one or multiple visual canvas selections (and optional
- * inline comments) into a deterministic structured header for the workbench agent while allowing
- * the chat UI to render numbered selection/comment pills instead of raw JSON.
+ * Encodes a user prompt together with one or multiple visual canvas selections or SDK business
+ * object references (and optional inline comments) into a deterministic structured header for
+ * the workbench agent while allowing the chat UI to render clean numbered reference chips.
  */
 export function encodePromptWithCanvasSelections(
   prompt: string,
   selections: readonly WorkbenchCanvasSelection[] | null | undefined,
+  profile: WorkbenchSelectionEncodingProfile = 'builder',
 ): string {
   const cleanPrompt = prompt.trim();
   if (!selections || selections.length === 0) return cleanPrompt;
-  if (selections.length === 1 && !selections[0]!.comment?.trim()) {
-    const payload = serializeSelectionItem(selections[0]!);
-    return `${SELECTION_START_TAG}\n${JSON.stringify(payload)}\n${SELECTION_END_TAG}${cleanPrompt ? `\n\n${cleanPrompt}` : ''}`;
+  const useReferenceTag = profile === 'copilot' || selections.some((item) => item.mode === 'entity');
+  const startTag = useReferenceTag ? REFERENCE_START_TAG : SELECTION_START_TAG;
+  const endTag = useReferenceTag ? REFERENCE_END_TAG : SELECTION_END_TAG;
+
+  if (!useReferenceTag && selections.length === 1 && !selections[0]!.comment?.trim()) {
+    const payload = serializeSelectionItem(selections[0]!, undefined, profile);
+    return `${startTag}\n${JSON.stringify(payload)}\n${endTag}${cleanPrompt ? `\n\n${cleanPrompt}` : ''}`;
   }
-  const items = selections.map((selection, idx) => serializeSelectionItem(selection, idx + 1));
-  return `${SELECTION_START_TAG}\n${JSON.stringify({ items })}\n${SELECTION_END_TAG}${cleanPrompt ? `\n\n${cleanPrompt}` : ''}`;
+  const items = selections.map((selection, idx) => serializeSelectionItem(selection, idx + 1, profile));
+  return `${startTag}\n${JSON.stringify({ items })}\n${endTag}${cleanPrompt ? `\n\n${cleanPrompt}` : ''}`;
 }
 
 /**
@@ -217,52 +272,69 @@ export function encodePromptWithCanvasSelections(
 export function encodePromptWithCanvasSelection(
   prompt: string,
   selection: WorkbenchCanvasSelection | null | undefined,
+  profile: WorkbenchSelectionEncodingProfile = 'builder',
 ): string {
-  return encodePromptWithCanvasSelections(prompt, selection ? [selection] : []);
+  return encodePromptWithCanvasSelections(prompt, selection ? [selection] : [], profile);
 }
 
 export type ParsedCanvasSelectionItem = {
   index: number;
   label: string;
   comment?: string;
-  mode: 'element' | 'region';
+  summary?: string;
+  kind?: string;
+  mode: WorkbenchCanvasSelectionMode;
   tagName?: string;
 };
 
 export type ParsedCanvasPrompt = {
   text: string;
   selectionLabel?: string;
-  selectionMode?: 'element' | 'region';
+  selectionMode?: WorkbenchCanvasSelectionMode;
   selectionTagName?: string;
   selectionItems?: ParsedCanvasSelectionItem[];
 };
 
+function parseSelectionMode(raw: unknown): WorkbenchCanvasSelectionMode {
+  if (raw === 'entity') return 'entity';
+  if (raw === 'region') return 'region';
+  return 'element';
+}
+
 /**
- * Extracts any encoded single or multi-selection canvas context header from a persisted or live
- * user message so chat bubbles display numbered badge chips + clean user prose.
+ * Extracts any encoded single or multi-selection canvas/reference context header from a persisted
+ * or live user message so chat bubbles display clean badge chips + natural user prose.
  */
 export function parsePromptCanvasSelection(rawText: string): ParsedCanvasPrompt {
-  if (!rawText.includes(SELECTION_START_TAG)) {
+  const hasReferenceTag = rawText.includes(REFERENCE_START_TAG);
+  const hasSelectionTag = rawText.includes(SELECTION_START_TAG);
+  if (!hasReferenceTag && !hasSelectionTag) {
     return { text: rawText };
   }
-  const startIdx = rawText.indexOf(SELECTION_START_TAG);
-  const endIdx = rawText.indexOf(SELECTION_END_TAG, startIdx + SELECTION_START_TAG.length);
+  const startTag = hasReferenceTag ? REFERENCE_START_TAG : SELECTION_START_TAG;
+  const endTag = hasReferenceTag ? REFERENCE_END_TAG : SELECTION_END_TAG;
+  const startIdx = rawText.indexOf(startTag);
+  const endIdx = rawText.indexOf(endTag, startIdx + startTag.length);
   if (startIdx === -1 || endIdx === -1) {
     return { text: rawText };
   }
-  const jsonSlice = rawText.slice(startIdx + SELECTION_START_TAG.length, endIdx).trim();
-  const remaining = `${rawText.slice(0, startIdx)}${rawText.slice(endIdx + SELECTION_END_TAG.length)}`.trim();
+  const jsonSlice = rawText.slice(startIdx + startTag.length, endIdx).trim();
+  const remaining = `${rawText.slice(0, startIdx)}${rawText.slice(endIdx + endTag.length)}`.trim();
 
   try {
     const parsed = JSON.parse(jsonSlice) as {
       label?: unknown;
       comment?: unknown;
+      summary?: unknown;
+      kind?: unknown;
       mode?: unknown;
       tagName?: unknown;
       items?: Array<{
         index?: unknown;
         label?: unknown;
         comment?: unknown;
+        summary?: unknown;
+        kind?: unknown;
         mode?: unknown;
         tagName?: unknown;
       }>;
@@ -274,11 +346,15 @@ export function parsePromptCanvasSelection(rawText: string): ParsedCanvasPrompt 
           const label = typeof item?.label === 'string' && item.label.trim() ? item.label.trim() : '';
           if (!label) return null;
           const comment = typeof item.comment === 'string' && item.comment.trim() ? item.comment.trim() : undefined;
+          const summary = typeof item.summary === 'string' && item.summary.trim() ? item.summary.trim() : undefined;
+          const kind = typeof item.kind === 'string' && item.kind.trim() ? item.kind.trim() : undefined;
           return {
             index: typeof item.index === 'number' && Number.isFinite(item.index) ? item.index : idx + 1,
             label,
             ...(comment ? { comment } : {}),
-            mode: item.mode === 'region' ? 'region' : 'element',
+            ...(summary ? { summary } : {}),
+            ...(kind ? { kind } : {}),
+            mode: parseSelectionMode(item.mode),
             ...(typeof item.tagName === 'string' ? { tagName: item.tagName } : {}),
           } satisfies ParsedCanvasSelectionItem;
         })
@@ -295,7 +371,9 @@ export function parsePromptCanvasSelection(rawText: string): ParsedCanvasPrompt 
 
     const label = typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.trim() : undefined;
     const comment = typeof parsed.comment === 'string' && parsed.comment.trim() ? parsed.comment.trim() : undefined;
-    const mode: 'element' | 'region' = parsed.mode === 'region' ? 'region' : 'element';
+    const summary = typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : undefined;
+    const kind = typeof parsed.kind === 'string' && parsed.kind.trim() ? parsed.kind.trim() : undefined;
+    const mode = parseSelectionMode(parsed.mode);
     const tagName = typeof parsed.tagName === 'string' ? parsed.tagName : undefined;
     return {
       text: remaining,
@@ -309,6 +387,8 @@ export function parsePromptCanvasSelection(rawText: string): ParsedCanvasPrompt 
                 index: 1,
                 label,
                 ...(comment ? { comment } : {}),
+                ...(summary ? { summary } : {}),
+                ...(kind ? { kind } : {}),
                 mode,
                 ...(tagName ? { tagName } : {}),
               },

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import i18next from 'i18next';
 import { I18nextProvider } from 'react-i18next';
@@ -123,5 +125,17 @@ describe('WindowChrome', () => {
     expect(api.toggleMaximize).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(api.close).toHaveBeenCalledOnce();
+  });
+
+  it('keeps Windows titlebar below z-50 modal overlays and disables drag hit-testing on dialogs', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/styles.css'), 'utf8');
+    const chromeMatch = css.match(/\.seed-window-chrome\s*\{[^}]*z-index:\s*(\d+);/s);
+    expect(chromeMatch).not.toBeNull();
+    const zIndex = Number(chromeMatch?.[1]);
+    expect(zIndex).toBeGreaterThan(45);
+    expect(zIndex).toBeLessThan(50);
+    expect(css).toMatch(
+      /:root\[data-platform='win32'\]\s+\.seed-dialog-overlay,\s*:root\[data-platform='win32'\]\s+\.seed-dialog-content\s*\{[^}]*-webkit-app-region:\s*no-drag;/s,
+    );
   });
 });

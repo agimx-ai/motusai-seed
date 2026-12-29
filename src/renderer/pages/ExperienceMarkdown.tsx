@@ -31,9 +31,17 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
   }, []);
   const theme = isTheme(article.theme) ? article.theme : defaultMarkdownTheme;
   const plugins = useMemo(() => {
-    const images = new Map(article.images.map(({ id, url }) => ['experience-image:' + id, url]));
+    const images = new Map<string, string>();
+    const videos = new Map<string, string>();
+    for (const { id, url, mime_type } of article.images) {
+      if (mime_type?.startsWith('video/')) {
+        videos.set('experience-video:' + id, url);
+      } else {
+        images.set('experience-image:' + id, url);
+      }
+    }
     return markdownPlugins({
-      ...restrictedMarkdownMedia(images),
+      ...restrictedMarkdownMedia(images, videos),
       viewerEffect: ({ markdownBody }) => {
         const tableScrollers = Array.from(markdownBody.querySelectorAll('table'), (table) => {
           const scroller = table.ownerDocument.createElement('div');
@@ -118,6 +126,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
             :where(.markdown-body, .markdown-body *) { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; }
             :where(.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6) { font: inherit; scroll-margin-top: 1.5rem; }
             :where(.markdown-body img) { display: block; max-width: 100%; height: auto; }
+            :where(.markdown-body video) { display: block; max-width: 100%; max-height: 65vh; border-radius: 10px; background: #000; margin-block: 0.75rem; }
             .markdown-body img[role="button"] { cursor: zoom-in; }
             .markdown-body img[role="button"]:focus-visible { outline: 2px solid var(--color-info, Highlight); outline-offset: 3px; }
             :where(.markdown-body ol) { list-style: decimal; padding-inline-start: 1.75rem; }

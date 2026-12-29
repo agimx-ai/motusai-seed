@@ -309,6 +309,7 @@ export const experienceTipArticleSchema = experienceTipSummarySchema.extend({
   images: z.array(z.object({
     id: z.uuid(),
     url: z.url({ protocol: /^https?$/ }),
+    mime_type: z.string().optional(),
   })),
 });
 

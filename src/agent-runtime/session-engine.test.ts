@@ -2749,13 +2749,125 @@ describe('builtin agent session-engine multimodal behavior', () => {
       getModelRuntime: vi.fn(async () => ({ completeSimple: retryComplete })),
       resolveModelSelection: vi.fn(() => ({ model: { id: 'test-model', maxTokens: 16384 }, profileId: 'p1' })),
     });
-    await expect(retryEngine.generateWorkbenchObject({ prompt: '总结', json_schema: schema })).resolves.toEqual({
+    await expect(retryEngine.generateWorkbenchObject({ prompt: '总结', json_schema: schema })).resolves.toMatchObject({
       object: { title: '完整总结' },
       raw_text: '{"title":"完整总结"}',
+      model_id: 'test-model',
     });
     expect(retryComplete).toHaveBeenCalledTimes(2);
     expect(retryComplete.mock.calls[0][2]).toMatchObject({ maxTokens: 8192 });
     expect(retryComplete.mock.calls[1][2]).toMatchObject({ maxTokens: 16384 });
+  });
+
+  it('passes multimodal image blocks on initial and retry calls and rejects non-vision models in generateWorkbenchObject', async () => {
+    const schema = {
+      type: 'object',
+      properties: { caption: { type: 'string' } },
+    };
+
+    const textOnlyComplete = vi.fn();
+    const textOnlyEngine = Object.assign(Object.create(BuiltinAgentSessionEngine.prototype), {
+      getModelRuntime: vi.fn(async () => ({ completeSimple: textOnlyComplete })),
+      resolveModelSelection: vi.fn(() => ({
+        model: { id: 'text-only-model', name: 'Text Only', maxTokens: 4096, input: ['text'] },
+        profileId: 'p-text',
+      })),
+    });
+
+    await expect(
+      textOnlyEngine.generateWorkbenchObject({
+        prompt: '描述这张图',
+        json_schema: schema,
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+      }),
+    ).rejects.toMatchObject({
+      code: 'model_image_input_unsupported',
+    });
+    expect(textOnlyComplete).not.toHaveBeenCalled();
+
+    const visionComplete = vi
+      .fn()
+      .mockResolvedValueOnce({
+        content: [{ type: 'text', text: '{"caption":"未闭合' }],
+        stopReason: 'length',
+      })
+      .mockResolvedValueOnce({
+        content: [{ type: 'text', text: '{"caption":"一只橘猫"}' }],
+        stopReason: 'stop',
+      });
+    const visionEngine = Object.assign(Object.create(BuiltinAgentSessionEngine.prototype), {
+      getModelRuntime: vi.fn(async () => ({ completeSimple: visionComplete })),
+      resolveModelSelection: vi.fn(() => ({
+        model: { id: 'deepseek-v4.1', name: 'DeepSeek-V4.1', maxTokens: 8192, input: ['text', 'image'] },
+        profileId: 'p-vision',
+      })),
+    });
+
+    await expect(
+      visionEngine.generateWorkbenchObject({
+        prompt: '描述这张图',
+        json_schema: schema,
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+      }),
+    ).resolves.toMatchObject({
+      object: { caption: '一只橘猫' },
+      raw_text: '{"caption":"一只橘猫"}',
+      model_id: 'deepseek-v4.1',
+    });
+
+    expect(visionComplete).toHaveBeenCalledTimes(2);
+    expect(visionComplete.mock.calls[0][1].messages[0].content).toEqual([
+      { type: 'text', text: '描述这张图' },
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+    ]);
+    expect(visionComplete.mock.calls[1][1].messages[0].content).toEqual([
+      { type: 'text', text: expect.stringContaining('描述这张图') },
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+    ]);
+
+    // Free-text mode (json_schema omitted) + thinking level forwarding + reasoning/usage output
+    const textComplete = vi.fn().mockResolvedValueOnce({
+      content: [
+        { type: 'thinking', thinking: '先观察图片中的猫。' },
+        { type: 'text', text: '图里是一只正在打盹的橘猫。' },
+      ],
+      stopReason: 'stop',
+      usage: { input: 100, cacheRead: 20, output: 18, totalTokens: 138 },
+    });
+    const textEngine = Object.assign(Object.create(BuiltinAgentSessionEngine.prototype), {
+      getModelRuntime: vi.fn(async () => ({ completeSimple: textComplete })),
+      resolveModelSelection: vi.fn(() => ({
+        model: {
+          id: 'deepseek-v4.1',
+          name: 'DeepSeek-V4.1',
+          maxTokens: 8192,
+          reasoning: true,
+          input: ['text', 'image'],
+        },
+        profileId: 'p-vision',
+      })),
+    });
+
+    await expect(
+      textEngine.generateWorkbenchObject({
+        prompt: '描述这张图',
+        thinking: 'high',
+        max_tokens: 1024,
+        images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+      }),
+    ).resolves.toEqual({
+      text: '图里是一只正在打盹的橘猫。',
+      raw_text: '图里是一只正在打盹的橘猫。',
+      reasoning: '先观察图片中的猫。',
+      usage: { prompt_tokens: 120, completion_tokens: 18, total_tokens: 138 },
+      model_id: 'deepseek-v4.1',
+      finish_reason: 'stop',
+    });
+    expect(textComplete).toHaveBeenCalledTimes(1);
+    expect(textComplete.mock.calls[0][2]).toMatchObject({
+      maxTokens: 1024,
+      reasoning: 'high',
+    });
   });
 
   it('omits tombstoned assistant error entries removed via context_edit (replacement: null) from getSession', async () => {

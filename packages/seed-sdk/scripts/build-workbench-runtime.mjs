@@ -140,6 +140,9 @@ const SHARED_ENTRIES = [
       'useWorkbenchCopilot',
       'useWorkbenchAction',
       'useWorkbenchContext',
+      'quoteToCopilot',
+      'clearCopilotQuotes',
+      'openWorkbenchCopilot',
       'onLocaleChange',
       'getLocale',
       'toast',
@@ -164,7 +167,18 @@ const SHARED_ENTRIES = [
       'i18next',
       '@workbench/sdk',
     ],
-    requiredExports: ['WorkbenchPage', 'Button', 'Card', 'DataTable', 'BarChart', 'Dialog', 'Section', 'AssetPreview'],
+    requiredExports: [
+      'WorkbenchPage',
+      'Button',
+      'Card',
+      'DataTable',
+      'BarChart',
+      'Dialog',
+      'Section',
+      'AssetPreview',
+      'CopilotQuoteButton',
+      'ModelPicker',
+    ],
   },
 ];
 
@@ -208,6 +222,10 @@ const BASE_CSS = `:root {
   --input: oklch(0.922 0 0);
   --ring: transparent;
   --color-focus-ring: transparent;
+  --radius-control: 10px;
+  --text-input-height: 36px;
+  --text-input-font-size: 13px;
+  --text-input-padding-x: 12px;
   --scrollbar-idle: rgba(15, 23, 42, 0.18);
   --scrollbar: rgba(15, 23, 42, 0.26);
   --scrollbar-hover: rgba(15, 23, 42, 0.42);
@@ -400,14 +418,30 @@ async function main() {
 
   const uiSources = [
     await readFile(join(packageRoot, 'src', 'workbench', 'ui.tsx'), 'utf8'),
+    await readFile(join(packageRoot, 'src', 'react', 'components', 'ModelPicker.tsx'), 'utf8'),
+    await readFile(join(packageRoot, 'src', 'react', 'components', 'agent-model-picker.tsx'), 'utf8'),
+    await readFile(join(packageRoot, 'src', 'react', 'components', 'DiscreteSlider.tsx'), 'utf8'),
+    await readFile(join(packageRoot, 'src', 'react', 'components', 'ThemedIcon.tsx'), 'utf8'),
     ...(await readAllTsSources(join(packageRoot, 'src', 'workbench', 'preview'))),
     ...(await readAllTsSources(join(packageRoot, 'src', 'react', 'primitives'))),
     ...(await readAllTsSources(join(packageRoot, 'src', 'react', 'patterns'))),
   ].join('\n');
 
+  const sdkComponentsCss = await readFile(join(packageRoot, 'src', 'components.css'), 'utf8');
+
   const tw = await compileTailwind(
     `@import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+@custom-variant seed-sdk-reduced-motion {
+  &:where(:root[data-reduced-motion='true'] *) {
+    @slot;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:where(:root:not([data-reduced-motion]) *) {
+      @slot;
+    }
+  }
+}
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -433,7 +467,8 @@ async function main() {
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-}`,
+}
+${sdkComponentsCss}`,
     {
       base: packageRoot,
       onDependency: () => undefined,
