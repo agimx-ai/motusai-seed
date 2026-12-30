@@ -404,7 +404,7 @@ export function AppHeader({
         </Tooltip>
       ) : (
         <>
-          <Tooltip side="bottom" content={t('workbench.header.templatesTooltip', '从官方、企业团队或个人模板快速创建工作台')}>
+          <Tooltip side="bottom" content={t('workbench.header.templatesTooltip', '浏览模板，快速创建工作台')}>
             <Button
               type="button"
               variant="ghost"
