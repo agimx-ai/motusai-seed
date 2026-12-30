@@ -59,6 +59,27 @@ it('opens approved Markdown images from the shadow root and restores focus on cl
 });
 
 it('renders approved experience videos as controlled video elements and strips unapproved videos', async () => {
+  for (const prop of ['textTracks', 'audioTracks', 'videoRenditions', 'remote'] as const) {
+    const sample = document.createElement('video') as unknown as Record<string, { addEventListener?: unknown } | undefined>;
+    const existing = sample[prop];
+    if (existing && typeof existing.addEventListener !== 'function') {
+      const cache = new WeakMap<object, EventTarget & { length: number }>();
+      Object.defineProperty(HTMLMediaElement.prototype, prop, {
+        configurable: true,
+        get() {
+          let list = cache.get(this);
+          if (!list) {
+            list = Object.assign(new EventTarget(), {
+              length: 0,
+              [Symbol.iterator]: function* () {},
+            });
+            cache.set(this, list);
+          }
+          return list;
+        },
+      });
+    }
+  }
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
@@ -91,11 +112,18 @@ it('renders approved experience videos as controlled video elements and strips u
     expect(candidate).toBeTruthy();
     return candidate!;
   });
+  expect(root?.querySelectorAll('[data-slot="media-player"]')).toHaveLength(1);
   expect(root?.querySelectorAll('video')).toHaveLength(1);
   expect(video.getAttribute('src')).toBe(videoSrc);
-  expect(video.hasAttribute('controls')).toBe(true);
+  expect(video.hasAttribute('controls')).toBe(false);
   expect(video.getAttribute('preload')).toBe('metadata');
   expect(video.getAttribute('aria-label')).toBe('Demo clip');
+  expect(root?.querySelector('[data-slot="media-player-play"]')).toBeTruthy();
+  expect(root?.querySelector('[data-slot="media-player-seek-backward"]')).toBeTruthy();
+  expect(root?.querySelector('[data-slot="media-player-seek-forward"]')).toBeTruthy();
+  expect(root?.querySelector('[data-slot="media-player-seek"]')).toBeTruthy();
+  expect(root?.querySelector('[data-slot="media-player-playback-speed"]')).toBeTruthy();
+  expect(root?.querySelector('[data-slot="media-player-fullscreen"]')).toBeTruthy();
   expect(root?.querySelectorAll('img')).toHaveLength(0);
   fireEvent.click(video);
   expect(screen.queryByRole('dialog')).toBeNull();

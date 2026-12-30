@@ -427,6 +427,7 @@ export default class GreetingService extends PluginService {
 | `StatusBadge` | `children`、`tone`、可选 `onClick` | 状态胶囊 |
 | `Dialog` | `open`、`title`、`closeLabel`、`onClose`、`children`、`busy` | 带焦点管理的对话框 |
 | `ImagePreview` | `src`、`alt` 或 `images`、`initialIndex?`，以及 `title`、`labels: { close, loadFailed, previous?, next? }`、`onClose`、`download?: { label, onClick }` | 条件挂载的全屏图片预览，支持按顺序切换图片，关闭后将焦点交还给触发元素。 |
+| `MediaPlayer` | `MediaPlayerVideo`（支持 `lazy` / `lazyRootMargin` 视口懒加载） / `MediaPlayerAudio`、`MediaPlayerLoading`、`MediaPlayerError`、`MediaPlayerVolumeIndicator`、`MediaPlayerControlsOverlay`、`MediaPlayerControls`、`MediaPlayerPlay`、`MediaPlayerSeekBackward`、`MediaPlayerSeekForward`、`MediaPlayerSeek`、`MediaPlayerTime`、`MediaPlayerVolume`、`MediaPlayerPlaybackSpeed`、`MediaPlayerLoop`、`MediaPlayerPiP`、`MediaPlayerFullscreen`、`mediaPlayerStyles` | 基于 `media-chrome/react/media-store` 无头状态机与 Dice UI 命名规范的统一音视频播放器，兼容 Shadow DOM、视口懒加载、全屏、画中画、倍速菜单与键盘快捷键。 |
 | `Flow` / `FlowStep` | `children`；步骤还需 `icon`、`title`，可选 `muted` | 步骤布局 |
 | `MarkdownContent` | `children: string`、`streaming`、`renderImage?: (image: MarkdownImage) => ReactNode`、`imageProtocols?: readonly string[]`、`renderLink?: (link: MarkdownLink) => ReactNode`、`linkProtocols?: readonly string[]` | 静态和流式 Markdown。长表格滚动时保留表头。资源解析由调用方提供；图片与链接的额外协议独立生效，只传给对应回调。未提供链接回调或回调返回空值时链接保持不可点击。 |
 | `Collection` / `CollectionCard` | `children`；卡片使用 `icon`、`title`、`description`、`onOpen`、`actions` | 集合与可打开的卡片 |

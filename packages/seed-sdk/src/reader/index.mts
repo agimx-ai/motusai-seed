@@ -37,7 +37,7 @@ const embeddedDarkStyles = `
     background-color: var(--background, var(--color-background, Canvas));
   }
   @layer reader-surface {
-    :where(.markdown-body, .markdown-body *:not(.hljs, .hljs *)) {
+    :where(.markdown-body, .markdown-body *:not(.hljs, .hljs *, .seed-media-player, .seed-media-player *)) {
       color: inherit !important;
       -webkit-text-fill-color: currentColor !important;
       background-color: transparent !important;
@@ -46,8 +46,8 @@ const embeddedDarkStyles = `
       box-shadow: none !important;
       text-shadow: none !important;
     }
-    :where(.markdown-body, .markdown-body *)::before,
-    :where(.markdown-body, .markdown-body *)::after {
+    :where(.markdown-body, .markdown-body *:not(.seed-media-player, .seed-media-player *))::before,
+    :where(.markdown-body, .markdown-body *:not(.seed-media-player, .seed-media-player *))::after {
       color: inherit !important;
       background-color: transparent !important;
       background-image: none !important;
@@ -138,7 +138,7 @@ export function restrictedMarkdownMedia(
             node.properties = {
               src,
               controls: true,
-              preload: 'metadata',
+              preload: 'none',
               playsInline: true,
               ...(alt ? { ariaLabel: alt } : {}),
             };

@@ -494,7 +494,14 @@ function bootPrimaryInstance() {
         },
       })
     })
-    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+      callback(
+        permission === 'fullscreen'
+          && mainWindow !== null
+          && !mainWindow.isDestroyed()
+          && webContents === mainWindow.webContents,
+      )
+    })
     createApplicationMenu()
     mainWindow = createWindow()
     createTray()

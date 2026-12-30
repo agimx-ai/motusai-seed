@@ -1,5 +1,24 @@
 import { useEffect, useState } from 'react';
 import { FileAudio2, FileVideo2 } from 'lucide-react';
+import {
+  MediaPlayer,
+  MediaPlayerAudio,
+  MediaPlayerControls,
+  MediaPlayerControlsOverlay,
+  MediaPlayerError,
+  MediaPlayerFullscreen,
+  MediaPlayerLoading,
+  MediaPlayerPiP,
+  MediaPlayerPlay,
+  MediaPlayerPlaybackSpeed,
+  MediaPlayerSeek,
+  MediaPlayerSeekBackward,
+  MediaPlayerSeekForward,
+  MediaPlayerTime,
+  MediaPlayerVideo,
+  MediaPlayerVolume,
+  MediaPlayerVolumeIndicator,
+} from '../../react/components/MediaPlayer.js';
 import { formatFileSize } from './detect.js';
 
 export type MediaViewerProps = {
@@ -31,14 +50,38 @@ export function MediaViewer({ kind, data, mimeType, filename, size, allowDownloa
       onContextMenu={allowDownload ? undefined : (e) => e.preventDefault()}
     >
       {kind === 'video' ? (
-        <div className="flex max-h-full max-w-4xl items-center justify-center overflow-hidden rounded-xl border border-border bg-black shadow-lg">
+        <div className="flex max-w-4xl justify-center">
           {objectUrl && (
-            <video
-              src={objectUrl}
-              controls
-              controlsList={allowDownload ? undefined : 'nodownload'}
-              className="max-h-[calc(90vh-140px)] max-w-full"
-            />
+            <MediaPlayer>
+              <MediaPlayerVideo
+                src={objectUrl}
+                aria-label={filename}
+                controlsList={allowDownload ? undefined : 'nodownload'}
+                className="max-h-[calc(90vh-140px)]"
+              />
+              <MediaPlayerLoading />
+              <MediaPlayerError />
+              <MediaPlayerVolumeIndicator />
+              <MediaPlayerControlsOverlay />
+              <MediaPlayerControls>
+                <MediaPlayerSeek />
+                <div className="seed-media-player-controls-row">
+                  <div className="seed-media-player-controls-group">
+                    <MediaPlayerPlay />
+                    <MediaPlayerSeekBackward />
+                    <MediaPlayerSeekForward />
+                    <MediaPlayerVolume />
+                    <MediaPlayerTime />
+                  </div>
+                  <div className="seed-media-player-spacer" />
+                  <div className="seed-media-player-controls-group">
+                    <MediaPlayerPlaybackSpeed />
+                    <MediaPlayerPiP />
+                    <MediaPlayerFullscreen />
+                  </div>
+                </div>
+              </MediaPlayerControls>
+            </MediaPlayer>
           )}
         </div>
       ) : (
@@ -55,12 +98,27 @@ export function MediaViewer({ kind, data, mimeType, filename, size, allowDownloa
             </div>
           </div>
           {objectUrl ? (
-            <audio
-              src={objectUrl}
-              controls
-              controlsList={allowDownload ? undefined : 'nodownload'}
-              className="w-full"
-            />
+            <MediaPlayer className="w-full">
+              <MediaPlayerAudio
+                src={objectUrl}
+                aria-label={filename}
+                controlsList={allowDownload ? undefined : 'nodownload'}
+              />
+              <MediaPlayerError />
+              <MediaPlayerControls>
+                <MediaPlayerSeek withTime />
+                <div className="seed-media-player-controls-row">
+                  <div className="seed-media-player-controls-group">
+                    <MediaPlayerPlay />
+                    <MediaPlayerVolume expandable={false} />
+                  </div>
+                  <div className="seed-media-player-spacer" />
+                  <div className="seed-media-player-controls-group">
+                    <MediaPlayerPlaybackSpeed />
+                  </div>
+                </div>
+              </MediaPlayerControls>
+            </MediaPlayer>
           ) : (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <FileVideo2 className="h-4 w-4" />

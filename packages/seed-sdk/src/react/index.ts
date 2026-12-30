@@ -148,6 +148,29 @@ export {
   type BuildAgentPickerModelsOptions,
 } from './components/agent-model-picker';
 export { AsyncCombobox, type AsyncComboboxOption, type AsyncComboboxProps } from './components/AsyncCombobox';
+export {
+  MediaPlayer,
+  MediaPlayerAudio,
+  MediaPlayerControls,
+  MediaPlayerControlsOverlay,
+  MediaPlayerError,
+  MediaPlayerFullscreen,
+  MediaPlayerLoading,
+  MediaPlayerLoop,
+  MediaPlayerPiP,
+  MediaPlayerPlay,
+  MediaPlayerPlaybackSpeed,
+  MediaPlayerSeek,
+  MediaPlayerSeekBackward,
+  MediaPlayerSeekForward,
+  MediaPlayerTime,
+  MediaPlayerVideo,
+  MediaPlayerVolume,
+  MediaPlayerVolumeIndicator,
+  type MediaPlayerLabels,
+  type MediaPlayerProps,
+} from './components/MediaPlayer';
+export { mediaPlayerStyles } from './components/media-player-styles';
 export { DiscreteSlider } from './components/DiscreteSlider';
 export { ThemedIcon, isCurrentColorIcon } from './components/ThemedIcon';
 export { cx } from './utils';

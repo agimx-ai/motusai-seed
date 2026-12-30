@@ -179,6 +179,7 @@
     "i18next": "^26.4.0",
     "isomorphic-git": "^1.32.0",
     "jszip": "^3.10.1",
+    "media-chrome": "^4.19.5",
     "motion": "^12.43.0",
     "pdfjs-dist": "4.10.38",
     "sonner": "^2.0.8",

@@ -1,7 +1,28 @@
 import { useCallback, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ImagePreview, type ImagePreviewImage } from '@motus-ai/seed-sdk/react';
+import {
+  ImagePreview,
+  MediaPlayer,
+  MediaPlayerControls,
+  MediaPlayerControlsOverlay,
+  MediaPlayerError,
+  MediaPlayerFullscreen,
+  MediaPlayerLoading,
+  MediaPlayerPiP,
+  MediaPlayerPlay,
+  MediaPlayerPlaybackSpeed,
+  MediaPlayerSeek,
+  MediaPlayerSeekBackward,
+  MediaPlayerSeekForward,
+  MediaPlayerTime,
+  MediaPlayerVideo,
+  MediaPlayerVolume,
+  MediaPlayerVolumeIndicator,
+  mediaPlayerStyles,
+  type ImagePreviewImage,
+  type MediaPlayerLabels,
+} from '@motus-ai/seed-sdk/react';
 import {
   MarkdownRenderer,
   defaultMarkdownTheme,
@@ -16,6 +37,13 @@ import type { ExperienceTocItem } from '../components/ExperienceArticleToc';
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 const wordsPerMinute = 200;
 
+interface VideoSlot {
+  key: string;
+  container: HTMLElement;
+  src: string;
+  label?: string;
+}
+
 export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageError, onHeadingsChange }: {
   article: ExperienceTipArticle;
   dark: boolean;
@@ -25,10 +53,32 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
 }) {
   const { t } = useTranslation();
   const [root, setRoot] = useState<ShadowRoot>();
+  const [videoSlots, setVideoSlots] = useState<VideoSlot[]>([]);
   const [preview, setPreview] = useState<{ articleId: string; slides: ImagePreviewImage[]; index: number }>();
   const attachRoot = useCallback((host: HTMLDivElement | null) => {
     if (host) setRoot(host.shadowRoot ?? host.attachShadow({ mode: 'open' }));
   }, []);
+  const mediaLabels = useMemo<MediaPlayerLabels>(
+    () => ({
+      play: t('experienceTips.mediaPlayer.play'),
+      pause: t('experienceTips.mediaPlayer.pause'),
+      replay: t('experienceTips.mediaPlayer.replay'),
+      mute: t('experienceTips.mediaPlayer.mute'),
+      unmute: t('experienceTips.mediaPlayer.unmute'),
+      volume: t('experienceTips.mediaPlayer.volume'),
+      seek: t('experienceTips.mediaPlayer.seek'),
+      seekBackward: t('experienceTips.mediaPlayer.seekBackward'),
+      seekForward: t('experienceTips.mediaPlayer.seekForward'),
+      playbackSpeed: t('experienceTips.mediaPlayer.playbackSpeed'),
+      pip: t('experienceTips.mediaPlayer.pip'),
+      enterFullscreen: t('experienceTips.mediaPlayer.enterFullscreen'),
+      exitFullscreen: t('experienceTips.mediaPlayer.exitFullscreen'),
+      loop: t('experienceTips.mediaPlayer.loop'),
+      loadFailed: t('experienceTips.mediaPlayer.loadFailed'),
+      retry: t('experienceTips.mediaPlayer.retry'),
+    }),
+    [t],
+  );
   const theme = isTheme(article.theme) ? article.theme : defaultMarkdownTheme;
   const plugins = useMemo(() => {
     const images = new Map<string, string>();
@@ -50,6 +100,27 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
           scroller.append(table);
           return scroller;
         });
+
+        const approvedVideoUrls = new Set(videos.values());
+        const replacedVideos: Array<{ container: HTMLElement; original: HTMLVideoElement }> = [];
+        const nextVideoSlots: VideoSlot[] = [];
+        Array.from(markdownBody.querySelectorAll('video')).forEach((videoEl, index) => {
+          const src = videoEl.getAttribute('src') ?? '';
+          if (!approvedVideoUrls.has(src)) return;
+          const container = videoEl.ownerDocument.createElement('div');
+          container.className = 'experience-video-slot';
+          videoEl.before(container);
+          videoEl.remove();
+          replacedVideos.push({ container, original: videoEl });
+          nextVideoSlots.push({
+            key: `${article.id}-video-${index}-${src}`,
+            container,
+            src,
+            label: videoEl.getAttribute('aria-label') || undefined,
+          });
+        });
+        setVideoSlots(nextVideoSlots);
+
         let words = 0;
         const text = markdownBody.innerText ?? markdownBody.textContent ?? '';
         for (const line of text.split('\n')) {
@@ -103,6 +174,10 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
         markdownBody.addEventListener('keydown', open);
         return () => {
           onHeadingsChange?.([]);
+          setVideoSlots([]);
+          for (const { container, original } of replacedVideos) {
+            container.replaceWith(original);
+          }
           for (const scroller of tableScrollers) scroller.replaceWith(...scroller.childNodes);
           markdownBody.removeEventListener('click', open);
           markdownBody.removeEventListener('keydown', open);
@@ -126,7 +201,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
             :where(.markdown-body, .markdown-body *) { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; }
             :where(.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6) { font: inherit; scroll-margin-top: 1.5rem; }
             :where(.markdown-body img) { display: block; max-width: 100%; height: auto; }
-            :where(.markdown-body video) { display: block; max-width: 100%; max-height: 65vh; border-radius: 10px; background: #000; margin-block: 0.75rem; }
+            .experience-video-slot { display: block; margin-block: 0.75rem; max-width: 100%; }
             .markdown-body img[role="button"] { cursor: zoom-in; }
             .markdown-body img[role="button"]:focus-visible { outline: 2px solid var(--color-info, Highlight); outline-offset: 3px; }
             :where(.markdown-body ol) { list-style: decimal; padding-inline-start: 1.75rem; }
@@ -135,6 +210,7 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
             :where(.markdown-body .contains-task-list) { padding-inline-start: 0; }
             :where(.markdown-body table) { border-collapse: collapse; }
             ${embeddedArticleStyles(theme, dark)}
+            ${mediaPlayerStyles}
             .markdown-body { max-inline-size: 100%; margin-inline: 0; padding-inline: 0; padding-block-end: 0; overflow-wrap: anywhere; }
             .markdown-body > :first-child { margin-top: 0; padding-top: 0; }
             .markdown-body pre, .experience-table-scroll { overflow-x: auto; }
@@ -144,6 +220,37 @@ export function ExperienceMarkdown({ article, dark, onReadingMinutes, onImageErr
           </div>
         </>,
         root,
+      )}
+      {videoSlots.map((slot) =>
+        createPortal(
+          <MediaPlayer key={slot.key} labels={mediaLabels}>
+            <MediaPlayerVideo src={slot.src} aria-label={slot.label} lazy />
+            <MediaPlayerLoading />
+            <MediaPlayerError />
+            <MediaPlayerVolumeIndicator />
+            <MediaPlayerControlsOverlay />
+            <MediaPlayerControls>
+              <MediaPlayerSeek />
+              <div className="seed-media-player-controls-row">
+                <div className="seed-media-player-controls-group">
+                  <MediaPlayerPlay />
+                  <MediaPlayerSeekBackward />
+                  <MediaPlayerSeekForward />
+                  <MediaPlayerVolume />
+                  <MediaPlayerTime />
+                </div>
+                <div className="seed-media-player-spacer" />
+                <div className="seed-media-player-controls-group">
+                  <MediaPlayerPlaybackSpeed />
+                  <MediaPlayerPiP />
+                  <MediaPlayerFullscreen />
+                </div>
+              </div>
+            </MediaPlayerControls>
+          </MediaPlayer>,
+          slot.container,
+          slot.key,
+        ),
       )}
       {preview?.articleId === article.id && (
         <ImagePreview
