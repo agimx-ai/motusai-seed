@@ -35,6 +35,7 @@ const ALLOWED_PLAYBOOK_ACTIONS = new Set<BrowserPlaybookStep['action']>([
   'wait_for',
   'extract',
   'capture_long_screenshot',
+  'save_media',
   'wait_download',
   'handover_login',
 ]);
@@ -578,6 +579,18 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
         typeof item.quality === 'number' && Number.isFinite(item.quality)
           ? Math.max(40, Math.min(100, Math.round(item.quality)))
           : undefined;
+      const mediaKind =
+        item.media_kind === 'video' || item.media_kind === 'audio' || item.media_kind === 'any'
+          ? item.media_kind
+          : undefined;
+      const prefer =
+        item.prefer === 'largest' || item.prefer === 'latest' || item.prefer === 'highest_resolution'
+          ? item.prefer
+          : undefined;
+      const maxBytes =
+        typeof item.max_bytes === 'number' && Number.isFinite(item.max_bytes) && item.max_bytes >= 1024
+          ? Math.max(1024, Math.min(500 * 1024 * 1024, Math.round(item.max_bytes)))
+          : undefined;
       return {
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `s${idx + 1}`,
         action: rawAction,
@@ -615,6 +628,9 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
         ...(item.extract_mode === 'table' || item.extract_mode === 'list' || item.extract_mode === 'text'
           ? { extract_mode: item.extract_mode }
           : {}),
+        ...(mediaKind ? { media_kind: mediaKind } : {}),
+        ...(prefer ? { prefer } : {}),
+        ...(maxBytes !== undefined ? { max_bytes: maxBytes } : {}),
         ...(typeof item.expect_download === 'string' ? { expect_download: item.expect_download } : {}),
         ...(item.on_login_required === 'handover' || item.on_login_required === 'fail'
           ? { on_login_required: item.on_login_required }

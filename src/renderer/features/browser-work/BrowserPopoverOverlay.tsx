@@ -11,14 +11,18 @@ import {
   Eraser,
   Globe,
   History,
+  icons as lucideIcons,
   Images,
   KeyRound,
+  Loader2,
   Lock,
   Minus,
   Monitor,
+  Pin,
   Play,
   Plus,
   Printer,
+  Puzzle,
   RotateCcw,
   ScrollText,
   Search,
@@ -73,11 +77,14 @@ import type {
 } from '../../../shared/contracts';
 import type {
   BrowserDevicePreset,
+  BrowserExtensionActionSummary,
   BrowserPlaybook,
   BrowserPlaybookStep,
   BrowserPlaybookStepSnapshot,
   BrowserWorkStateSnapshot,
 } from '../../../shared/browser-work';
+import { userFacingErrorMessage } from '../../lib/errors';
+import { mountPluginPopoverDom } from '../plugins/plugin-dom-host';
 import { resolveActiveAgentModel } from '../workbench/workbench-attachments';
 import { PlaybookStepThumbnail } from './PlaybookStepThumbnail';
 import {
@@ -141,6 +148,85 @@ function OmniboxFavicon({ url }: { url?: string }) {
   return <Globe size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground/70" aria-hidden="true" />;
 }
 
+function PopoverExtensionIcon({
+  icon,
+  iconSources,
+  resolvedTheme,
+  size = 15,
+}: {
+  icon?: string;
+  iconSources?: { light: string; dark?: string };
+  resolvedTheme: 'light' | 'dark';
+  size?: number;
+}) {
+  const src = iconSources
+    ? resolvedTheme === 'dark'
+      ? iconSources.dark || iconSources.light
+      : iconSources.light
+    : undefined;
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        style={{ width: size, height: size }}
+        className="shrink-0 rounded-[4px] object-contain"
+      />
+    );
+  }
+  if (icon) {
+    const pascal = icon.replace(/(^|-)([a-z])/g, (_m, _d, ch: string) => ch.toUpperCase());
+    const IconComp = lucideIcons[pascal as keyof typeof lucideIcons];
+    if (IconComp) {
+      return <IconComp size={size} strokeWidth={1.85} className="shrink-0 text-foreground/80" aria-hidden="true" />;
+    }
+  }
+  return <Puzzle size={size} strokeWidth={1.85} className="shrink-0 text-foreground/75" aria-hidden="true" />;
+}
+
+function BrowserExtensionPopoverBody({
+  pluginId,
+  viewType,
+}: {
+  pluginId: string;
+  viewType: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+    setLoading(true);
+    setErrorMsg(null);
+    return mountPluginPopoverDom(
+      pluginId,
+      viewType,
+      el,
+      (err) => setErrorMsg(userFacingErrorMessage(err)),
+      (nextLoading) => setLoading(nextLoading),
+    );
+  }, [pluginId, viewType]);
+
+  return (
+    <div className="relative min-h-[120px] max-h-[520px] overflow-y-auto">
+      {loading && !errorMsg && (
+        <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-muted-foreground">
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+          <span>正在加载扩展界面…</span>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="px-3.5 py-4 text-[12px] leading-relaxed text-destructive">
+          {errorMsg}
+        </div>
+      )}
+      <div ref={containerRef} className={loading && !errorMsg ? 'hidden' : 'block'} />
+    </div>
+  );
+}
+
 /**
  * Rendered inside the top-most transparent WebContentsView (`#/browser-overlay/popover`).
  * Directly mounts the client's unified `LiquidGlassPopover` (`vault`) and SDK `DropdownMenu`
@@ -188,8 +274,12 @@ export function BrowserPopoverOverlay() {
   const [paramDrafts, setParamDrafts] = useState<Record<string, string>>({});
   const [confirmDeletePlaybookId, setConfirmDeletePlaybookId] = useState<string | null>(null);
   const [recordingPreviewIndex, setRecordingPreviewIndex] = useState<number | null>(null);
-  const [exitingPopover, setExitingPopover] = useState<'recording' | 'playbooks' | 'vault' | null>(null);
-  const exitingPopoverRef = useRef<'recording' | 'playbooks' | 'vault' | null>(null);
+  const [exitingPopover, setExitingPopover] = useState<
+    'recording' | 'playbooks' | 'vault' | 'extensions' | 'extension-view' | null
+  >(null);
+  const exitingPopoverRef = useRef<
+    'recording' | 'playbooks' | 'vault' | 'extensions' | 'extension-view' | null
+  >(null);
   const stateRef = useRef<BrowserWorkStateSnapshot | null>(null);
   stateRef.current = state;
   const exitFallbackTimerRef = useRef<number | null>(null);
@@ -219,7 +309,7 @@ export function BrowserPopoverOverlay() {
   }, []);
 
   const requestAnimatedClose = useCallback(
-    (kind: 'recording' | 'playbooks' | 'vault') => {
+    (kind: 'recording' | 'playbooks' | 'vault' | 'extensions' | 'extension-view') => {
       if (reducedMotion) {
         close();
         return;
@@ -242,7 +332,7 @@ export function BrowserPopoverOverlay() {
   );
 
   const handleGlassExitComplete = useCallback(
-    (kind: 'recording' | 'playbooks' | 'vault') => {
+    (kind: 'recording' | 'playbooks' | 'vault' | 'extensions' | 'extension-view') => {
       const isMainClosingThis =
         stateRef.current?.popover === kind && Boolean(stateRef.current?.popoverClosing);
       if (exitingPopoverRef.current !== kind && !isMainClosingThis) return;
@@ -1655,6 +1745,165 @@ export function BrowserPopoverOverlay() {
           </div>
         </div>
       )}
+
+      {/* Delegate Extensions Center Popover (Liquid Glass) */}
+      <LiquidGlassPopover
+        open={
+          state?.popover === 'extensions' &&
+          !state?.popoverClosing &&
+          exitingPopover !== 'extensions' &&
+          Boolean(liquidAnchor)
+        }
+        anchor={state?.popover === 'extensions' ? liquidAnchor : null}
+        align="right"
+        width={324}
+        radius={14}
+        caretWidth={18}
+        caretHeight={7}
+        caretEdgeClearance={0}
+        viewportEdgeInset={6}
+        closeOnResize={false}
+        onClose={() => requestAnimatedClose('extensions')}
+        onExitComplete={() => handleGlassExitComplete('extensions')}
+        ariaLabel="扩展程序"
+        headerLeft={
+          <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+            <span>扩展程序</span>
+            {(state?.extensionActions?.length ?? 0) > 0 && (
+              <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium tabular-nums text-foreground dark:bg-white/[0.12]">
+                {state?.extensionActions?.length}
+              </span>
+            )}
+          </span>
+        }
+        bodyClassName="space-y-2.5 p-2.5"
+      >
+        {(state?.extensionActions?.length ?? 0) === 0 ? (
+          <LiquidGlassSection className="py-5 text-center">
+            <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-full bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]">
+              <Puzzle size={17} strokeWidth={1.7} aria-hidden="true" />
+            </div>
+            <div className="text-[12.5px] font-medium text-foreground">暂无代劳扩展</div>
+          </LiquidGlassSection>
+        ) : (
+          <LiquidGlassSection divided padded={false} className="overflow-hidden">
+            {(state?.extensionActions ?? []).map((ext: BrowserExtensionActionSummary) => (
+              <div
+                key={ext.key}
+                className="flex items-center gap-2 px-2.5 py-2 transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ext.popoverView) {
+                      void window.motusSeed.browserWorkOpenExtensionPopover(
+                        ext.key,
+                        state?.popoverAnchor ?? undefined,
+                      );
+                    } else {
+                      void window.motusSeed.browserWorkTriggerExtensionAction(ext.key);
+                    }
+                  }}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+                >
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-black/[0.045] dark:bg-white/[0.08]">
+                    <PopoverExtensionIcon
+                      icon={ext.icon}
+                      iconSources={ext.iconSources}
+                      resolvedTheme={resolvedTheme}
+                      size={15}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-[12.5px] font-medium text-foreground">{ext.title}</span>
+                      {ext.badge !== undefined && (
+                        <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-px text-[10px] font-semibold tabular-nums text-primary">
+                          {ext.badge}
+                        </span>
+                      )}
+                    </span>
+                    {ext.description && (
+                      <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                        {ext.description}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                <Tooltip content={ext.pinned ? '取消固定到地址栏' : '固定到地址栏'} side="top">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={ext.pinned ? `取消固定 ${ext.title}` : `固定 ${ext.title}`}
+                    onClick={() => void window.motusSeed.browserWorkToggleExtensionPin(ext.key)}
+                    className={`size-7 shrink-0 rounded-md ${
+                      ext.pinned
+                        ? 'bg-primary/12 text-primary hover:bg-primary/18'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Pin size={13.5} strokeWidth={1.9} className={ext.pinned ? 'fill-current' : ''} aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              </div>
+            ))}
+          </LiquidGlassSection>
+        )}
+        <LiquidGlassSection padded={false} className="overflow-hidden">
+          <button
+            type="button"
+            onClick={() => void window.motusSeed.browserWorkOpenExtensionsManager()}
+            className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-[12px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.035] hover:text-foreground dark:hover:bg-white/[0.06]"
+          >
+            <Settings size={13.5} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>管理扩展程序</span>
+          </button>
+        </LiquidGlassSection>
+      </LiquidGlassPopover>
+
+      {/* Active Plugin Browser-Action Popover (Liquid Glass + scoped direct DOM mount) */}
+      <LiquidGlassPopover
+        open={
+          state?.popover === 'extension-view' &&
+          !state?.popoverClosing &&
+          exitingPopover !== 'extension-view' &&
+          Boolean(state?.activeExtensionPopover) &&
+          Boolean(liquidAnchor)
+        }
+        anchor={state?.popover === 'extension-view' ? liquidAnchor : null}
+        align="right"
+        width={state?.activeExtensionPopover?.width ?? 380}
+        radius={14}
+        caretWidth={18}
+        caretHeight={7}
+        caretEdgeClearance={0}
+        viewportEdgeInset={6}
+        closeOnResize={false}
+        onClose={() => requestAnimatedClose('extension-view')}
+        onExitComplete={() => handleGlassExitComplete('extension-view')}
+        ariaLabel={state?.activeExtensionPopover?.title || '扩展面板'}
+        headerLeft={
+          <span className="inline-flex min-w-0 items-center gap-2 text-[13px] font-semibold text-foreground">
+            <PopoverExtensionIcon
+              icon={state?.activeExtensionPopover?.icon}
+              iconSources={state?.activeExtensionPopover?.iconSources}
+              resolvedTheme={resolvedTheme}
+              size={15}
+            />
+            <span className="truncate">{state?.activeExtensionPopover?.title}</span>
+          </span>
+        }
+        bodyClassName="p-0"
+      >
+        {state?.activeExtensionPopover && (
+          <BrowserExtensionPopoverBody
+            key={`${state.activeExtensionPopover.pluginId}:${state.activeExtensionPopover.viewType}`}
+            pluginId={state.activeExtensionPopover.pluginId}
+            viewType={state.activeExtensionPopover.viewType}
+          />
+        )}
+      </LiquidGlassPopover>
 
       {/* Shared Workbench Annotation Preview Card anchored above the bottom "N 条注释" pill */}
       {state?.popover === 'annotations-preview' && state.annotations.length > 0 && (

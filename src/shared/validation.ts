@@ -345,6 +345,7 @@ export const mountPluginViewSchema = z
     pluginId: pluginIdSchema,
     token: z.string().uuid(),
     background: z.boolean().optional(),
+    surface: z.enum(['page', 'popover']).optional(),
   })
   .strict();
 

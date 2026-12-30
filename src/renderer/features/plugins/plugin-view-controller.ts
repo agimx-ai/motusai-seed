@@ -16,6 +16,7 @@ import { createRoot } from 'react-dom/client';
 import { icons } from 'lucide-react';
 import { PluginNavigationController, type PluginBreadcrumbState } from './plugin-navigation';
 import { userFacingErrorMessage } from '../../lib/errors';
+import { pluginBrowserExtensions } from './plugin-browser-extensions';
 import { pluginSidebar, type PluginPageTarget } from './plugin-sidebar';
 
 type Surface = { toolbar: HTMLElement; content: HTMLElement; status: HTMLElement };
@@ -34,7 +35,9 @@ export class PluginViewController {
   private stoppingWork?: Promise<void>;
   private visible = false;
   private sidebar?: ReturnType<typeof pluginSidebar.attach>;
+  private browserExt?: ReturnType<typeof pluginBrowserExtensions.attach>;
   private pageTarget?: string;
+  private readonly surfaceKind: 'page' | 'popover';
   private readonly tabButtons = new Map<PluginSettingTab, HTMLButtonElement>();
   private readonly breadcrumbs: PluginNavigationController;
 
@@ -53,7 +56,9 @@ export class PluginViewController {
       toast.error(userFacingErrorMessage(error));
     },
     onNavigationChange: (state: PluginBreadcrumbState | undefined) => void = () => {},
+    options?: { surface?: 'page' | 'popover' },
   ) {
+    this.surfaceKind = options?.surface ?? 'page';
     this.breadcrumbs = new PluginNavigationController(
       () => this.visible && !!this.active && !this.stopping,
       onNavigationChange,
@@ -78,9 +83,10 @@ export class PluginViewController {
     };
     this.app = {
       sidebar: {
-        supportsHost: (host) => this.sidebar?.api.supportsHost?.(host) ?? false,
+        supportsHost: (host) => (this.surfaceKind === 'popover' ? true : (this.sidebar?.api.supportsHost?.(host) ?? false)),
         register: (item) => {
           this.assertActive();
+          if (this.surfaceKind === 'popover') return { update: () => {}, dispose: () => {} };
           if (!this.sidebar) throw new Error('Plugin has not started.');
           return this.sidebar.api.register(item);
         },
@@ -89,6 +95,30 @@ export class PluginViewController {
           if (!this.sidebar) return Promise.resolve(false);
           return this.sidebar.api.open(id);
         },
+      },
+      browserExtensions: {
+        register: (action) => {
+          this.assertActive();
+          if (!this.browserExt) throw new Error('Plugin has not started.');
+          return this.browserExt.api.register(action);
+        },
+        getActiveTab: () => this.browserExt?.api.getActiveTab() ?? pluginBrowserExtensions.getActiveTab(),
+        onContextChange: (listener) => {
+          this.assertActive();
+          if (!this.browserExt) return pluginBrowserExtensions.onContextChange(listener);
+          return this.browserExt.api.onContextChange(listener);
+        },
+        closePopover: () => {
+          this.browserExt?.api.closePopover();
+        },
+        revealDownload: (savePath) =>
+          this.browserExt?.api.revealDownload
+            ? this.browserExt.api.revealDownload(savePath)
+            : Promise.resolve(false),
+        clearObservedMedia: (tabId) =>
+          this.browserExt?.api.clearObservedMedia
+            ? this.browserExt.api.clearObservedMedia(tabId)
+            : Promise.resolve(),
       },
       navigation: {
         ...this.breadcrumbs.api,
@@ -260,7 +290,12 @@ export class PluginViewController {
     if (this.plugin) throw new Error('Plugin view controller already started.');
     this.app.i18n = createPluginI18n(manifest.translations, this.app.locale);
     const resources = this.app.resources;
-    this.sidebar = pluginSidebar.attach(manifest.id, resources?.url.bind(resources));
+    if (this.surfaceKind !== 'popover') {
+      this.sidebar = pluginSidebar.attach(manifest.id, resources?.url.bind(resources));
+    }
+    this.browserExt = pluginBrowserExtensions.attach(manifest.id, resources?.url.bind(resources), {
+      readOnlySurface: this.surfaceKind === 'popover',
+    });
     const plugin = (this.plugin = new Constructor(this.app, manifest));
     try {
       await plugin.load();
@@ -307,6 +342,7 @@ export class PluginViewController {
     if (this.stoppingWork) return this.stoppingWork;
     this.stopping = true;
     this.sidebar?.dispose();
+    this.browserExt?.dispose();
     this.breadcrumbs.clear();
     this.stoppingWork = (async () => {
       await this.navigation.catch(this.report);

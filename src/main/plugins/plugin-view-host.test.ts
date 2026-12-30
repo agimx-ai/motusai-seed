@@ -246,4 +246,41 @@ describe('trusted DOM plugin service/resource broker', () => {
     state.pick.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     await expect(client.call('files.pickDirectory')).resolves.toBeNull();
   });
+
+  it('mounts and unmounts a secondary popover client independently of the primary window session', async () => {
+    const { host, owner, client } = await fixture();
+    const popoverEvents: unknown[] = [];
+    const popoverToken = '22222222-2222-4222-8222-222222222222';
+    let popoverPeer!: PluginRpcPeer;
+    const popoverWebContents = {
+      isDestroyed: () => false,
+      session: owner.webContents.session,
+      send: (_channel: string, event: { token: string; type: string; message?: RpcMessage }) => {
+        popoverEvents.push(event);
+        if (event.token === popoverToken && event.type === 'message' && event.message) {
+          void popoverPeer.receive(event.message);
+        }
+      },
+    } as unknown as Electron.WebContents;
+
+    const popConfig = host.mountPopover(owner, popoverWebContents, popoverToken);
+    expect(popConfig.generation).toBe(host.generation);
+    expect(host.hasPopover(popoverToken)).toBe(true);
+    expect(host.owns(owner, popoverToken)).toBe(true);
+
+    popoverPeer = new PluginRpcPeer(
+      host.generation,
+      (message) => {
+        void host.receive(owner, popoverToken, message);
+      },
+      async () => null,
+    );
+
+    expect(await popoverPeer.call('service.echo', { from: 'popover' })).toEqual({ from: 'popover' });
+    // Unmounting the popover leaves the primary window session untouched
+    host.unmountPopover(popoverToken);
+    expect(host.hasPopover(popoverToken)).toBe(false);
+    expect(await client.call('service.echo', { from: 'main' })).toEqual({ from: 'main' });
+    expect(popoverEvents.length).toBeGreaterThan(0);
+  });
 });

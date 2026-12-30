@@ -265,9 +265,14 @@ export const builtinBrowserCapability: CapabilityDefinition = {
         type: 'object',
         properties: {
           tab_id: { type: 'string' },
-          mode: { type: 'string', enum: ['markdown', 'text', 'console', 'network'] },
+          mode: { type: 'string', enum: ['markdown', 'text', 'console', 'network', 'media'] },
           selector: { type: 'string' },
           max_chars: { type: 'integer', minimum: 200, maximum: 40000 },
+          inspect_manifests: {
+            type: 'boolean',
+            description:
+              'When mode is "media", parse observed non-DRM HLS (.m3u8) / DASH (.mpd) manifests for standard quality variants and audio tracks (defaults to true).',
+          },
         },
         additionalProperties: false,
       },
@@ -279,6 +284,49 @@ export const builtinBrowserCapability: CapabilityDefinition = {
           title: { type: 'string' },
           content: { type: 'string' },
           entries: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          media: { type: 'object', additionalProperties: true },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'save_media',
+      annotations: { 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.save_media.display_name',
+      descriptionKey: 'capabilities.browser.methods.save_media.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'write',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          resource_id: {
+            type: 'string',
+            description: 'Opaque resource_id returned by browser.read({ mode: "media" }).',
+          },
+          url: {
+            type: 'string',
+            description: 'Media URL previously observed on the target tab (arbitrary un-observed URLs are rejected).',
+          },
+          filename: { type: 'string' },
+          max_bytes: { type: 'integer', minimum: 1024, maximum: 524288000 },
+          timeout_ms: { type: 'integer', minimum: 3000, maximum: 180000 },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          tab_id: { type: 'string' },
+          resource_id: { type: 'string' },
+          url: { type: 'string' },
+          save_path: { type: 'string' },
+          filename: { type: 'string' },
+          mime_type: { type: 'string' },
+          bytes: { type: 'integer' },
+          duration_ms: { type: 'integer' },
+          assembled_segments: { type: 'integer' },
         },
         additionalProperties: true,
       },
@@ -528,8 +576,14 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
               'Query redacted navigation, redirect, storage-clear, and auth-cookie cause events (never exposes cookie values or page secrets).',
           },
           read: {
-            display_name: 'Read page content or diagnostics',
-            description: 'Extract readable page text/markdown, console errors, or failed network requests.',
+            display_name: 'Read page content, diagnostics, or media',
+            description:
+              'Extract readable page text/markdown, console errors, failed network requests, or observed media resources/manifests.',
+          },
+          save_media: {
+            display_name: 'Save observed page media',
+            description:
+              'Download a non-DRM video/audio stream previously observed on the target tab using the active Delegate session without exposing cookies to plugins.',
           },
           autofill: {
             display_name: 'Securely autofill saved credentials',
@@ -595,8 +649,12 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
             description: '查询脱敏后的导航、重定向、存储清理与认证 Cookie 变化原因事件（绝不暴露 Cookie 内容、请求头或页面正文）。',
           },
           read: {
-            display_name: '读取网页正文或日志',
-            description: '抽取网页正文摘要、控制台报错或失败网络请求。',
+            display_name: '读取网页正文、日志或媒体资源',
+            description: '抽取网页正文摘要、控制台报错、失败网络请求，或当前标签页已观察到的音视频与流媒体清单。',
+          },
+          save_media: {
+            display_name: '受控保存网页媒体资源',
+            description: '利用当前代劳登录会话将目标标签页已捕获的非 DRM 音视频流下载到本地受控目录，绝不向插件暴露 Cookie 或鉴权凭据。',
           },
           autofill: {
             display_name: '零明文自动填充密码',

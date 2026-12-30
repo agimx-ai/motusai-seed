@@ -119,6 +119,7 @@ await buildPlugin({
 | `addSettingTab(tab)` | 添加设置页 | `void` |
 | `registerView(type, creator, options?)` | 注册视图类型和创建函数；`{ toolbar: false }` 用于仅由侧栏打开的页面 | `void` |
 | `addNavigationItem(item)` | 注册当前插件的导航节点，卸载时自动撤销 | `PluginSidebarHandle` |
+| `addBrowserAction(action)` | 注册「代劳」浏览器地址栏右侧扩展动作（支持固定与 Liquid Glass 浮层），卸载时自动撤销 | `PluginBrowserActionHandle` |
 | `addCommand(command)` | 注册命令 | `Command` |
 | `removeCommand(id)` | 按插件内 ID 移除命令 | `void` |
 | `addRibbonIcon(icon, title, callback)` | 添加工具栏按钮，使用 Lucide 图标名 | `HTMLElement` |
@@ -153,6 +154,7 @@ await buildPlugin({
 | `navigation?.openSettings?.(params)` | `boolean` | 跳转到当前插件在「插件」中的设置页，可传入简短的非敏感标识 |
 | `sidebar?.register(item)` | `PluginSidebarHandle` | 注册顶级、内置分组下或插件自身分组下的导航节点 |
 | `sidebar?.open(id)` | `Promise<boolean>` | 打开当前插件已注册的页面；没有可用目标时返回 `false` |
+| `browserExtensions` | `PluginBrowserExtensions \| undefined` | 「代劳」浏览器工具栏扩展注册、活动标签页只读上下文订阅与浮层控制（兼容旧客户端时先特性检测） |
 
 ### `PluginService`
 
@@ -323,6 +325,44 @@ export default class GreetingService extends PluginService {
 用 `this.app.navigation` 给插件页面添加头部面包屑，让用户能从详情返回上一级。打开页面时调用 `create()`，提供页面的取消信号和负责切换页面的 `onNavigate` 回调。用 `setPath()` 更新层级，插件首页使用空路径。
 
 面包屑需要 Seed 和 Seed SDK 0.3.10 或更新版本。插件侧栏页面可在支持的客户端通过 `setActions()` 添加头部操作，例如打开页面设置。兼容旧客户端时，先检查所用接口是否可用。见 [头部面包屑与返回示例](#头部面包屑与返回)。
+
+### `browserExtensions`（代劳工具栏扩展）
+
+用 `this.addBrowserAction()` 把插件入口注册到「代劳」浏览器地址栏右侧的「扩展程序」中心，支持用户固定（Pin）到地址栏旁、实时更新数字角标，以及在代劳原生 Liquid Glass 浮层中挂载插件视图。该能力复用现有 `kind: "plugin"` 架构，**无需新增插件类型或改写 Manifest 菜单声明**。
+
+- 先用 `this.registerView('my-popover', (host) => new MyPopoverView(this.app, host), { toolbar: false })` 注册浮层视图，再调用 `this.addBrowserAction({ id, title, icon, popoverView: 'my-popover', defaultPinned: true })`；若只需一键执行无界面的动作，可改传 `onClick(context)`（与 `popoverView` 二选一）。
+- 通过 `this.app.browserExtensions.getActiveTab()` 和 `onContextChange(listener)` 订阅当前代劳活动标签页的只读元数据，结合句柄 `handle.update({ badge })` 实时刷新工具栏角标；该接口**绝不暴露 Cookie、请求头或页面敏感正文**。
+- 浮层运行在独立的 `popover` 承载上下文中：仍可直接调用同一隔离后端 `this.app.service.call(...)`、`this.app.data` 及 `this.app.browserExtensions.closePopover()` / `revealDownload(savePath)` / `clearObservedMedia(tabId?)`。
+- 浮层内操作按钮应优先使用 `@motus-ai/seed-sdk/react` 的 `<Button>` 与全局主题令牌（`var(--primary)` / `var(--primary-foreground)` / `var(--destructive)`），避免硬编码品牌色；由于浮层窗口独立挂载且不含主窗口 `<Toaster />`，建议同时在浮层内提供简洁的内联错误提示条。
+- 配合 `builtin.browser` 消费权限（`read` 的 `mode: 'media'`、`save_media`、`capture_long_screenshot`、`run_playbook` 等），即可在不改动客户端的前提下构建完整的人机同权代劳扩展。使用前先通过 `if (this.app.browserExtensions)` 做特性检测以兼容旧版客户端。完整代码见 [代劳工具栏扩展示例](#代劳工具栏扩展addbrowseraction--浮层视图)。
+
+#### `PluginBrowserAction`
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `string` | 是 | 插件内稳定的动作标识 |
+| `title` | `string` | 是 | 展示在扩展菜单与工具栏提示中的名称 |
+| `description` | `string` | 否 | 扩展菜单内的简短副标题 |
+| `icon` | `string` | 否 | Lucide 图标名（未提供 `iconAsset` 时生效） |
+| `iconAsset` | `{ light: string; dark?: string }` | 否 | 已声明的包内 SVG 图标相对路径；省略 `dark` 时浅暗共用 `light` |
+| `popoverView` | `string` | 否 | 通过 `registerView()` 注册的浮层视图类型（与 `onClick` 二选一） |
+| `onClick` | `(context: PluginBrowserTabContext) => void \| Promise<void>` | 否 | 点击图标直接执行的无界面回调（与 `popoverView` 二选一） |
+| `popoverWidth` | `number` | 否 | 期望浮层宽度（px，宿主限制在 `300..520`，默认 `380`） |
+| `badge` | `number \| string` | 否 | 固定按钮右上角显示的实时角标（最多 4 字符） |
+| `defaultPinned` | `boolean` | 否 | 用户未自定义固定状态前是否默认固定到地址栏旁 |
+| `order` | `number` | 否 | 扩展菜单内的排序权重提示 |
+
+#### `PluginBrowserTabContext` & `PluginBrowserExtensions`
+
+| 接口 / 字段 | 类型 / 返回值 | 说明 |
+| --- | --- | --- |
+| `PluginBrowserTabContext` | `{ tabId, url, title, isBlank, isLoading, mediaCount }` | 当前代劳活动标签页只读元数据快照 |
+| `browserExtensions.register(action)` | `PluginBrowserActionHandle` | 注册工具栏动作；返回 `{ update(change), dispose() }`（推荐使用 `this.addBrowserAction()` 自动托管卸载） |
+| `browserExtensions.getActiveTab()` | `PluginBrowserTabContext` | 获取当前活动标签页只读快照 |
+| `browserExtensions.onContextChange(fn)` | `() => void` | 订阅标签页切换、导航或 `mediaCount` 变化，返回取消订阅函数 |
+| `browserExtensions.closePopover()` | `void` | 关闭当前属于本插件的浮层 |
+| `browserExtensions.revealDownload?.(savePath)` | `Promise<boolean>` | 在系统文件管理器中定位代劳下载目录内的已保存文件 |
+| `browserExtensions.clearObservedMedia?.(tabId?)` | `Promise<void>` | 清空指定（或当前）标签页已被动捕获的媒体条目 |
 
 ---
 
@@ -1221,6 +1261,119 @@ class NavigationSettings extends PluginSettingTab {
 export default class NavigationPlugin extends Plugin {
   onload() {
     this.addSettingTab(new NavigationSettings(this.app, this));
+  }
+}
+```
+
+### 代劳工具栏扩展（`addBrowserAction` + 浮层视图）
+
+展示如何在 `onload()` 中向「代劳」地址栏右侧注册固定图标与 Liquid Glass 浮层视图、根据当前标签页实时更新角标，并由隔离后端消费 `builtin.browser` 的受控媒体读取与同会话下载能力（完整官方实现可参考 `com.motusai.seed.media-catcher`）。
+
+`src/main.ts`：
+
+```ts
+import { Plugin } from '@motus-ai/seed-sdk';
+import { MediaPopoverView } from './popover';
+
+export default class MediaCatcherPlugin extends Plugin {
+  onload() {
+    this.registerView('media-popover', (host) => new MediaPopoverView(this.app, host), {
+      toolbar: false,
+    });
+
+    if (!this.app.browserExtensions) return;
+
+    const initial = this.app.browserExtensions.getActiveTab();
+    const action = this.addBrowserAction({
+      id: 'catcher',
+      title: '媒体捕手',
+      description: '查看并保存代劳页面中捕获到的音视频资源',
+      icon: 'clapperboard',
+      iconAsset: { light: 'assets/icon.svg', dark: 'assets/icon-dark.svg' },
+      popoverView: 'media-popover',
+      popoverWidth: 404,
+      defaultPinned: true,
+      ...(initial.mediaCount > 0 ? { badge: initial.mediaCount } : {}),
+    });
+
+    const stop = this.app.browserExtensions.onContextChange((ctx) => {
+      action.update({ badge: ctx.mediaCount > 0 ? ctx.mediaCount : undefined });
+    });
+    this.register(stop);
+  }
+}
+```
+
+`src/popover.tsx`（关键片段：继承 `View`、使用 SDK `<Button>` 与主题令牌）：
+
+```tsx
+import { useEffect, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { View, type App, type ViewHost } from '@motus-ai/seed-sdk';
+import { Button } from '@motus-ai/seed-sdk/react';
+
+function PopoverBody({ app }: { app: App }) {
+  const [items, setItems] = useState<Array<{ resource_id: string; filename_hint?: string; url: string }>>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        setError(null);
+        const tab = app.browserExtensions?.getActiveTab();
+        const res = await app.service.call<{ resources: typeof items }>('inspect_media', {
+          ...(tab?.tabId ? { tab_id: tab.tabId } : {}),
+        });
+        setItems(res.resources ?? []);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    };
+    void load();
+    return app.browserExtensions?.onContextChange(() => void load());
+  }, [app]);
+
+  return (
+    <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {error && <div role="alert" style={{ color: 'var(--destructive)' }}>{error}</div>}
+      {items.map((item) => (
+        <div key={item.resource_id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <span>{item.filename_hint || item.url}</span>
+          <Button
+            size="xs"
+            onClick={() => void app.service.call('save_media', { resource_id: item.resource_id })}
+          >
+            下载
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export class MediaPopoverView extends View {
+  private root?: Root;
+
+  constructor(app: App, host: ViewHost) {
+    super(app, host);
+  }
+
+  getViewType() {
+    return 'media-popover';
+  }
+
+  getDisplayText() {
+    return '媒体捕手';
+  }
+
+  async onOpen() {
+    this.root = createRoot(this.containerEl);
+    this.root.render(<PopoverBody app={this.app} />);
+  }
+
+  async onClose() {
+    this.root?.unmount();
+    this.root = undefined;
   }
 }
 ```
@@ -2532,13 +2685,56 @@ export default class ErpCollectorService extends PluginService {
 }
 ```
 
-> 安全边界与执行特性：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `scroll` / `wait_for` / `extract` / `capture_long_screenshot` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。回放引擎原生支持同源及跨域 `<iframe>` 自动穿透、SPA 异步表格轮询等待（`wait_for` 与 `extract` 自动短轮询），以及同 URL 重复导航安全刷新。
+> 安全边界与执行特性：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `scroll` / `wait_for` / `extract` / `capture_long_screenshot` / `save_media` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。回放引擎原生支持同源及跨域 `<iframe>` 自动穿透、SPA 异步表格轮询等待（`wait_for` 与 `extract` 自动短轮询），以及同 URL 重复导航安全刷新。
 >
 > 后台采集与稳定性增强：
 > - **受控后台静默模式**：`browser.run_playbook` 支持传 `background: true`（在任务专属后台标签中静默执行，不抢焦点、不切换用户活动标签）、`on_login_required: 'handover' | 'fail'`（默认遇登录/验证走客户端统一接管通知并复用原会话续跑）以及 `keep_tab_open: true` + `tab_ttl_ms`（结束后返回 `tab_id` 供插件继续在同标签操作，到期自动回收）；
 > - **严格标签绑定与下载归属**：显式传入 `tab_id` 若已关闭或不存在将直接报错（`TARGET_TAB_CLOSED`），禁止静默回退到用户正在看的标签；`wait_download` / `expect_download` 按来源 `tab_id` 严格归属，并发下载不串档，超时显式失败（`DOWNLOAD_TIMEOUT`）；
 > - **后台持续出帧与通用长截图**：宿主通过独立隐藏渲染宿主保障后台切走工作台甚至主窗口最小化时仍可持续出帧，同时开放 `browser.capture_long_screenshot`（及剧本步骤 `action: capture_long_screenshot`），支持整页、内嵌滚动容器与 Canvas 重绘长图拼接，返回受控 `save_path`、实际位移与完整性字段；
+> - **受控媒体嗅探与同会话下载**：开放 `browser.read({ mode: 'media', inspect_manifests?: boolean })` 与 `browser.save_media({ tab_id?, resource_id?, url?, filename?, max_bytes?, timeout_ms? })`，以及线性剧本动作 `action: save_media`（`media_kind?: 'video' | 'audio' | 'any'`、`prefer?: 'largest' | 'highest_resolution' | 'latest'`、`wait_ms?`、`max_bytes?`、`output_key?`）。宿主自动合并 HTTP 206 分段请求、解析 DOM `<video>/<audio>` 与 JSON-LD/OG 元数据及非 DRM 的 RFC 8216 HLS（`.m3u8`）/ ISO DASH（`.mpd`）清单；下载在宿主 `guestSession.fetch` 内完成（跨源严格遵循 `strict-origin-when-cross-origin` Referer 策略），**绝不向插件暴露 Cookie 或鉴权请求头**，严禁下载未在当前页观察到的任意 URL、`blob:` 地址或受 DRM/加密保护的流。剧本 `save_media` 默认优先选择音画合一的完整封装容器（`mp4` / `webm` / `mov`），再回退至 `.m4s` 或非加密 HLS 分片拼装；
 > - **脱敏登录态诊断**：开放 `browser.diagnostics` 查询按域名/标签过滤的脱敏导航、重定向、存储清理与认证 Cookie 变化原因日志（绝不保存 Cookie 值、请求头、查询参数或页面正文）。
+
+#### 1.5 受控媒体读取与同会话下载示例（插件后端 / 剧本）
+
+插件在 `manifest.json` 的 `consumes` 中声明消费 `browser` 的 `read` 与 `save_media` 后，可零凭据泄漏地嗅探并下载当前已登录页面中的音视频：
+
+```ts
+// 1) 读取当前标签页捕获的媒体资源（含网络层 206 合并、DOM 与非 DRM 清单）
+const inspected = await this.app.capabilities.invoke({
+  provider_plugin_id: 'builtin.browser',
+  capability: 'browser',
+  method: 'read',
+  arguments: { tab_id: tabId, mode: 'media', inspect_manifests: true },
+  signal,
+});
+
+// 2) 由宿主复用原浏览器会话下载到本地受控下载目录，返回 save_path 供后续转写/提炼
+const saved = await this.app.capabilities.invoke({
+  provider_plugin_id: 'builtin.browser',
+  capability: 'browser',
+  method: 'save_media',
+  arguments: { tab_id: tabId, resource_id: targetResourceId },
+  signal,
+});
+// saved => { ok: true, save_path, filename, mime_type, bytes, duration_ms, assembled_segments? }
+```
+
+YAML 剧本中可直接使用 `action: save_media`（配合 `background: true` 后台静默采集）：
+
+```yaml
+steps:
+  - id: s1
+    action: navigate
+    url: "{{note_url}}"
+    intent: 打开目标视频页面
+  - id: s2
+    action: save_media
+    media_kind: video
+    prefer: largest
+    wait_ms: 5000
+    output_key: downloaded_video
+    intent: 自动下载页面完整视频到本地
+```
 
 #### 2. 工作台随包代劳剧本（`playbooks/<slug>.yaml`）
 
@@ -2585,7 +2781,7 @@ export function SyncOrdersButton({ month }: { month: string }) {
 }
 ```
 
-- **底层强类型调用 `useSeedCapability().invoke('browser', method, args)`**：`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的 7 个方法（`tabs`、`navigate`、`snapshot`、`read`、`list_playbooks`、`run_playbook`、`save_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
+- **底层强类型调用 `useSeedCapability().invoke('browser', method, args)`**：`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的方法（`tabs`、`navigate`、`snapshot`、`screenshot`、`capture_long_screenshot`、`diagnostics`、`read`、`save_media`、`list_playbooks`、`run_playbook`、`save_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
 
 ```tsx
 import { useItemMutation, useSeedCapability, toast, type SeedBrowserTableOutput } from '@workbench/sdk';

@@ -674,4 +674,88 @@ describe('BrowserPlaybookStore & PlaybookRunner', () => {
     expect(dlRes.error).toContain('DOWNLOAD_TIMEOUT');
     expect(listDownloads).toHaveBeenCalledWith(expect.any(Number), { tabId: 'tab_bg_1' });
   });
+
+  it('prefers complete progressive MP4 over larger video-only M4S segments in save_media', async () => {
+    const pb = parsePlaybookYaml(
+      [
+        'version: 1',
+        'name: 保存页面完整视频',
+        'steps:',
+        '  - id: m1',
+        '    action: save_media',
+        '    media_kind: video',
+        '    prefer: largest',
+        '    output_key: saved_video',
+      ].join('\n'),
+    );
+    const invokeBrowserTool = vi.fn(async (method: string, args: Record<string, unknown>) => {
+      if (method === 'read') {
+        return {
+          tab_id: 'tab_xhs',
+          media: {
+            drm_detected: false,
+            resources: [
+              {
+                resource_id: 'media_m4s',
+                url: 'https://cdn.example.com/stream_3081.m4s',
+                kind: 'video',
+                format: 'm4s',
+                content_length: 14_386_428,
+                drm_protected: false,
+              },
+              {
+                resource_id: 'media_mp4',
+                url: 'https://cdn.example.com/full_259.mp4',
+                kind: 'video',
+                format: 'mp4',
+                drm_protected: false,
+              },
+              {
+                resource_id: 'media_m4a',
+                url: 'https://cdn.example.com/audio_103.m4a',
+                kind: 'audio',
+                format: 'm4a',
+                content_length: 4_100_000,
+                drm_protected: false,
+              },
+            ],
+          },
+        };
+      }
+      if (method === 'save_media') {
+        return {
+          ok: true,
+          tab_id: 'tab_xhs',
+          resource_id: args.resource_id,
+          filename: 'note.mp4',
+          save_path: '/tmp/note.mp4',
+          mime_type: 'video/mp4',
+          bytes: 15_785_938,
+        };
+      }
+      return { ok: true };
+    });
+
+    const res = await runBrowserPlaybook(
+      pb,
+      {},
+      {
+        invokeBrowserTool,
+        extractStructuredData: vi.fn(async () => ({})),
+        listCompletedDownloadsSince: () => [],
+      },
+      { tabId: 'tab_xhs', silentBackground: true },
+    );
+
+    expect(res.ok).toBe(true);
+    expect(invokeBrowserTool).toHaveBeenCalledWith(
+      'save_media',
+      expect.objectContaining({ tab_id: 'tab_xhs', resource_id: 'media_mp4' }),
+    );
+    expect(res.outputs.saved_video).toMatchObject({
+      resource_id: 'media_mp4',
+      save_path: '/tmp/note.mp4',
+      bytes: 15_785_938,
+    });
+  });
 });

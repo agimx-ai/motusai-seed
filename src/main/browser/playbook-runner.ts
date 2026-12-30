@@ -361,6 +361,105 @@ export async function runBrowserPlaybook(
         if (shotRes?.url) finalUrl = shotRes.url;
         if (shotRes?.title) finalTitle = shotRes.title;
         outputs[step.output_key || step.extract_key || 'long_screenshot'] = shotRes;
+      } else if (step.action === 'save_media') {
+        const mediaKind = step.media_kind || 'video';
+        const prefer = step.prefer || 'largest';
+        const waitBudgetMs = Math.min(30_000, Math.max(0, step.wait_ms ?? 3_500));
+        const deadline = Date.now() + waitBudgetMs;
+
+        type CandidateMedia = {
+          resource_id: string;
+          url: string;
+          kind: string;
+          format?: string;
+          content_length?: number;
+          width?: number;
+          height?: number;
+          bandwidth?: number;
+          drm_protected?: boolean;
+        };
+        const matchesKind = (r: CandidateMedia): boolean => {
+          if (r.drm_protected) return false;
+          if (mediaKind === 'audio') return r.kind === 'audio';
+          if (mediaKind === 'video') return r.kind === 'video' || r.kind === 'manifest_hls' || r.kind === 'media';
+          return r.kind !== 'manifest_dash';
+        };
+        const containerRank = (r: CandidateMedia): number => {
+          if (mediaKind === 'audio') return 0;
+          const fmt = (r.format || '').toLowerCase();
+          if (r.kind === 'video' && (fmt === 'mp4' || fmt === 'webm' || fmt === 'mov')) return 3;
+          if (r.kind === 'video' || r.kind === 'media') return 2;
+          if (r.kind === 'manifest_hls') return 1;
+          return 0;
+        };
+
+        let chosen: CandidateMedia | null = null;
+        while (true) {
+          const readRes = (await driver.invokeBrowserTool('read', {
+            ...(activeTabId ? { tab_id: activeTabId } : {}),
+            mode: 'media',
+            inspect_manifests: true,
+          })) as { tab_id?: string; media?: { drm_detected?: boolean; resources?: CandidateMedia[] } };
+          if (readRes?.tab_id) activeTabId = readRes.tab_id;
+          const pool = (readRes?.media?.resources ?? []).filter(matchesKind);
+          if (pool.length > 0) {
+            if (prefer === 'latest') {
+              chosen = pool[0]!;
+            } else if (prefer === 'highest_resolution') {
+              chosen = [...pool].sort((a, b) => {
+                const rankDiff = containerRank(b) - containerRank(a);
+                if (rankDiff !== 0) return rankDiff;
+                const areaA = (a.width ?? 0) * (a.height ?? 0);
+                const areaB = (b.width ?? 0) * (b.height ?? 0);
+                if (areaB !== areaA) return areaB - areaA;
+                if ((b.bandwidth ?? 0) !== (a.bandwidth ?? 0)) return (b.bandwidth ?? 0) - (a.bandwidth ?? 0);
+                return (b.content_length ?? 0) - (a.content_length ?? 0);
+              })[0]!;
+            } else {
+              chosen = [...pool].sort((a, b) => {
+                const rankDiff = containerRank(b) - containerRank(a);
+                if (rankDiff !== 0) return rankDiff;
+                const sizeDiff = (b.content_length ?? 0) - (a.content_length ?? 0);
+                if (sizeDiff !== 0) return sizeDiff;
+                return (b.bandwidth ?? 0) - (a.bandwidth ?? 0);
+              })[0]!;
+            }
+            break;
+          }
+          if (Date.now() >= deadline) {
+            if (readRes?.media?.drm_detected) {
+              throw new Error('MEDIA_DRM_PROTECTED: 页面仅检测到受 DRM 保护的媒体流，无法受控下载。');
+            }
+            throw new Error(`MEDIA_NOT_FOUND: 在 ${waitBudgetMs}ms 内未捕获到可下载的 ${mediaKind} 媒体资源。`);
+          }
+          await new Promise((r) => setTimeout(r, 350));
+        }
+
+        const saved = (await driver.invokeBrowserTool('save_media', {
+          ...(activeTabId ? { tab_id: activeTabId } : {}),
+          resource_id: chosen.resource_id,
+          ...(step.max_bytes !== undefined ? { max_bytes: step.max_bytes } : {}),
+          ...(step.timeout_ms !== undefined ? { timeout_ms: step.timeout_ms } : {}),
+        })) as {
+          ok?: boolean;
+          tab_id?: string;
+          filename?: string;
+          save_path?: string;
+          mime_type?: string;
+          url?: string;
+          bytes?: number;
+        };
+        if (saved?.tab_id) activeTabId = saved.tab_id;
+        outputs[step.output_key || step.extract_key || 'saved_media'] = saved;
+        if (saved?.save_path && saved?.filename) {
+          downloads.push({
+            filename: saved.filename,
+            save_path: saved.save_path,
+            mime_type: saved.mime_type || 'application/octet-stream',
+            url: saved.url || chosen.url,
+            ...(activeTabId ? { tab_id: activeTabId } : {}),
+          });
+        }
       } else if (step.action === 'extract') {
         const extractMode = step.extract_mode || 'table';
         const extractDeadline = Date.now() + (step.timeout_ms ?? 3_500);

@@ -58,6 +58,8 @@ export function getStepActionLabel(action: BrowserPlaybookStep['action']): strin
       return '取数';
     case 'capture_long_screenshot':
       return '长截图';
+    case 'save_media':
+      return '存媒体';
     case 'wait_for':
       return '等待';
     case 'wait_download':
@@ -87,6 +89,7 @@ function ActionFallbackIcon({ action, size }: { action: BrowserPlaybookStep['act
     case 'wait_for':
       return <Clock3 size={size} strokeWidth={1.7} />;
     case 'wait_download':
+    case 'save_media':
       return <Download size={size} strokeWidth={1.7} />;
     case 'handover_login':
       return <ShieldCheck size={size} strokeWidth={1.7} />;

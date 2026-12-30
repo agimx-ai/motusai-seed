@@ -18,6 +18,11 @@ import type { CapabilityDefinition, CapabilityRegistration } from './capability.
 import type { PluginSettingTab, View, ViewHost } from './dom.js';
 import type { PluginNavigation } from './navigation.js';
 import type { PluginSidebar, PluginSidebarHandle, PluginSidebarItem } from './sidebar.js';
+import type {
+  PluginBrowserAction,
+  PluginBrowserActionHandle,
+  PluginBrowserExtensions,
+} from './browser-extension.js';
 import { createPluginI18n, type PluginTranslations } from './i18n.js';
 import type { i18n } from 'i18next';
 import { SeedPluginError } from './error.js';
@@ -61,6 +66,8 @@ export type PluginViewOptions = {
 export type App = {
   /** Application-lifetime navigation contributions, independent of the visible page. */
   sidebar?: PluginSidebar;
+  /** Delegate browser toolbar extension contributions & active-tab context. Feature-detect on older clients. */
+  browserExtensions?: PluginBrowserExtensions;
   /** Available in clients supporting plugin-owned header breadcrumbs. Feature-detect on older clients. */
   navigation?: PluginNavigation;
   /** Stable across package updates; changes after uninstall and reinstall. Undefined for local development sources. */
@@ -150,6 +157,14 @@ export class Plugin extends Component {
   addNavigationItem(item: PluginSidebarItem): PluginSidebarHandle {
     if (!this.app.sidebar) throw new Error('This client does not support plugin sidebar contributions.');
     const handle = this.app.sidebar.register(item);
+    this.register(handle.dispose);
+    return handle;
+  }
+  addBrowserAction(action: PluginBrowserAction): PluginBrowserActionHandle {
+    if (!this.app.browserExtensions) {
+      throw new Error('This client does not support Delegate browser extensions.');
+    }
+    const handle = this.app.browserExtensions.register(action);
     this.register(handle.dispose);
     return handle;
   }

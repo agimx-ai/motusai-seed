@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -17,7 +17,9 @@ import {
 } from 'electron';
 import {
   computeDeviceViewportLayout,
+  type BrowserActiveExtensionPopover,
   type BrowserAgentActivityState,
+  type BrowserExtensionActionSummary,
   BrowserBookmarkImportResult,
   BrowserBookmarkItem,
   BrowserClearDataOptions,
@@ -67,6 +69,12 @@ import {
   type LongScreenshotInput,
   type LongScreenshotResult,
 } from './long-screenshot';
+import {
+  BrowserMediaObserverStore,
+  getHeaderValue,
+  inspectTabMedia,
+  saveControlledMediaToDisk,
+} from './media-inspector';
 import { runBrowserPlaybook, type PlaybookExecutionDriver } from './playbook-runner';
 import {
   BrowserPlaybookStore,
@@ -201,8 +209,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   private guestSession: Session | null = null;
   private downloadsWired = new WeakSet<Session>();
   private diagnosticsWired = new WeakSet<Session>();
+  private mediaWebRequestWired = new WeakSet<Session>();
   private hiddenRenderWindow: BrowserWindow | null = null;
   private hiddenRenderReleaseTimer: NodeJS.Timeout | null = null;
+  private readonly mediaObserver: BrowserMediaObserverStore;
+  private extensionActions: BrowserExtensionActionSummary[] = [];
+  private activeExtensionPopover: BrowserActiveExtensionPopover | null = null;
 
   private readonly tabs = new Map<string, ManagedTab>();
   private tabOrder: string[] = [];
@@ -313,6 +325,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       join(this.storageBaseRoot, this.partitionScope),
       this.partitionScope,
     );
+    this.mediaObserver = new BrowserMediaObserverStore((tabId) => {
+      if (!this.disposing && tabId === this.activeTabId) {
+        this.emitState();
+      }
+    });
     this.composer.visible = true;
     this.ensureWindowListenersBound(this.getMainWindow());
   }
@@ -613,6 +630,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const clean = scopeKey.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'default';
     if (clean === this.partitionScope) return;
     this.disposeTabsOnly();
+    this.mediaObserver.clearAll();
     this.sessionTabsRestored = false;
     this.omnibox = null;
     this.partitionScope = clean;
@@ -623,7 +641,6 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       join(this.storageBaseRoot, this.partitionScope),
       this.partitionScope,
     );
-    this.composer.visible = true;
     this.annotations = [];
     this.pendingSaveSecret = null;
     this.handover = null;
@@ -685,8 +702,41 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         });
       });
     }
+    if (!this.mediaWebRequestWired.has(ses) && ses.webRequest && typeof ses.webRequest.onResponseStarted === 'function') {
+      this.mediaWebRequestWired.add(ses);
+      ses.webRequest.onResponseStarted((details) => {
+        if (this.disposing || typeof details.webContentsId !== 'number') return;
+        const tabId = this.findTabIdByWebContentsId(details.webContentsId);
+        if (!tabId) return;
+        const tab = this.tabs.get(tabId);
+        const headers = details.responseHeaders as Record<string, string[] | string> | undefined;
+        const contentLengthRaw = getHeaderValue(headers, 'content-length');
+        const contentLength = contentLengthRaw ? Number(contentLengthRaw) : undefined;
+        this.mediaObserver.recordNetworkResponse({
+          tabId,
+          url: details.url,
+          statusCode: details.statusCode,
+          mimeType: getHeaderValue(headers, 'content-type'),
+          contentLength: Number.isFinite(contentLength) ? contentLength : undefined,
+          contentRange: getHeaderValue(headers, 'content-range'),
+          contentDisposition: getHeaderValue(headers, 'content-disposition'),
+          resourceType: details.resourceType,
+          pageUrl: tab?.url,
+        });
+      });
+    }
     this.guestSession = ses;
     return ses;
+  }
+
+  private findTabIdByWebContentsId(webContentsId: number): string | undefined {
+    for (const tab of this.tabs.values()) {
+      const wc = this.getLiveWebContents(tab.view);
+      if (wc && typeof wc.id === 'number' && wc.id === webContentsId) {
+        return tab.id;
+      }
+    }
+    return undefined;
   }
 
   private findTabIdByWebContents(webContents?: WebContents | null): string | undefined {
@@ -972,11 +1022,24 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   private isTopHeaderPopover(kind: BrowserPopoverKind): boolean {
-    return kind === 'vault' || kind === 'more-menu' || kind === 'playbooks' || kind === 'recording';
+    return (
+      kind === 'vault' ||
+      kind === 'more-menu' ||
+      kind === 'playbooks' ||
+      kind === 'recording' ||
+      kind === 'extensions' ||
+      kind === 'extension-view'
+    );
   }
 
   private isLiquidGlassPopover(kind: BrowserPopoverKind): boolean {
-    return kind === 'vault' || kind === 'playbooks' || kind === 'recording';
+    return (
+      kind === 'vault' ||
+      kind === 'playbooks' ||
+      kind === 'recording' ||
+      kind === 'extensions' ||
+      kind === 'extension-view'
+    );
   }
 
   private clearPopoverCloseTimer(): void {
@@ -1238,10 +1301,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       });
     });
     wc.on('did-navigate', (_ev, nextUrl) => {
+      const prevUrl = tab.url;
       tab.pendingLoadUrl = undefined;
       tab.url = nextUrl;
       tab.isBlank = !nextUrl || nextUrl === 'about:blank';
       tab.refMap.clear();
+      if (prevUrl && prevUrl !== nextUrl) {
+        this.mediaObserver.clearTab(tab.id);
+      }
       this.overlay.invalidate(wc);
       this.clearIdleDebuggerDetachTimer(tab.id);
       if (!this.hasActiveOverlayNeed(tab) && this.activeCapabilityOps === 0 && this.pendingGlowWaveTabId !== tab.id) {
@@ -1427,6 +1494,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       }
     }
     this.tabs.delete(tabId);
+    this.mediaObserver.clearTab(tabId);
     this.sessionDiagnostics.recordLifecycle({
       kind: 'tab_closed',
       tabId,
@@ -1479,6 +1547,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
 
     this.tabs.delete(tab.id);
+    this.mediaObserver.clearTab(tab.id);
     const idx = this.tabOrder.indexOf(tab.id);
     this.tabOrder = this.tabOrder.filter((id) => id !== tab.id);
     this.annotations = this.annotations.filter((ann) => ann.tabId !== tab.id);
@@ -1812,6 +1881,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           devicePreset: tab.devicePreset,
           active: tab.id === activeTab?.id,
           isBlank: tab.isBlank,
+          mediaCount: this.mediaObserver.getTabCount(tab.id),
         };
       });
 
@@ -1867,6 +1937,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       downloads: [...this.downloads],
       settings: this.vault.getSettings(),
       pagePlaceholderDataUrl: this.pagePlaceholderDataUrl,
+      extensionActions: this.extensionActions.map((a) => ({ ...a })),
+      activeExtensionPopover: this.activeExtensionPopover ? { ...this.activeExtensionPopover } : null,
     };
   }
 
@@ -2124,6 +2196,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (kind !== 'annotation-comment') {
       this.activeAnnotationId = null;
     }
+    if (kind !== 'extension-view') {
+      this.activeExtensionPopover = null;
+    }
     if (kind === 'find') {
       this.popoverAnchor = null;
       if (anchorBounds) {
@@ -2256,6 +2331,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.popover = null;
     this.popoverClosing = false;
     this.popoverAnchor = null;
+    this.activeExtensionPopover = null;
     this.omnibox = null;
     this.activeAnnotationId = null;
     this.syncZOrderAndVisibility();
@@ -2263,6 +2339,105 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       void this.syncOverlayForTab(this.getActiveTab());
     }
     this.emitState();
+  }
+
+  private resolveExtensionActionsWithPins(
+    rawActions: readonly BrowserExtensionActionSummary[],
+  ): BrowserExtensionActionSummary[] {
+    const savedPins = this.vault.getSettings().pinnedExtensionKeys;
+    const hasCustomPins = Array.isArray(savedPins);
+    const pinSet = new Set(savedPins ?? []);
+    return rawActions.map((item) => ({
+      ...item,
+      pinned: hasCustomPins ? pinSet.has(item.key) : Boolean(item.defaultPinned),
+    }));
+  }
+
+  syncExtensionActions(rawActions: readonly BrowserExtensionActionSummary[]): void {
+    const next = this.resolveExtensionActionsWithPins(rawActions);
+    if (JSON.stringify(next) === JSON.stringify(this.extensionActions)) return;
+    this.extensionActions = next;
+    if (
+      this.activeExtensionPopover &&
+      !next.some((item) => item.key === this.activeExtensionPopover!.key)
+    ) {
+      this.activeExtensionPopover = null;
+      if (this.popover === 'extension-view') {
+        this.popover = null;
+        this.popoverAnchor = null;
+        this.syncZOrderAndVisibility();
+      }
+    }
+    this.emitState();
+  }
+
+  toggleExtensionPin(actionKey: string): BrowserExtensionActionSummary[] {
+    const key = actionKey.trim();
+    if (!key) return this.extensionActions;
+    const current = this.resolveExtensionActionsWithPins(this.extensionActions);
+    const nextPinned = new Set(current.filter((a) => a.pinned).map((a) => a.key));
+    if (nextPinned.has(key)) nextPinned.delete(key);
+    else nextPinned.add(key);
+    this.vault.updateSettings({ pinnedExtensionKeys: [...nextPinned] });
+    this.extensionActions = this.resolveExtensionActionsWithPins(this.extensionActions);
+    this.emitState();
+    return this.extensionActions;
+  }
+
+  openExtensionPopover(actionKey: string, anchorBounds?: BrowserOverlayBounds): void {
+    const target = this.extensionActions.find((item) => item.key === actionKey.trim());
+    if (!target || !target.popoverView) return;
+    if (
+      this.popover === 'extension-view' &&
+      !this.popoverClosing &&
+      this.activeExtensionPopover?.key === target.key
+    ) {
+      this.startAnimatedPopoverClose();
+      return;
+    }
+    const width = Math.max(300, Math.min(520, Math.round(target.popoverWidth ?? 380)));
+    this.activeExtensionPopover = {
+      key: target.key,
+      pluginId: target.pluginId,
+      actionId: target.actionId,
+      title: target.title,
+      ...(target.icon ? { icon: target.icon } : {}),
+      ...(target.iconSources ? { iconSources: { ...target.iconSources } } : {}),
+      viewType: target.popoverView,
+      width,
+    };
+    this.clearPopoverCloseTimer();
+    this.popoverClosing = false;
+    this.popover = 'extension-view';
+    this.omnibox = null;
+    this.activeAnnotationId = null;
+    this.popoverAnchor = anchorBounds ? this.roundBounds(anchorBounds) : this.popoverAnchor;
+    this.syncZOrderAndVisibility();
+    this.getLiveWebContents(this.popoverView)?.focus();
+    this.emitState();
+  }
+
+  clearObservedMedia(tabId?: string): void {
+    const targetId = tabId?.trim() || this.activeTabId || '';
+    if (targetId) {
+      this.mediaObserver.clearTab(targetId);
+    } else {
+      this.mediaObserver.clearAll();
+    }
+    this.emitState();
+  }
+
+  revealSavedDownload(savePath: string): boolean {
+    const raw = (savePath || '').trim();
+    if (!raw) return false;
+    const downloadsRoot = resolve(join(this.storageBaseRoot, this.partitionScope, 'downloads'));
+    const candidate = resolve(raw);
+    const rel = relative(downloadsRoot, candidate);
+    if (!rel || rel === '..' || rel.startsWith('..' + sep)) {
+      return false;
+    }
+    shell.showItemInFolder(candidate);
+    return true;
   }
 
   createTab(url?: string, activate = true): BrowserTabSnapshot {
@@ -2324,6 +2499,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       wc.close();
     }
     this.tabs.delete(tabId);
+    this.mediaObserver.clearTab(tabId);
     this.sessionDiagnostics.recordLifecycle({
       kind: 'tab_closed',
       tabId,
@@ -4494,9 +4670,49 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
     if (method === 'read') {
       const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
-      if (tab.isBlank) return { tab_id: tab.id, url: 'about:blank', title: '新标签页', content: '' };
+      if (tab.isBlank) {
+        if (args.mode === 'media') {
+          return {
+            tab_id: tab.id,
+            url: 'about:blank',
+            title: '新标签页',
+            content: '当前为空白标签页，无媒体资源。',
+            media: {
+              tab_id: tab.id,
+              url: 'about:blank',
+              title: '新标签页',
+              drm_detected: false,
+              dom_media: [],
+              metadata: { og_videos: [], og_audios: [], json_ld_media: [] },
+              resources: [],
+              content: '当前为空白标签页，无媒体资源。',
+            },
+          };
+        }
+        return { tab_id: tab.id, url: 'about:blank', title: '新标签页', content: '' };
+      }
       const readWc = this.getLiveWebContents(tab.view);
       if (!readWc) throw new Error('目标浏览器标签页已关闭。');
+      if (args.mode === 'media') {
+        this.syncTabMetadata(tab);
+        const mediaResult = await inspectTabMedia({
+          tabId: tab.id,
+          pageUrl: tab.url,
+          pageTitle: tab.title,
+          selector: typeof args.selector === 'string' ? args.selector : undefined,
+          inspectManifests: args.inspect_manifests !== false,
+          observer: this.mediaObserver,
+          evaluateJson: <T>(expr: string) => this.cdp.evaluateJson<T>(readWc, expr),
+          guestSession: this.ensureGuestSession(),
+        });
+        return {
+          tab_id: tab.id,
+          url: mediaResult.url,
+          title: mediaResult.title,
+          content: mediaResult.content,
+          media: mediaResult,
+        };
+      }
       const mode =
         args.mode === 'text' || args.mode === 'console' || args.mode === 'network' ? args.mode : 'markdown';
       const result = await this.cdp.readPageContent(readWc, {
@@ -4505,6 +4721,67 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         maxChars: typeof args.max_chars === 'number' ? args.max_chars : 12_000,
       });
       return { tab_id: tab.id, ...result };
+    }
+
+    if (method === 'save_media') {
+      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      if (tab.isBlank) throw new Error('当前标签页为空白页，无法保存媒体资源。');
+      const liveWc = this.getLiveWebContents(tab.view);
+      if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 目标浏览器标签页已关闭。');
+      this.syncTabMetadata(tab);
+
+      const resourceId = typeof args.resource_id === 'string' ? args.resource_id.trim() : undefined;
+      const url = typeof args.url === 'string' ? args.url.trim() : undefined;
+      if (!resourceId && !url) {
+        throw new Error('save_media 需要提供 resource_id 或 url。');
+      }
+
+      // If caller passed a direct DOM/metadata URL before calling read({ mode: "media" }), run one scan first.
+      if (!this.mediaObserver.findResource(tab.id, { resourceId, url })) {
+        await inspectTabMedia({
+          tabId: tab.id,
+          pageUrl: tab.url,
+          pageTitle: tab.title,
+          inspectManifests: true,
+          observer: this.mediaObserver,
+          evaluateJson: <T>(expr: string) => this.cdp.evaluateJson<T>(liveWc, expr),
+          guestSession: this.ensureGuestSession(),
+        }).catch(() => undefined);
+      }
+
+      const downloadsDir = join(this.storageBaseRoot, this.partitionScope, 'downloads');
+      const saved = await saveControlledMediaToDisk({
+        tabId: tab.id,
+        pageUrl: tab.url,
+        resourceId,
+        url,
+        filename: typeof args.filename === 'string' ? args.filename : undefined,
+        maxBytes: typeof args.max_bytes === 'number' ? args.max_bytes : undefined,
+        timeoutMs: typeof args.timeout_ms === 'number' ? args.timeout_ms : undefined,
+        downloadsDir,
+        observer: this.mediaObserver,
+        guestSession: this.ensureGuestSession(),
+      });
+
+      const nowIso = new Date().toISOString();
+      const record: BrowserDownloadItem = {
+        id: `dl_${randomUUID().slice(0, 10)}`,
+        filename: saved.filename,
+        url: saved.url,
+        savePath: saved.save_path,
+        mimeType: saved.mime_type,
+        receivedBytes: saved.bytes,
+        totalBytes: saved.bytes,
+        state: 'completed',
+        startedAt: nowIso,
+        completedAt: nowIso,
+        tabId: tab.id,
+        ...(typeof liveWc.id === 'number' ? { webContentsId: liveWc.id } : {}),
+      };
+      this.downloads.unshift(record);
+      if (this.downloads.length > 50) this.downloads.pop();
+      this.emitState();
+      return saved;
     }
 
     if (method === 'autofill') {

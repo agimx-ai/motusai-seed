@@ -698,6 +698,8 @@ export type SeedEvent =
   | { type: 'workmate.changed'; roomId?: string; receiptId?: string }
   | { type: 'browser_work.changed'; state: import('./browser-work').BrowserWorkStateSnapshot }
   | { type: 'browser_work.open_settings' }
+  | { type: 'browser_work.open_plugins' }
+  | { type: 'browser_work.trigger_extension'; actionKey: string }
   | { type: 'browser_work.toast'; tone: 'success' | 'error'; message: string }
   | { type: 'home.changed' }
   | { type: 'home.navigate'; target: SeedAppNavigationTarget }
@@ -799,6 +801,7 @@ export type SeedApi = {
     pluginId: string;
     token: string;
     background?: boolean;
+    surface?: 'page' | 'popover';
   }): Promise<import('./plugin-view').PluginViewConfiguration | null>;
   sendPluginViewMessage(token: string, message: import('@motus-ai/seed-sdk').RpcMessage): Promise<void>;
   onPluginViewEvent(listener: (event: import('./plugin-view').PluginViewEvent) => void): () => void;
@@ -1290,6 +1293,20 @@ export type SeedApi = {
   ): Promise<void>;
   browserWorkClosePopover(): Promise<void>;
   browserWorkOpenSettings(): Promise<void>;
+  browserWorkOpenExtensionsManager(): Promise<void>;
+  browserWorkSyncExtensionActions(
+    actions: import('./browser-work').BrowserExtensionActionSummary[],
+  ): Promise<void>;
+  browserWorkToggleExtensionPin(
+    actionKey: string,
+  ): Promise<import('./browser-work').BrowserExtensionActionSummary[]>;
+  browserWorkOpenExtensionPopover(
+    actionKey: string,
+    anchorBounds?: import('./browser-work').BrowserOverlayBounds,
+  ): Promise<void>;
+  browserWorkTriggerExtensionAction(actionKey: string): Promise<void>;
+  browserWorkClearObservedMedia(tabId?: string): Promise<void>;
+  browserWorkRevealFile(savePath: string): Promise<boolean>;
   browserWorkSetModalPanel(panel: import('./browser-work').BrowserWorkModalPanel): Promise<void>;
   browserWorkTabCreate(url?: string, activate?: boolean): Promise<import('./browser-work').BrowserTabSnapshot>;
   browserWorkTabSwitch(tabId: string): Promise<void>;
@@ -1655,6 +1672,13 @@ export const ipcChannels = {
   browserWorkOpenPopover: 'seed:browser-work:open-popover',
   browserWorkClosePopover: 'seed:browser-work:close-popover',
   browserWorkOpenSettings: 'seed:browser-work:open-settings',
+  browserWorkOpenExtensionsManager: 'seed:browser-work:open-extensions-manager',
+  browserWorkSyncExtensionActions: 'seed:browser-work:sync-extension-actions',
+  browserWorkToggleExtensionPin: 'seed:browser-work:toggle-extension-pin',
+  browserWorkOpenExtensionPopover: 'seed:browser-work:open-extension-popover',
+  browserWorkTriggerExtensionAction: 'seed:browser-work:trigger-extension-action',
+  browserWorkClearObservedMedia: 'seed:browser-work:clear-observed-media',
+  browserWorkRevealFile: 'seed:browser-work:reveal-file',
   browserWorkSetModalPanel: 'seed:browser-work:set-modal-panel',
   browserWorkTabCreate: 'seed:browser-work:tab-create',
   browserWorkTabSwitch: 'seed:browser-work:tab-switch',

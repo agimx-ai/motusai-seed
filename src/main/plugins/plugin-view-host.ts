@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
-import { dialog, type BrowserWindow, type OpenDialogOptions, type Session } from 'electron';
+import { dialog, type BrowserWindow, type OpenDialogOptions, type Session, type WebContents } from 'electron';
 import { z } from 'zod';
 import { PluginRpcPeer, type PluginDataSnapshot, type RpcMessage, type SeedPluginManagedConfig } from '@motus-ai/seed-sdk';
 import { ipcChannels, type SeedPluginRuntimeDefinition } from '../../shared/contracts';
@@ -135,6 +135,13 @@ function registerResources(session: Session, host: SeedPluginViewHost) {
 }
 
 /** A scoped service/resource broker for trusted DOM plugins, not a rendering surface. */
+type MountedPopoverClient = {
+  window: BrowserWindow;
+  webContents: WebContents;
+  token: string;
+  rpc: PluginRpcPeer;
+};
+
 export class SeedPluginViewHost {
   readonly generation = randomUUID();
   private rpc?: PluginRpcPeer;
@@ -145,6 +152,8 @@ export class SeedPluginViewHost {
   private stopped = false;
   private selectingFiles = false;
   private releaseResources?: () => void;
+  private readonly popoverClients = new Map<string, MountedPopoverClient>();
+  private readonly extraSessionReleases = new Map<Session, () => void>();
 
   get active() {
     return !this.stopped;
@@ -234,6 +243,10 @@ export class SeedPluginViewHost {
       );
     }
     if (visible) this.mounted = true;
+    return this.buildConfiguration();
+  }
+
+  private buildConfiguration(): PluginViewConfiguration {
     const base = 'seed-plugin://' + this.generation + '/';
     const baseManifest = this.plugin.sdk_manifest!;
     const manifest = this.managedOverride?.displayName
@@ -253,8 +266,97 @@ export class SeedPluginViewHost {
     };
   }
 
+  /**
+   * Mounts a lightweight secondary popover client (e.g. Delegate's top-most Liquid Glass `popoverView`)
+   * without disturbing the primary product window's mounted page/background session.
+   */
+  mountPopover(owner: BrowserWindow, senderWebContents: WebContents, token: string): PluginViewConfiguration {
+    this.assertActive();
+    if (owner.isDestroyed() || senderWebContents.isDestroyed()) {
+      throw new Error('Plugin popover owner is unavailable.');
+    }
+    const existing = this.popoverClients.get(token);
+    if (existing) {
+      return this.buildConfiguration();
+    }
+    const targetSession = senderWebContents.session;
+    if (!this.releaseResources) {
+      this.releaseResources = registerResources(targetSession, this);
+    } else if (this.owner && !this.owner.isDestroyed() && this.owner.webContents.session !== targetSession) {
+      if (!this.extraSessionReleases.has(targetSession)) {
+        this.extraSessionReleases.set(targetSession, registerResources(targetSession, this));
+      }
+    }
+    const sendToPopover = (
+      event:
+        | Omit<Extract<PluginViewEvent, { type: 'message' }>, 'token'>
+        | Omit<Extract<PluginViewEvent, { type: 'appearance' }>, 'token'>
+        | Omit<Extract<PluginViewEvent, { type: 'stop' }>, 'token'>,
+    ) => {
+      if (!senderWebContents.isDestroyed()) {
+        senderWebContents.send(ipcChannels.pluginViewEvent, { token, ...event });
+      }
+    };
+    const rpc = new PluginRpcPeer(
+      this.generation,
+      (message) => sendToPopover({ type: 'message', message }),
+      async (method, args, signal) => {
+        const assertCurrent = () => {
+          this.assertActive();
+          if (
+            !this.popoverClients.has(token) ||
+            owner.isDestroyed() ||
+            senderWebContents.isDestroyed() ||
+            signal.aborted
+          ) {
+            throw new Error('Plugin popover owner is no longer active.');
+          }
+        };
+        assertCurrent();
+        const id = this.plugin.package_id;
+        if (method === 'runtime.reload') {
+          if (!this.services.reloadService) throw new Error('Plugin service reload is unavailable.');
+          await this.services.reloadService(id);
+          return null;
+        }
+        if (method === 'data.load') return await this.services.loadData(id);
+        if (method === 'data.save') {
+          if (!Number.isSafeInteger(args.revision) || Number(args.revision) < 0)
+            throw new Error('Invalid data revision.');
+          return await this.services.saveData(id, args.data, Number(args.revision), assertCurrent);
+        }
+        if (method.startsWith('service.'))
+          return await this.services.call(id, method.slice('service.'.length), args, signal);
+        throw new Error('Unknown plugin popover operation.');
+      },
+    );
+    this.popoverClients.set(token, { window: owner, webContents: senderWebContents, token, rpc });
+    return this.buildConfiguration();
+  }
+
+  hasPopover(token: string): boolean {
+    return this.popoverClients.has(token);
+  }
+
+  unmountPopover(token: string): void {
+    const client = this.popoverClients.get(token);
+    if (!client) return;
+    this.popoverClients.delete(token);
+    client.rpc.close();
+  }
+
   async receive(owner: BrowserWindow, token: string, message: unknown) {
     this.assertActive();
+    const popoverClient = this.popoverClients.get(token);
+    if (popoverClient) {
+      if (popoverClient.window !== owner || owner.isDestroyed() || popoverClient.webContents.isDestroyed()) {
+        throw new Error('Invalid plugin view owner.');
+      }
+      const encoded = JSON.stringify(message);
+      if (!encoded || encoded.length > 2 * 1024 * 1024) throw new Error('Invalid plugin view message size.');
+      await popoverClient.rpc.receive(message as RpcMessage);
+      return;
+    }
     if (this.owner !== owner || this.token !== token || owner.isDestroyed())
       throw new Error('Invalid plugin view owner.');
     const encoded = JSON.stringify(message);
@@ -278,28 +380,61 @@ export class SeedPluginViewHost {
   }
 
   owns(owner: BrowserWindow, token: string): boolean {
-    return this.active && this.owner === owner && this.token === token;
+    if (!this.active) return false;
+    if (this.owner === owner && this.token === token) return true;
+    const popoverClient = this.popoverClients.get(token);
+    return Boolean(popoverClient && popoverClient.window === owner);
   }
 
   sendEvent(name: string, data: unknown): void {
-    if (!this.active || !this.rpc) return;
-    void this.rpc.call('view.event', { name, data }).catch((error) => {
-      if (this.active) this.report(error);
-    });
+    if (!this.active) return;
+    if (this.rpc) {
+      void this.rpc.call('view.event', { name, data }).catch((error) => {
+        if (this.active) this.report(error);
+      });
+    }
+    for (const client of this.popoverClients.values()) {
+      void client.rpc.call('view.event', { name, data }).catch(() => undefined);
+    }
   }
 
   setAppearance(appearance: Pick<PluginViewConfiguration, 'locale' | 'theme'>): void {
     this.appearance = appearance;
-    if (this.active) this.send({ type: 'appearance', appearance });
+    if (!this.active) return;
+    this.send({ type: 'appearance', appearance });
+    for (const client of this.popoverClients.values()) {
+      if (!client.webContents.isDestroyed()) {
+        client.webContents.send(ipcChannels.pluginViewEvent, {
+          token: client.token,
+          type: 'appearance',
+          appearance,
+        });
+      }
+    }
   }
 
   async destroy(reason: PluginViewStopReason = 'replaced'): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     this.send({ type: 'stop', reason });
+    for (const client of this.popoverClients.values()) {
+      if (!client.webContents.isDestroyed()) {
+        client.webContents.send(ipcChannels.pluginViewEvent, {
+          token: client.token,
+          type: 'stop',
+          reason,
+        });
+      }
+      client.rpc.close();
+    }
+    this.popoverClients.clear();
     this.mounted = false;
     this.rpc?.close();
     this.releaseResources?.();
+    for (const release of this.extraSessionReleases.values()) {
+      release();
+    }
+    this.extraSessionReleases.clear();
     this.owner = undefined;
   }
 }

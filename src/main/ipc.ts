@@ -62,7 +62,7 @@ export function registerIpc(runtime: SeedRuntime) {
   handle(ipcChannels.mountPluginView, (event, input) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) throw new Error('Plugin view requires the product window.');
-    return runtime.mountPluginView(window, mountPluginViewSchema.parse(input));
+    return runtime.mountPluginView(window, mountPluginViewSchema.parse(input), event.sender);
   });
   handle(ipcChannels.unmountPluginView, (event, token, release) => {
     const window = BrowserWindow.fromWebContents(event.sender);
@@ -1336,6 +1336,8 @@ export function registerIpc(runtime: SeedRuntime) {
           'recording',
           'annotation-comment',
           'annotations-preview',
+          'extensions',
+          'extension-view',
         ])
         .nullable()
         .parse(kind),
@@ -1344,6 +1346,54 @@ export function registerIpc(runtime: SeedRuntime) {
   );
   handle(ipcChannels.browserWorkClosePopover, () => runtime.browserWorkClosePopover());
   handle(ipcChannels.browserWorkOpenSettings, () => runtime.browserWorkOpenSettings());
+  handle(ipcChannels.browserWorkOpenExtensionsManager, () => runtime.browserWorkOpenExtensionsManager());
+  handle(ipcChannels.browserWorkSyncExtensionActions, (_event, actions) =>
+    runtime.browserWorkSyncExtensionActions(
+      z
+        .array(
+          z.object({
+            key: z.string().min(1).max(200),
+            pluginId: z.string().min(1).max(160),
+            actionId: z.string().min(1).max(128),
+            title: z.string().min(1).max(80),
+            description: z.string().max(180).optional(),
+            icon: z.string().max(64).optional(),
+            iconSources: z
+              .object({
+                light: z.string().min(1).max(512),
+                dark: z.string().min(1).max(512).optional(),
+              })
+              .optional(),
+            popoverView: z.string().min(1).max(128).optional(),
+            popoverWidth: z.number().min(300).max(520).optional(),
+            badge: z.union([z.number(), z.string().max(8)]).optional(),
+            pinned: z.boolean(),
+            defaultPinned: z.boolean().optional(),
+            order: z.number().optional(),
+          }),
+        )
+        .max(64)
+        .parse(actions),
+    ),
+  );
+  handle(ipcChannels.browserWorkToggleExtensionPin, (_event, actionKey) =>
+    runtime.browserWorkToggleExtensionPin(z.string().min(1).max(200).parse(actionKey)),
+  );
+  handle(ipcChannels.browserWorkOpenExtensionPopover, (_event, actionKey, anchorBounds) =>
+    runtime.browserWorkOpenExtensionPopover(
+      z.string().min(1).max(200).parse(actionKey),
+      browserOverlayBoundsSchema.optional().parse(anchorBounds),
+    ),
+  );
+  handle(ipcChannels.browserWorkTriggerExtensionAction, (_event, actionKey) =>
+    runtime.browserWorkTriggerExtensionAction(z.string().min(1).max(200).parse(actionKey)),
+  );
+  handle(ipcChannels.browserWorkClearObservedMedia, (_event, tabId) =>
+    runtime.browserWorkClearObservedMedia(z.string().min(1).max(120).optional().parse(tabId)),
+  );
+  handle(ipcChannels.browserWorkRevealFile, (_event, savePath) =>
+    runtime.browserWorkRevealFile(z.string().min(1).max(2048).parse(savePath)),
+  );
   handle(ipcChannels.browserWorkSetModalPanel, (_event, panel) =>
     runtime.browserWorkSetModalPanel(
       z

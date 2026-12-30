@@ -439,6 +439,12 @@ export type SeedDiagnosticService = {
 };
 
 export { PluginSettingsStore, type PluginSettingsSnapshot } from './settings.js';
+export type {
+  PluginBrowserAction,
+  PluginBrowserActionHandle,
+  PluginBrowserExtensions,
+  PluginBrowserTabContext,
+} from './browser-extension.js';
 export { capabilityService, createCapabilityClient } from './capability-client.js';
 export { createPluginResources, type PluginResources, type PluginFilePicker } from './resources.js';
 export { capabilityPackageMetadata } from './capability.js';

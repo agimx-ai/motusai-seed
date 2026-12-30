@@ -54,6 +54,7 @@ import { pluginDataCleanupFeedback } from './features/plugins/plugin-data-cleanu
 import type { PluginHeaderNavigation } from './features/plugins/plugin-navigation';
 import { userFacingErrorMessage } from './lib/errors';
 import { useSeedI18n } from './i18n';
+import { pluginBrowserExtensions } from './features/plugins/plugin-browser-extensions';
 import { usePluginFrontends } from './features/plugins/use-plugin-frontends';
 import { useObsidianIntegration } from './features/plugins/use-obsidian-integration';
 import { pluginSidebar } from './features/plugins/plugin-sidebar';
@@ -546,6 +547,10 @@ export default function App() {
     return api.subscribe((event) => {
       if (event.type === 'browser_work.open_settings') {
         dispatchHistory({ type: 'open', page: { view: 'browser-settings' } });
+      } else if (event.type === 'browser_work.open_plugins') {
+        dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });
+      } else if (event.type === 'browser_work.trigger_extension') {
+        pluginBrowserExtensions.triggerAction(event.actionKey);
       }
     });
   }, [delegateEnabled]);

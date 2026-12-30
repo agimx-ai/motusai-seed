@@ -49,6 +49,8 @@ export type BrowserPopoverKind =
   | 'recording'
   | 'annotation-comment'
   | 'annotations-preview'
+  | 'extensions'
+  | 'extension-view'
   | null;
 
 export type BrowserOmniboxSuggestion = {
@@ -108,6 +110,7 @@ export type BrowserTabSnapshot = {
   devicePreset: BrowserDevicePreset;
   active: boolean;
   isBlank: boolean;
+  mediaCount?: number;
 };
 
 export type BrowserElementRect = {
@@ -260,12 +263,126 @@ export type BrowserComposerUiState = {
   approvalMode: BuiltinAgentApprovalMode | '';
 };
 
+export type BrowserExtensionActionSummary = {
+  key: string;
+  pluginId: string;
+  actionId: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  iconSources?: { light: string; dark?: string };
+  popoverView?: string;
+  popoverWidth?: number;
+  badge?: number | string;
+  pinned: boolean;
+  defaultPinned?: boolean;
+  order?: number;
+};
+
+export type BrowserActiveExtensionPopover = {
+  key: string;
+  pluginId: string;
+  actionId: string;
+  title: string;
+  icon?: string;
+  iconSources?: { light: string; dark?: string };
+  viewType: string;
+  width: number;
+};
+
+export type BrowserDomMediaElement = {
+  tag: 'video' | 'audio';
+  current_src: string;
+  src?: string;
+  sources: Array<{ src: string; type?: string; label?: string }>;
+  tracks: Array<{ kind: string; label?: string; srclang?: string; src?: string }>;
+  poster?: string;
+  width?: number;
+  height?: number;
+  duration: number | null;
+  current_time: number;
+  ready_state: number;
+  paused: boolean;
+  muted: boolean;
+  is_blob: boolean;
+  drm_protected: boolean;
+  audio_track_count?: number;
+  video_track_count?: number;
+  text_track_count: number;
+};
+
+export type BrowserPageMediaMetadata = {
+  title?: string;
+  poster?: string;
+  og_videos: Array<{ url: string; mime_type?: string; width?: number; height?: number }>;
+  og_audios: Array<{ url: string; mime_type?: string }>;
+  json_ld_media: Array<{
+    type: string;
+    name?: string;
+    content_url?: string;
+    embed_url?: string;
+    encoding_format?: string;
+    duration?: string;
+    thumbnail_url?: string;
+  }>;
+};
+
+export type BrowserObservedMediaKind = 'video' | 'audio' | 'manifest_hls' | 'manifest_dash' | 'media';
+
+export type BrowserObservedMediaResource = {
+  resource_id: string;
+  url: string;
+  kind: BrowserObservedMediaKind;
+  format: string;
+  mime_type: string;
+  filename_hint?: string;
+  content_length?: number;
+  is_partial_range: boolean;
+  request_count: number;
+  drm_protected: boolean;
+  source: 'network' | 'dom' | 'metadata' | 'manifest_variant';
+  width?: number;
+  height?: number;
+  bandwidth?: number;
+  codecs?: string;
+  language?: string;
+  label?: string;
+  parent_resource_id?: string;
+  page_url?: string;
+  observed_at: string;
+};
+
+export type BrowserMediaInspectResult = {
+  tab_id: string;
+  url: string;
+  title: string;
+  drm_detected: boolean;
+  dom_media: BrowserDomMediaElement[];
+  metadata: BrowserPageMediaMetadata;
+  resources: BrowserObservedMediaResource[];
+  content: string;
+};
+
+export type BrowserSaveMediaResult = {
+  ok: true;
+  tab_id: string;
+  resource_id: string;
+  url: string;
+  save_path: string;
+  filename: string;
+  mime_type: string;
+  bytes: number;
+  duration_ms: number;
+  assembled_segments?: number;
+};
+
 export type BrowserSettingsState = {
   homeUrl: string;
   autoPromptSavePassword: boolean;
   executorModelProfileId: string;
   defaultDevicePreset: BrowserDevicePreset;
   glowPreset: BrowserGlowPreset;
+  pinnedExtensionKeys?: string[];
 };
 
 export type BrowserFindInPageState = {
@@ -313,6 +430,8 @@ export type BrowserWorkStateSnapshot = {
   downloads: BrowserDownloadItem[];
   settings: BrowserSettingsState;
   pagePlaceholderDataUrl: string | null;
+  extensionActions?: BrowserExtensionActionSummary[];
+  activeExtensionPopover?: BrowserActiveExtensionPopover | null;
 };
 
 export type BrowserBookmarkImportResult = {

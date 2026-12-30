@@ -5921,7 +5921,23 @@ export class SeedRuntime {
     }
   }
 
-  async mountPluginView(owner: BrowserWindow, input: { pluginId: string; token: string; background?: boolean }) {
+  async mountPluginView(
+    owner: BrowserWindow,
+    input: { pluginId: string; token: string; background?: boolean; surface?: 'page' | 'popover' },
+    senderWebContents?: Electron.WebContents,
+  ) {
+    if (input.surface === 'popover') {
+      await this.waitForPluginServices();
+      if (this.stopping || owner.isDestroyed() || this.pluginUninstallOperations.has(input.pluginId)) {
+        return null;
+      }
+      const plugin = this.runtimePlugins.find(
+        (candidate) => candidate.package_id === input.pluginId && candidate.api_version === 2,
+      );
+      if (!plugin || !this.pluginIsAuthorized(plugin.package_id)) throw new Error('Plugin view is unavailable.');
+      const host = this.ensurePluginView(plugin);
+      return host.mountPopover(owner, senderWebContents ?? owner.webContents, input.token);
+    }
     if (input.background) return this.preparePluginView(owner, input);
     const previous = this.pluginViewMounts.get(owner);
     previous?.controller.abort();
@@ -5968,6 +5984,13 @@ export class SeedRuntime {
   }
 
   unmountPluginView(owner: BrowserWindow, token: string, release = false) {
+    const popoverHost = [...this.pluginViewHosts.values()].find(
+      (candidate) => typeof candidate.hasPopover === 'function' && candidate.hasPopover(token),
+    );
+    if (popoverHost) {
+      popoverHost.unmountPopover(token);
+      return;
+    }
     if (release) this.pluginViewPreparations.get(owner)?.get(token)?.controller.abort();
     const request = this.pluginViewMounts.get(owner);
     if (request?.token === token) {
@@ -14315,6 +14338,41 @@ export class SeedRuntime {
   browserWorkOpenSettings() {
     this.browserWorkspace.closePopover();
     this.emit({ type: 'browser_work.open_settings' });
+  }
+
+  browserWorkOpenExtensionsManager() {
+    this.browserWorkspace.closePopover();
+    this.emit({ type: 'browser_work.open_plugins' });
+  }
+
+  browserWorkSyncExtensionActions(
+    actions: import('../shared/browser-work').BrowserExtensionActionSummary[],
+  ) {
+    this.browserWorkspace.syncExtensionActions(actions);
+  }
+
+  browserWorkToggleExtensionPin(actionKey: string) {
+    return this.browserWorkspace.toggleExtensionPin(actionKey);
+  }
+
+  browserWorkOpenExtensionPopover(
+    actionKey: string,
+    anchorBounds?: import('../shared/browser-work').BrowserOverlayBounds,
+  ) {
+    this.browserWorkspace.openExtensionPopover(actionKey, anchorBounds);
+  }
+
+  browserWorkTriggerExtensionAction(actionKey: string) {
+    this.browserWorkspace.closePopover();
+    this.emit({ type: 'browser_work.trigger_extension', actionKey });
+  }
+
+  browserWorkClearObservedMedia(tabId?: string) {
+    this.browserWorkspace.clearObservedMedia(tabId);
+  }
+
+  browserWorkRevealFile(savePath: string) {
+    return this.browserWorkspace.revealSavedDownload(savePath);
   }
 
   async browserWorkSetModalPanel(panel: import('../shared/browser-work').BrowserWorkModalPanel) {

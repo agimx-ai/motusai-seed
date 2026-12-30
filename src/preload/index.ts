@@ -197,6 +197,13 @@ const ipcChannels = {
   browserWorkOpenPopover: 'seed:browser-work:open-popover',
   browserWorkClosePopover: 'seed:browser-work:close-popover',
   browserWorkOpenSettings: 'seed:browser-work:open-settings',
+  browserWorkOpenExtensionsManager: 'seed:browser-work:open-extensions-manager',
+  browserWorkSyncExtensionActions: 'seed:browser-work:sync-extension-actions',
+  browserWorkToggleExtensionPin: 'seed:browser-work:toggle-extension-pin',
+  browserWorkOpenExtensionPopover: 'seed:browser-work:open-extension-popover',
+  browserWorkTriggerExtensionAction: 'seed:browser-work:trigger-extension-action',
+  browserWorkClearObservedMedia: 'seed:browser-work:clear-observed-media',
+  browserWorkRevealFile: 'seed:browser-work:reveal-file',
   browserWorkSetModalPanel: 'seed:browser-work:set-modal-panel',
   browserWorkTabCreate: 'seed:browser-work:tab-create',
   browserWorkTabSwitch: 'seed:browser-work:tab-switch',
@@ -488,6 +495,19 @@ const api: SeedApi = {
     ipcRenderer.invoke(ipcChannels.browserWorkOpenPopover, kind, anchorBounds),
   browserWorkClosePopover: () => ipcRenderer.invoke(ipcChannels.browserWorkClosePopover),
   browserWorkOpenSettings: () => ipcRenderer.invoke(ipcChannels.browserWorkOpenSettings),
+  browserWorkOpenExtensionsManager: () => ipcRenderer.invoke(ipcChannels.browserWorkOpenExtensionsManager),
+  browserWorkSyncExtensionActions: (actions) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkSyncExtensionActions, actions),
+  browserWorkToggleExtensionPin: (actionKey) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkToggleExtensionPin, actionKey),
+  browserWorkOpenExtensionPopover: (actionKey, anchorBounds) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkOpenExtensionPopover, actionKey, anchorBounds),
+  browserWorkTriggerExtensionAction: (actionKey) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkTriggerExtensionAction, actionKey),
+  browserWorkClearObservedMedia: (tabId) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkClearObservedMedia, tabId),
+  browserWorkRevealFile: (savePath) =>
+    ipcRenderer.invoke(ipcChannels.browserWorkRevealFile, savePath),
   browserWorkSetModalPanel: (panel) => ipcRenderer.invoke(ipcChannels.browserWorkSetModalPanel, panel),
   browserWorkTabCreate: (url, activate) => ipcRenderer.invoke(ipcChannels.browserWorkTabCreate, url, activate),
   browserWorkTabSwitch: (tabId) => ipcRenderer.invoke(ipcChannels.browserWorkTabSwitch, tabId),

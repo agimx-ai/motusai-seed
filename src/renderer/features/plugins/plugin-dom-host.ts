@@ -310,3 +310,146 @@ export function retainPluginDom(pluginId: string, onError: (error: unknown) => v
     host.release(lease);
   };
 }
+
+/**
+ * Ephemerally mounts a plugin's registered browser-action popover view directly into a scoped DOM
+ * container inside Delegate's top-most Liquid Glass `popoverView` (`surface: 'popover'`).
+ * Never disturbs the main window's long-lived plugin session or stops its isolated backend service.
+ */
+export function mountPluginPopoverDom(
+  pluginId: string,
+  viewType: string,
+  container: HTMLElement,
+  onError: (error: unknown) => void,
+  onLoadingChange?: (loading: boolean) => void,
+): () => void {
+  const token = crypto.randomUUID();
+  const lifetime = new AbortController();
+  const rootEl = document.createElement('div');
+  rootEl.dataset.pluginViewOwner = pluginId;
+  rootEl.dataset.pluginPopoverView = viewType;
+  rootEl.className = 'seed-plugin-content seed-plugin-popover';
+
+  let stopped = false;
+  let styleEl: HTMLLinkElement | undefined;
+  let peer: sdk.PluginRpcPeer | undefined;
+  let controller: PluginViewController | undefined;
+  let releaseEvents: (() => void) | undefined;
+
+  const dispose = () => {
+    if (stopped) return;
+    stopped = true;
+    lifetime.abort(new Error('Plugin popover closed.'));
+    releaseEvents?.();
+    peer?.close();
+    styleEl?.remove();
+    rootEl.remove();
+    void window.motusSeed.unmountPluginView(token);
+    void controller?.stop().catch(() => undefined);
+  };
+
+  void (async () => {
+    onLoadingChange?.(true);
+    try {
+      const configuration = await window.motusSeed.mountPluginView({
+        pluginId,
+        token,
+        surface: 'popover',
+      });
+      if (!configuration || stopped) return;
+
+      const toolbar = document.createElement('nav');
+      toolbar.hidden = true;
+      const content = document.createElement('div');
+      content.className = 'seed-plugin-body';
+      const status = document.createElement('footer');
+      status.hidden = true;
+      rootEl.append(toolbar, content, status);
+
+      peer = new sdk.PluginRpcPeer(
+        configuration.generation,
+        (message) => {
+          if (stopped) return;
+          void window.motusSeed.sendPluginViewMessage(token, message).catch(() => dispose());
+        },
+        async (method, args) => {
+          if (method !== 'view.event') throw new Error('Unknown plugin popover control operation.');
+          controller?.app.events.trigger(String(args.name), args.data);
+          return null;
+        },
+      );
+
+      releaseEvents = window.motusSeed.onPluginViewEvent((event) => {
+        if (stopped || event.token !== token) return;
+        if (event.type === 'message') void peer?.receive(event.message);
+        else if (event.type === 'stop') dispose();
+        else void controller?.setAppearance(event.appearance).catch(() => undefined);
+      });
+
+      if (configuration.styleUrl) {
+        styleEl = document.createElement('link');
+        styleEl.rel = 'stylesheet';
+        styleEl.href = configuration.styleUrl;
+        await new Promise<void>((resolve, reject) => {
+          const finish = (err?: unknown) => {
+            clearTimeout(timeout);
+            lifetime.signal.removeEventListener('abort', onAbort);
+            if (styleEl) styleEl.onload = styleEl.onerror = null;
+            if (err) reject(err);
+            else resolve();
+          };
+          const onAbort = () => finish(lifetime.signal.reason);
+          const timeout = setTimeout(() => finish(new Error('Plugin stylesheet loading timed out.')), 15_000);
+          lifetime.signal.addEventListener('abort', onAbort, { once: true });
+          styleEl!.onload = () => finish();
+          styleEl!.onerror = () => finish(new Error('Plugin stylesheet failed to load.'));
+          document.head.append(styleEl!);
+        });
+      }
+      if (stopped) return;
+
+      controller = new PluginViewController(
+        { toolbar, content, status },
+        {
+          resources: sdk.createPluginResources(configuration.entryUrl, configuration.resources ?? []),
+          reloadService: () => peer!.call('runtime.reload'),
+          clipboard: {
+            writeText: async (text) => {
+              if (stopped) return;
+              await window.motusWindow.copyText(text);
+            },
+          },
+          data: {
+            load: () => peer!.call('data.load'),
+            save: (data, revision) => peer!.call('data.save', { data, revision }),
+          },
+          service: { call: (method, args, signal) => peer!.call('service.' + method, args, signal) },
+        },
+        configuration,
+        (err) => {
+          if (!stopped) onError(err);
+        },
+        undefined,
+        { surface: 'popover' },
+      );
+
+      const bundle = await loadPluginBundle(configuration.entryUrl);
+      if (stopped) return;
+      await controller.start(pluginViewConstructor(bundle, modules, configuration.entryUrl), configuration.manifest);
+      if (stopped) return;
+      container.append(rootEl);
+      await controller.setAppearance(configuration);
+      if (stopped) return;
+      await controller.show({ view: viewType });
+      if (!stopped) onLoadingChange?.(false);
+    } catch (error) {
+      if (!stopped) {
+        onLoadingChange?.(false);
+        onError(error);
+      }
+      dispose();
+    }
+  })();
+
+  return dispose;
+}

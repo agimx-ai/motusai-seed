@@ -4,9 +4,11 @@ import {
   ArrowLeft,
   ArrowRight,
   Globe,
+  icons as lucideIcons,
   KeyRound,
   MoreHorizontal,
   Plus,
+  Puzzle,
   RotateCw,
   ScanSearch,
   ScrollText,
@@ -14,9 +16,43 @@ import {
   X,
 } from 'lucide-react';
 import { Button, Input, Tooltip } from '@motus-ai/seed-sdk/react';
-import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
+import type { BrowserExtensionActionSummary, BrowserWorkStateSnapshot } from '../../../shared/browser-work';
 import { HeaderActionButton } from '../../components/HeaderActionButton';
 import { buildRecordingStoryboardSlides } from './BrowserRecordingSidebar';
+
+function ExtensionActionIcon({
+  action,
+  size = 14,
+}: {
+  action: Pick<BrowserExtensionActionSummary, 'icon' | 'iconSources'>;
+  size?: number;
+}) {
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+  const assetSrc = action.iconSources
+    ? isDark
+      ? action.iconSources.dark || action.iconSources.light
+      : action.iconSources.light
+    : undefined;
+  if (assetSrc) {
+    return (
+      <img
+        src={assetSrc}
+        alt=""
+        style={{ width: size, height: size }}
+        className="shrink-0 rounded-[3px] object-contain"
+      />
+    );
+  }
+  if (action.icon) {
+    const pascal = action.icon.replace(/(^|-)([a-z])/g, (_m, _d, ch: string) => ch.toUpperCase());
+    const IconComp = lucideIcons[pascal as keyof typeof lucideIcons];
+    if (IconComp) {
+      return <IconComp size={size} strokeWidth={1.85} className="shrink-0" aria-hidden="true" />;
+    }
+  }
+  return <Puzzle size={size} strokeWidth={1.85} className="shrink-0" aria-hidden="true" />;
+}
 
 function TabFavicon({ url, host, isBlank }: { url?: string; host: string; isBlank: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -76,6 +112,8 @@ export function BrowserTopBar({
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const vaultBtnRef = useRef<HTMLButtonElement>(null);
   const playbooksBtnRef = useRef<HTMLButtonElement>(null);
+  const extensionsBtnRef = useRef<HTMLButtonElement>(null);
+  const extensionsGroupRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!urlFocused) {
@@ -150,7 +188,7 @@ export function BrowserTopBar({
     : 0;
 
   const openAnchoredPopover = (
-    kind: 'more-menu' | 'vault' | 'playbooks' | 'recording',
+    kind: 'more-menu' | 'vault' | 'playbooks' | 'recording' | 'extensions',
     btn: HTMLButtonElement | null,
   ) => {
     if (!btn) return;
@@ -169,10 +207,12 @@ export function BrowserTopBar({
     (state.popover === 'playbooks' ||
       state.popover === 'recording' ||
       state.popover === 'vault' ||
-      state.popover === 'more-menu');
+      state.popover === 'more-menu' ||
+      state.popover === 'extensions' ||
+      state.popover === 'extension-view');
 
   // Mirror Workbench's single-click outside dismiss: clicks anywhere on the unobstructed top bar
-  // or left sidebar (outside our 3 trigger buttons) smoothly close the open popover without
+  // or left sidebar (outside our popover trigger buttons) smoothly close the open popover without
   // swallowing the user's click, and Escape works even while focus stays in the main window.
   useEffect(() => {
     if (!isTopHeaderPopoverOpen) return;
@@ -182,7 +222,8 @@ export function BrowserTopBar({
         target &&
         (playbooksBtnRef.current?.contains(target) ||
           vaultBtnRef.current?.contains(target) ||
-          moreBtnRef.current?.contains(target))
+          moreBtnRef.current?.contains(target) ||
+          extensionsGroupRef.current?.contains(target))
       ) {
         return;
       }
@@ -547,7 +588,7 @@ export function BrowserTopBar({
 
           {/* Address & Controls Row — shown only once a webpage is open (hidden on clean blank start page) */}
           {showAddressRow && (
-            <div className={`flex items-center justify-between gap-2 px-3 ${headerContainer ? 'h-[44px]' : 'h-[44px] pb-1'}`}>
+            <div className={`flex items-center justify-between gap-2 px-1.5 ${headerContainer ? 'h-[44px]' : 'h-[44px] pb-1'}`}>
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {/* Nav pill with divider between → and ↻ */}
             <div className="flex h-8 shrink-0 items-center rounded-full border border-input/80 bg-background px-0.5 dark:bg-input/25">
@@ -689,6 +730,90 @@ export function BrowserTopBar({
                 </Tooltip>
               )}
             </form>
+
+            {/* Delegate Extensions: pinned extension icons + Extensions puzzle menu */}
+            <div ref={extensionsGroupRef} className="flex shrink-0 items-center gap-1">
+              {(state.extensionActions ?? [])
+                .filter((item) => item.pinned)
+                .map((ext) => {
+                  const isActivePopover =
+                    state.popover === 'extension-view' &&
+                    !state.popoverClosing &&
+                    state.activeExtensionPopover?.key === ext.key;
+                  return (
+                    <Tooltip
+                      key={ext.key}
+                      content={isActivePopover ? '' : ext.title}
+                      side="top"
+                    >
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={ext.title}
+                        aria-expanded={isActivePopover}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          if (ext.popoverView) {
+                            void window.motusSeed.browserWorkOpenExtensionPopover(ext.key, {
+                              x: Math.round(rect.left),
+                              y: Math.round(rect.top),
+                              width: Math.round(rect.width),
+                              height: Math.round(rect.height),
+                            });
+                          } else {
+                            void window.motusSeed.browserWorkTriggerExtensionAction(ext.key);
+                          }
+                        }}
+                        className={`relative size-8 rounded-full border border-input/80 shadow-none ${
+                          isActivePopover
+                            ? 'bg-black/[0.08] text-foreground dark:bg-white/[0.14]'
+                            : 'bg-background text-muted-foreground hover:text-foreground dark:bg-input/25'
+                        }`}
+                      >
+                        <ExtensionActionIcon action={ext} size={14.5} />
+                        {ext.badge !== undefined && (
+                          <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-semibold leading-none tabular-nums text-primary-foreground shadow-xs">
+                            {ext.badge}
+                          </span>
+                        )}
+                      </Button>
+                    </Tooltip>
+                  );
+                })}
+              <Tooltip
+                content={state.popover === 'extensions' && !state.popoverClosing ? '' : '扩展程序'}
+                side="top"
+              >
+                <Button
+                  ref={extensionsBtnRef}
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="扩展程序"
+                  aria-haspopup="dialog"
+                  aria-expanded={state.popover === 'extensions' && !state.popoverClosing}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    openAnchoredPopover('extensions', extensionsBtnRef.current);
+                  }}
+                  className={`relative size-8 rounded-full border border-input/80 shadow-none ${
+                    state.popover === 'extensions' && !state.popoverClosing
+                      ? 'bg-black/[0.08] text-foreground dark:bg-white/[0.14]'
+                      : 'bg-background text-muted-foreground hover:text-foreground dark:bg-input/25'
+                  }`}
+                >
+                  <Puzzle size={14.5} strokeWidth={1.85} aria-hidden="true" />
+                  {(state.extensionActions ?? []).some((a) => !a.pinned && a.badge !== undefined) && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-primary"
+                    />
+                  )}
+                </Button>
+              </Tooltip>
+            </div>
           </div>
             </div>
           )}

@@ -32,6 +32,7 @@ export type BrowserPlaybookStepAction =
   | 'wait_for'
   | 'extract'
   | 'capture_long_screenshot'
+  | 'save_media'
   | 'wait_download'
   | 'handover_login';
 
@@ -61,6 +62,9 @@ export type BrowserPlaybookStep = {
   timeout_ms?: number;
   extract_key?: string;
   extract_mode?: 'table' | 'list' | 'text';
+  media_kind?: 'video' | 'audio' | 'any';
+  prefer?: 'largest' | 'latest' | 'highest_resolution';
+  max_bytes?: number;
   expect_download?: string;
   on_login_required?: 'handover' | 'fail';
 };

@@ -670,6 +670,18 @@ export class BrowserVaultStore {
       patch.glowPreset === 'spark'
         ? { glowPreset: patch.glowPreset }
         : {}),
+      ...(Array.isArray(patch.pinnedExtensionKeys)
+        ? {
+            pinnedExtensionKeys: [
+              ...new Set(
+                patch.pinnedExtensionKeys
+                  .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+                  .map((k) => k.trim())
+                  .slice(0, 64),
+              ),
+            ],
+          }
+        : {}),
     };
     this.saveData();
     return { ...this.settings };

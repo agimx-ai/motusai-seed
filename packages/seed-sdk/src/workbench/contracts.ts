@@ -1608,6 +1608,57 @@ export type SeedBrowserLongScreenshotResult = {
   image_base64?: string;
 };
 
+export type SeedBrowserMediaResource = {
+  resource_id: string;
+  url: string;
+  kind: 'video' | 'audio' | 'manifest_hls' | 'manifest_dash' | 'media';
+  format: string;
+  mime_type: string;
+  filename_hint?: string;
+  content_length?: number;
+  is_partial_range: boolean;
+  request_count: number;
+  drm_protected: boolean;
+  source: 'network' | 'dom' | 'metadata' | 'manifest_variant';
+  width?: number;
+  height?: number;
+  bandwidth?: number;
+  codecs?: string;
+  language?: string;
+  label?: string;
+  observed_at: string;
+};
+
+export type SeedBrowserMediaInspectResult = {
+  tab_id: string;
+  url: string;
+  title: string;
+  drm_detected: boolean;
+  resources: SeedBrowserMediaResource[];
+};
+
+export type SeedBrowserSaveMediaArgs = {
+  tab_id?: string;
+  resource_id?: string;
+  url?: string;
+  filename?: string;
+  max_bytes?: number;
+  timeout_ms?: number;
+};
+
+export type SeedBrowserSaveMediaResult = {
+  ok: true;
+  tab_id: string;
+  resource_id: string;
+  url: string;
+  save_path: string;
+  filename: string;
+  mime_type: string;
+  bytes: number;
+  duration_ms: number;
+  assembled_segments?: number;
+};
+
 export type SeedBrowserPlaybookRunResult = {
   ok: boolean;
   playbook_id: string;
@@ -1619,6 +1670,7 @@ export type SeedBrowserPlaybookRunResult = {
     string,
     | SeedBrowserTableOutput
     | SeedBrowserLongScreenshotResult
+    | SeedBrowserSaveMediaResult
     | { item_count: number; items: string[] }
     | { text: string }
     | SeedBrowserPlaybookDownload
@@ -1707,8 +1759,25 @@ export type SeedBrowserCapabilityMethods = {
     result: { count: number; events: Array<Record<string, unknown>> };
   };
   read: {
-    args: { tab_id?: string; mode?: 'markdown' | 'text' | 'console' | 'network'; selector?: string; max_chars?: number };
-    result: { tab_id: string; url: string; title: string; content: string; entries?: unknown[] };
+    args: {
+      tab_id?: string;
+      mode?: 'markdown' | 'text' | 'console' | 'network' | 'media';
+      selector?: string;
+      max_chars?: number;
+      inspect_manifests?: boolean;
+    };
+    result: {
+      tab_id: string;
+      url: string;
+      title: string;
+      content: string;
+      entries?: unknown[];
+      media?: SeedBrowserMediaInspectResult;
+    };
+  };
+  save_media: {
+    args: SeedBrowserSaveMediaArgs;
+    result: SeedBrowserSaveMediaResult;
   };
   list_playbooks: {
     args: Record<string, never>;
