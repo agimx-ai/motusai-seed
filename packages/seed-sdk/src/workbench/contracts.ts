@@ -342,6 +342,43 @@ export const WorkbenchManifestFolderEntrySchema = z.object({
 });
 export type WorkbenchManifestFolderEntry = z.infer<typeof WorkbenchManifestFolderEntrySchema>;
 
+export const WorkbenchTemplateSourceSchema = z.enum(['official', 'team', 'personal', 'local']);
+export type WorkbenchTemplateSource = z.infer<typeof WorkbenchTemplateSourceSchema>;
+
+export const WorkbenchTemplateOriginSchema = z.object({
+  templateId: z.string().min(1).max(128),
+  source: WorkbenchTemplateSourceSchema,
+  title: z.string().trim().min(1).max(160),
+  version: z.number().int().min(1).optional(),
+  instantiatedAt: z.string().min(1),
+});
+export type WorkbenchTemplateOrigin = z.infer<typeof WorkbenchTemplateOriginSchema>;
+
+export const WorkbenchSampleSeedCollectionSchema = z.object({
+  storage: z.enum(['edge_collection', 'sqlite']),
+  displayName: z.string().trim().min(1).max(120),
+  rowIds: z.array(z.union([z.string().min(1), z.number().int()])).max(500),
+});
+export type WorkbenchSampleSeedCollection = z.infer<typeof WorkbenchSampleSeedCollectionSchema>;
+
+export const WorkbenchTemplateSampleSeedSchema = z.object({
+  templateId: z.string().min(1).max(128),
+  templateSource: WorkbenchTemplateSourceSchema,
+  templateTitle: z.string().trim().min(1).max(160),
+  seededAt: z.string().min(1),
+  collections: z.record(z.string().min(1).max(128), WorkbenchSampleSeedCollectionSchema),
+  dismissed: z.boolean().optional(),
+});
+export type WorkbenchTemplateSampleSeed = z.infer<typeof WorkbenchTemplateSampleSeedSchema>;
+
+export const WorkbenchPublishedTemplateRefSchema = z.object({
+  templateId: z.string().min(1).max(128),
+  version: z.number().int().min(1).default(1),
+  publishedTreeHash: z.string().max(128).optional(),
+  updatedAt: z.string().min(1).optional(),
+});
+export type WorkbenchPublishedTemplateRef = z.infer<typeof WorkbenchPublishedTemplateRefSchema>;
+
 export const WorkbenchManifestAppEntrySchema = z.object({
   id: z.string().regex(WORKBENCH_APP_ID_REGEX),
   name: z.string().trim().min(1).max(80),
@@ -355,6 +392,14 @@ export const WorkbenchManifestAppEntrySchema = z.object({
   cloud: WorkbenchCloudBindingSchema.optional(),
   theme: WorkbenchThemeBindingSchema.optional(),
   migratedToEdgeAt: z.string().optional(),
+  templateOrigin: WorkbenchTemplateOriginSchema.optional(),
+  sampleSeed: WorkbenchTemplateSampleSeedSchema.optional(),
+  publishedTemplates: z
+    .object({
+      local: WorkbenchPublishedTemplateRefSchema.optional(),
+      official: WorkbenchPublishedTemplateRefSchema.optional(),
+    })
+    .optional(),
 });
 export type WorkbenchManifestAppEntry = z.infer<typeof WorkbenchManifestAppEntrySchema>;
 
@@ -554,6 +599,20 @@ export type SeedAppImportCollectionSummary = {
   slug: string;
   displayName: string;
   fieldCount: number;
+  storage?: 'edge_collection' | 'sqlite';
+  sampleRowCount?: number;
+};
+
+export type SeedAppImportFunctionSummary = {
+  slug: string;
+  name: string;
+  description?: string;
+};
+
+export type SeedAppSampleDataSummary = {
+  totalRows: number;
+  collectionCount: number;
+  truncated?: boolean;
 };
 
 export type SeedAppImportPlaybookSummary = {
@@ -578,8 +637,21 @@ export type SeedAppImportInspection = {
   datasetStatuses?: Record<string, SeedAppImportDatasetStatus>;
   bundledCollections?: SeedAppImportCollectionSummary[];
   bundledPlaybooks?: SeedAppImportPlaybookSummary[];
+  bundledFunctions?: SeedAppImportFunctionSummary[];
+  sampleDataSummary?: SeedAppSampleDataSummary;
   conflict?: SeedAppImportConflict;
   issues: WorkbenchVerifyIssue[];
+};
+
+export type WorkbenchTemplateManifestSummary = {
+  collections: SeedAppImportCollectionSummary[];
+  playbooks: SeedAppImportPlaybookSummary[];
+  functions: SeedAppImportFunctionSummary[];
+  datasets: string[];
+  capabilities: string[];
+  theme?: WorkbenchThemeBinding | null;
+  includeSampleData: boolean;
+  sampleRowCount: number;
 };
 
 export const WORKBENCH_ALLOWED_IMPORTS = [

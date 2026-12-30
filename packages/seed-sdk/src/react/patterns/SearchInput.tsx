@@ -50,16 +50,16 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   const iconSize = size === 'xs' ? 12 : size === 'sm' ? 13 : 14;
   const containerSize =
     size === 'xs'
-      ? 'h-7 gap-1.5 px-2'
+      ? 'h-7 gap-1.5 rounded-[8px] px-2'
       : size === 'sm'
-        ? 'h-8 gap-1.5 px-2.5'
-        : 'h-9 gap-2 px-3';
+        ? 'h-8 gap-1.5 rounded-[9px] px-2.5'
+        : 'h-9 gap-2 rounded-[10px] px-3';
   const inputSize = size === 'default' ? 'text-[13px] leading-5' : 'text-xs leading-4';
 
   return (
     <div
       className={cn(
-        'flex w-full min-w-0 items-center rounded-md border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] focus-within:border-foreground/30 dark:bg-input/25',
+        'flex w-full min-w-0 items-center border border-input bg-background text-foreground shadow-xs transition-[color,background-color,border-color,box-shadow] focus-within:border-foreground/30 dark:bg-input/25',
         containerSize,
         className,
       )}

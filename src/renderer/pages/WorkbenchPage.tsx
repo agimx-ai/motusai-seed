@@ -42,6 +42,7 @@ import {
   type WorkbenchPendingPrompt,
 } from '../features/workbench/WorkbenchAssistantPanel';
 import { WorkbenchCloudModal } from '../features/workbench/WorkbenchCloudModal';
+import { WorkbenchTemplateGalleryDialog } from '../features/workbench/WorkbenchTemplateGalleryDialog';
 import { SeedAppProgressBar } from '../features/workbench/SeedAppProgressBar';
 import { WorkbenchImportDialog } from '../features/workbench/WorkbenchImportDialog';
 import { WorkbenchPropertiesDialog } from '../features/workbench/WorkbenchPropertiesDialog';
@@ -66,10 +67,12 @@ import {
 } from '../features/workbench/workbench-canvas-context';
 import type { WorkbenchAgentActivityEvent } from '../features/workbench/workbench-chat-transport';
 import {
+  assistantScopeKey,
   clearAppComposerState,
   writeAssistantBuildMode,
   writeAssistantModel,
   writeAssistantThinking,
+  writeComposerDraft,
 } from '../features/workbench/workbench-composer-store';
 import {
   buildWorkbenchMentionCandidates,
@@ -97,6 +100,7 @@ type WorkbenchPageProps = {
   activeOrganizationName?: string | null;
   defaultApprovalMode?: BuiltinAgentApprovalMode;
   workmateEnabled?: boolean;
+  canPublishOfficialTemplates?: boolean;
   onOpenWorkbenchThemes?: () => void;
   onNavigateApp?: (input: {
     target: 'home' | 'workbench' | 'meeting' | 'plugin';
@@ -342,6 +346,7 @@ export function WorkbenchPage({
   activeOrganizationName = null,
   defaultApprovalMode = 'request_approval',
   workmateEnabled = true,
+  canPublishOfficialTemplates = false,
   onOpenWorkbenchThemes,
   onNavigateApp,
   onOpenAssistant,
@@ -503,6 +508,10 @@ export function WorkbenchPage({
   const [migratingLegacySqlite, setMigratingLegacySqlite] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeAnchor, setThemeAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
+  const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false);
+  const [clearSampleConfirmOpen, setClearSampleConfirmOpen] = useState(false);
+  const [clearingSampleData, setClearingSampleData] = useState(false);
+  const [dismissingSampleBanner, setDismissingSampleBanner] = useState(false);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyAnchor, setHistoryAnchor] = useState<WorkbenchPopoverAnchor | null>(null);
@@ -2152,6 +2161,11 @@ export function WorkbenchPage({
         workbenchSidebar.setEditMode(false);
         setCreatingNew(true);
         workbenchSidebar.setCreatingNew(true);
+      } else if (action.type === 'templates') {
+        setCloudOpen(false);
+        setHistoryOpen(false);
+        setThemeOpen(false);
+        setTemplateGalleryOpen(true);
       } else if (action.type === 'import') {
         if (action.archivePath) {
           void handleInspectSeedAppArchive(action.archivePath);
@@ -3426,6 +3440,64 @@ export function WorkbenchPage({
           </div>
         </div>
       )}
+      {activeApp?.sampleSeed &&
+        !activeApp.sampleSeed.dismissed &&
+        (() => {
+          const totalSeedRows = Object.values(activeApp.sampleSeed.collections ?? {}).reduce(
+            (sum, col) => sum + (col.rowIds?.length ?? 0),
+            0,
+          );
+          if (totalSeedRows <= 0) return null;
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-info-border bg-info-soft px-3.5 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2 text-foreground">
+                <Database size={14} className="shrink-0 text-info" />
+                <span className="truncate">
+                  {t('workbench.templates.sampleDataBannerText', {
+                    title: activeApp.sampleSeed.templateTitle,
+                    count: totalSeedRows,
+                    defaultValue: `当前包含模板「${activeApp.sampleSeed.templateTitle}」自带的示例数据（共 ${totalSeedRows} 条）`,
+                  })}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={clearingSampleData || dismissingSampleBanner}
+                  onClick={() => setClearSampleConfirmOpen(true)}
+                >
+                  {clearingSampleData ? <Loader2 size={12} className="animate-spin" /> : null}
+                  <span>{t('workbench.templates.clearSampleAction', '一键清空示例数据')}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={clearingSampleData || dismissingSampleBanner}
+                  onClick={async () => {
+                    if (!window.motusSeed?.workbenchTemplateCall) return;
+                    setDismissingSampleBanner(true);
+                    try {
+                      await window.motusSeed.workbenchTemplateCall({
+                        kind: 'dismiss_sample_banner',
+                        appId: activeApp.id,
+                      });
+                      await refreshSnapshot();
+                    } catch (err) {
+                      toast.error(userFacingErrorMessage(err));
+                    } finally {
+                      setDismissingSampleBanner(false);
+                    }
+                  }}
+                >
+                  {t('workbench.templates.keepAndDismiss', '保留并关闭')}
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+
       {legacySqliteBanner && activeApp && legacySqliteBanner.appId === activeApp.id && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2 text-foreground">
@@ -3989,6 +4061,7 @@ export function WorkbenchPage({
         activeApp={showHero ? undefined : activeApp}
         organizationName={activeOrganizationName}
         workmateEnabled={workmateEnabled}
+        canPublishOfficialTemplates={canPublishOfficialTemplates}
         pendingAdoptedUpstreamCommitId={showHero ? null : effectivePendingAdoptedUpstreamCommitId}
         onAdoptedCommitPushed={() => setPendingAdoptedUpstreamCommitId(null)}
         onCaptureWebSnapshot={handleCaptureWebSnapshot}
@@ -4001,6 +4074,139 @@ export function WorkbenchPage({
           await refreshSyncStatus();
         }}
       />
+
+      <WorkbenchTemplateGalleryDialog
+        open={active && templateGalleryOpen}
+        onClose={() => setTemplateGalleryOpen(false)}
+        onStartBlank={() => {
+          setCreatingNew(true);
+          workbenchSidebar.setCreatingNew(true);
+        }}
+        onImportSeedApp={() => {
+          void handlePickAndInspectSeedApp();
+        }}
+        onInstantiated={async (result, mode) => {
+          setCreatingNew(false);
+          workbenchSidebar.setCreatingNew(false);
+          await refreshSnapshot();
+          await handleSelectApp(result.appId);
+          if (mode === 'customize') {
+            if (result.missingDatasets.length > 0 || result.missingCapabilities.length > 0) {
+              const parts: string[] = [];
+              if (result.missingDatasets.length > 0) {
+                parts.push(`不可用的企业数据集：${result.missingDatasets.join('、')}`);
+              }
+              if (result.missingCapabilities.length > 0) {
+                parts.push(`未就绪的插件能力：${result.missingCapabilities.join('、')}`);
+              }
+              const draftScope = assistantScopeKey('workbench-build', result.appId, workbenchSidebar.snapshot().scopeKey);
+              writeComposerDraft(draftScope, {
+                text: `这个工作台基于模板创建，当前检测到${parts.join('；')}。请帮我检查并替换为我当前可用的数据源或独立私有表，并调整相关界面。`,
+                selectedDatasets: [],
+                attachments: [],
+              });
+            }
+            enterEditMode();
+            setBuilderPanelOpen(true);
+            workbenchSidebar.setBuilderPanelOpen(true);
+          }
+          toast.success(
+            result.sampleRowCount > 0
+              ? t('workbench.templates.createdWithSampleToast', {
+                  name: result.name,
+                  count: result.sampleRowCount,
+                  defaultValue: `已创建工作台「${result.name}」（含 ${result.sampleRowCount} 条示例数据，可随时一键清空）`,
+                })
+              : t('workbench.templates.createdToast', {
+                  name: result.name,
+                  defaultValue: `已基于模板创建工作台「${result.name}」`,
+                }),
+          );
+        }}
+      />
+
+      {clearSampleConfirmOpen && activeApp?.sampleSeed && (
+        <DialogRoot
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen && !clearingSampleData) setClearSampleConfirmOpen(false);
+          }}
+        >
+          <DialogContent
+            hideClose
+            className="max-w-sm gap-0 bg-card p-5"
+            onEscapeKeyDown={(event) => {
+              if (clearingSampleData) event.preventDefault();
+            }}
+            onPointerDownOutside={(event) => {
+              if (clearingSampleData) event.preventDefault();
+            }}
+          >
+            <DialogTitle className="m-0 text-sm font-semibold text-foreground">
+              {t('workbench.templates.clearSampleConfirmTitle', '清空模板示例数据')}
+            </DialogTitle>
+            <DialogDescription className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              {t('workbench.templates.clearSampleConfirmDesc', {
+                count: Object.values(activeApp.sampleSeed.collections ?? {}).reduce(
+                  (sum, col) => sum + (col.rowIds?.length ?? 0),
+                  0,
+                ),
+                defaultValue:
+                  '将精准删除模板自带的示例记录，你后续自行新增的业务数据将被完整保留，且表结构不受影响。',
+              })}
+            </DialogDescription>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={clearingSampleData}
+                onClick={() => setClearSampleConfirmOpen(false)}
+              >
+                {t('common.cancel', '取消')}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="xs"
+                disabled={clearingSampleData}
+                onClick={async () => {
+                  if (!window.motusSeed?.workbenchTemplateCall) return;
+                  setClearingSampleData(true);
+                  try {
+                    const res = await window.motusSeed.workbenchTemplateCall<{
+                      ok: boolean;
+                      deletedCount: number;
+                    }>({
+                      kind: 'clear_sample_data',
+                      appId: activeApp.id,
+                    });
+                    setClearSampleConfirmOpen(false);
+                    await refreshSnapshot();
+                    setFrameReloadNonceByAppId((prev) => ({
+                      ...prev,
+                      [activeApp.id]: (prev[activeApp.id] ?? 0) + 1,
+                    }));
+                    toast.success(
+                      t('workbench.templates.clearedSampleToast', {
+                        count: res.deletedCount,
+                        defaultValue: `已清空 ${res.deletedCount} 条模板示例数据`,
+                      }),
+                    );
+                  } catch (err) {
+                    toast.error(userFacingErrorMessage(err) || t('workbench.templates.clearSampleFailed', '清空示例数据失败'));
+                  } finally {
+                    setClearingSampleData(false);
+                  }
+                }}
+              >
+                {clearingSampleData && <Loader2 size={12} className="animate-spin" />}
+                <span>{t('workbench.templates.confirmClearSample', '确认清空')}</span>
+              </Button>
+            </div>
+          </DialogContent>
+        </DialogRoot>
+      )}
 
       {/* Rename Workbench App Modal */}
       {renameDraft && (
@@ -4183,6 +4389,11 @@ export function WorkbenchPage({
         metaLoading={propertiesMetaLoading}
         cloudRefreshing={propertiesCloudRefreshing}
         organizationName={activeOrganizationName}
+        clearingSampleData={clearingSampleData}
+        onClearSampleData={() => {
+          setPropertiesOpen(false);
+          setClearSampleConfirmOpen(true);
+        }}
         catalog={snapshot?.catalog}
         datasetDisplayNames={propertiesDatasetDisplayNames}
         plugins={plugins}

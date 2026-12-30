@@ -580,6 +580,14 @@ describe('class-only service lifecycle', () => {
       'set_web_snapshots_enabled',
       'create_web_snapshot',
       'revoke_web_snapshot',
+      'list_workbench_templates',
+      'get_workbench_template',
+      'get_workbench_template_by_source',
+      'publish_workbench_template',
+      'unpublish_workbench_template',
+      'delete_workbench_template',
+      'instantiate_workbench_template',
+      'clear_workbench_sample_data',
     ];
     const plugin = await fixture('edge-usage', undefined, [
       {

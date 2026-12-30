@@ -1128,6 +1128,7 @@ export default function App() {
                     activeOrganizationName={activeOrganization?.name ?? null}
                     defaultApprovalMode={snapshot.agentApprovalMode ?? 'request_approval'}
                     workmateEnabled={workmateEnabled}
+                    canPublishOfficialTemplates={isPlatformStaff}
                     onOpenWorkbenchThemes={() => {
                       setFocusThemesSectionSeq((seq) => seq + 1);
                       dispatchHistory({ type: 'open', page: { view: 'plugins', query: '' } });

@@ -331,6 +331,12 @@ export function registerIpc(runtime: SeedRuntime) {
     const parsed = z.object({ type: z.string().min(1).max(64) }).passthrough().parse(operation);
     return runtime.workbenchCall(parsed as import('../shared/workbench').WorkbenchRuntimeOperation);
   });
+  handle(ipcChannels.workbenchTemplateCall, (_event, operation) => {
+    const parsed = z.object({ kind: z.string().min(1).max(64) }).passthrough().parse(operation);
+    return runtime.workbenchTemplateCall(
+      parsed as import('../shared/workbench-templates').WorkbenchTemplateOperation,
+    );
+  });
   handle(ipcChannels.workbenchPickSeedAppFile, () => runtime.workbenchPickSeedAppFile());
   handle(ipcChannels.workbenchSaveSeedAppFile, (_event, defaultFileName) =>
     runtime.workbenchSaveSeedAppFile(z.string().max(120).optional().parse(defaultFileName)),

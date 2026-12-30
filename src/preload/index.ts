@@ -93,6 +93,7 @@ const ipcChannels = {
   agentClearMemory: 'seed:agent:clear-memory',
   agentRemoveSkill: 'seed:agent:remove-skill',
   workbenchCall: 'seed:workbench:call',
+  workbenchTemplateCall: 'seed:workbench:template-call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
   workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
   workbenchOpenExportedFile: 'seed:workbench:open-exported-file',
@@ -372,6 +373,7 @@ const api: SeedApi = {
   agentClearMemory: (expectedRevision) => ipcRenderer.invoke(ipcChannels.agentClearMemory, expectedRevision),
   agentRemoveSkill: (id) => ipcRenderer.invoke(ipcChannels.agentRemoveSkill, id),
   workbenchCall: (operation) => ipcRenderer.invoke(ipcChannels.workbenchCall, operation),
+  workbenchTemplateCall: (operation) => ipcRenderer.invoke(ipcChannels.workbenchTemplateCall, operation),
   workbenchPickSeedAppFile: () => ipcRenderer.invoke(ipcChannels.workbenchPickSeedAppFile),
   workbenchSaveSeedAppFile: (defaultFileName) =>
     ipcRenderer.invoke(ipcChannels.workbenchSaveSeedAppFile, defaultFileName),

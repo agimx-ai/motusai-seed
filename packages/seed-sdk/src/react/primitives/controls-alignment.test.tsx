@@ -86,6 +86,10 @@ describe('SDK control visual alignment', () => {
       </div>,
     );
 
+    const searchBox = screen.getByPlaceholderText('搜索').parentElement!;
+    expect(searchBox.className).toContain('h-8');
+    expect(searchBox.className).toContain('rounded-[9px]');
+
     const group = screen.getByRole('group');
     expect(group.className).toContain('bg-muted/80');
     expect(group.className).toContain('rounded-[9px]');

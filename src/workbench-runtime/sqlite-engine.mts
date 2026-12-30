@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -328,6 +329,39 @@ export class WorkbenchSqliteManager {
     const db = await this.ensureOpen(appId);
     const info = db.prepare(`DELETE FROM "${tableName}" WHERE "id" = ?`).run(id);
     return { deleted: info.changes > 0 };
+  }
+
+  async deleteRowsByIds(appId: string, table: string, ids: ReadonlyArray<string | number>): Promise<number> {
+    if (ids.length === 0 || !existsSync(this.dbPath(appId))) return 0;
+    const tableName = assertIdentifier(table, 'table');
+    if (RESERVED_TABLES.has(tableName)) throw new Error('Access to reserved internal table is forbidden.');
+    const db = await this.ensureOpen(appId);
+    const exists = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name = ?`)
+      .get(tableName);
+    if (!exists) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const info = db.prepare(`DELETE FROM "${tableName}" WHERE "id" IN (${placeholders})`).run(...ids);
+    return Number(info.changes ?? 0);
+  }
+
+  async listUserTablesWithCounts(appId: string): Promise<Array<{ name: string; rowCount: number }>> {
+    if (!existsSync(this.dbPath(appId))) return [];
+    const db = await this.ensureOpen(appId);
+    const tables = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+      .all() as Array<{ name: string }>;
+    const results: Array<{ name: string; rowCount: number }> = [];
+    for (const t of tables) {
+      if (RESERVED_TABLES.has(t.name)) continue;
+      try {
+        const row = db.prepare(`SELECT COUNT(*) AS cnt FROM "${t.name}"`).get() as { cnt?: number } | undefined;
+        results.push({ name: t.name, rowCount: Number(row?.cnt ?? 0) });
+      } catch {
+        // Skip unreadable table
+      }
+    }
+    return results;
   }
 
   async kvGet(appId: string, key: string): Promise<{ found: boolean; value: unknown }> {

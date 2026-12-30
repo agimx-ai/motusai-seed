@@ -9,9 +9,12 @@ import {
   WorkbenchAppMetaSchema,
   type DataCatalog,
   type SeedAppImportCollectionSummary,
+  type SeedAppImportFunctionSummary,
   type SeedAppImportInspection,
   type SeedAppImportPlaybookSummary,
+  type SeedAppSampleDataSummary,
   type WorkbenchAppMeta,
+  type WorkbenchTemplateManifestSummary,
   type WorkbenchVerifyIssue,
 } from './contracts.js';
 import { ensureAppDependencies, type FetchLike } from './packages.mjs';
@@ -51,11 +54,103 @@ const unzipper = ('Open' in rawUnzipper ? rawUnzipper : rawUnzipper.default!) as
 const ALLOWED_ARCHIVE_EXTENSIONS = new Set(['.json', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.css', '.md']);
 const BUNDLED_PLAYBOOK_PATH_RE = /^playbooks\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})\.ya?ml$/i;
 const BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE = /^playbooks\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})\.snapshots\.json$/i;
+export const SEEDAPP_SAMPLE_DATA_PATH_RE = /^sample-data\/([a-z][a-z0-9_]{0,63})\.json$/i;
+export const SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE = 200;
+export const SEEDAPP_MAX_SAMPLE_DATA_BYTES = 2 * 1024 * 1024;
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_JS_BYTES = 8 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_CSS_BYTES = 2 * 1024 * 1024;
 const MAX_PREBUILT_BUNDLE_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
+
+const SAMPLE_DATA_STRIPPED_SYSTEM_KEYS = new Set([
+  'id',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+  'created_by',
+  'updated_by',
+  'version',
+]);
+const SAMPLE_DATA_SENSITIVE_KEY_RE =
+  /(?:^|_)(?:password|passwd|pwd|secret|token|access_?key|secret_?key|api_?key|private_?key|credential)(?:$|_)/i;
+
+export type SeedAppSampleDataFile = {
+  version: 1;
+  storage: 'edge_collection' | 'sqlite';
+  slug: string;
+  displayName?: string;
+  truncated?: boolean;
+  rows: Array<Record<string, unknown>>;
+};
+
+export function sanitizeSampleDataRow(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (SAMPLE_DATA_STRIPPED_SYSTEM_KEYS.has(key.toLowerCase())) continue;
+    if (SAMPLE_DATA_SENSITIVE_KEY_RE.test(key)) continue;
+    if (value === undefined) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+export function serializeSampleDataFile(input: {
+  storage: 'edge_collection' | 'sqlite';
+  slug: string;
+  displayName?: string;
+  rows: ReadonlyArray<Record<string, unknown>>;
+  maxRows?: number;
+}): { content: string; rowCount: number; truncated: boolean } {
+  const limit = Math.max(1, Math.min(SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE, input.maxRows ?? SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE));
+  const truncated = input.rows.length > limit;
+  const rows = input.rows.slice(0, limit).map((row) => sanitizeSampleDataRow(row));
+  const payload: SeedAppSampleDataFile = {
+    version: 1,
+    storage: input.storage,
+    slug: input.slug,
+    ...(input.displayName?.trim() ? { displayName: input.displayName.trim().slice(0, 120) } : {}),
+    ...(truncated ? { truncated: true } : {}),
+    rows,
+  };
+  return {
+    content: `${JSON.stringify(payload, null, 2)}\n`,
+    rowCount: rows.length,
+    truncated,
+  };
+}
+
+export function parseSampleDataFile(raw: string, fallbackSlug: string): SeedAppSampleDataFile | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (parsed.version !== 1) return null;
+    const storage = parsed.storage === 'sqlite' ? 'sqlite' : parsed.storage === 'edge_collection' ? 'edge_collection' : null;
+    if (!storage) return null;
+    const slugRaw = typeof parsed.slug === 'string' && parsed.slug.trim() ? parsed.slug.trim() : fallbackSlug;
+    if (!/^[a-z][a-z0-9_]{0,63}$/i.test(slugRaw)) return null;
+    if (!Array.isArray(parsed.rows)) return null;
+    const rows: Array<Record<string, unknown>> = [];
+    for (const item of parsed.rows.slice(0, SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      rows.push(sanitizeSampleDataRow(item as Record<string, unknown>));
+    }
+    const displayName =
+      typeof parsed.displayName === 'string' && parsed.displayName.trim()
+        ? parsed.displayName.trim().slice(0, 120)
+        : undefined;
+    return {
+      version: 1,
+      storage,
+      slug: slugRaw,
+      ...(displayName ? { displayName } : {}),
+      ...(parsed.truncated === true || parsed.rows.length > SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE ? { truncated: true } : {}),
+      rows,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function computeArchiveSourceTreeHash(files: Record<string, string>): string {
   const normalized: Record<string, string> = {};
@@ -69,8 +164,24 @@ function computeArchiveSourceTreeHash(files: Record<string, string>): string {
   return createHash('sha256').update(canonical).digest('hex');
 }
 
-function collectBundledCollections(sourceContents: Record<string, string>): SeedAppImportCollectionSummary[] {
-  const results: SeedAppImportCollectionSummary[] = [];
+function collectBundledSampleData(sourceContents: Record<string, string>): Map<string, SeedAppSampleDataFile> {
+  const results = new Map<string, SeedAppSampleDataFile>();
+  for (const [rel, raw] of Object.entries(sourceContents)) {
+    const match = SEEDAPP_SAMPLE_DATA_PATH_RE.exec(rel);
+    if (!match) continue;
+    const slug = match[1]!;
+    const parsed = parseSampleDataFile(raw, slug);
+    if (!parsed) continue;
+    results.set(parsed.slug, parsed);
+  }
+  return results;
+}
+
+function collectBundledCollections(
+  sourceContents: Record<string, string>,
+  sampleDataMap?: ReadonlyMap<string, SeedAppSampleDataFile>,
+): SeedAppImportCollectionSummary[] {
+  const bySlug = new Map<string, SeedAppImportCollectionSummary>();
   for (const [rel, raw] of Object.entries(sourceContents)) {
     const match = /^collections\/([a-z][a-z0-9_]{0,63})\.json$/i.exec(rel);
     if (!match) continue;
@@ -80,16 +191,141 @@ function collectBundledCollections(sourceContents: Record<string, string>): Seed
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.fields)) continue;
       const displayName =
         typeof parsed.display_name === 'string' && parsed.display_name.trim() ? parsed.display_name.trim() : slug;
-      results.push({
+      const sample = sampleDataMap?.get(slug);
+      bySlug.set(slug, {
         slug,
         displayName,
         fieldCount: parsed.fields.length,
+        storage: 'edge_collection',
+        ...(sample && sample.rows.length > 0 ? { sampleRowCount: sample.rows.length } : {}),
       });
     } catch {
       // Ignore malformed bundled collection descriptors
     }
   }
-  return results.sort((a, b) => a.slug.localeCompare(b.slug));
+  // Include SQLite tables from schema.json or sample-data/*.json when not already declared as managed collections.
+  const rawSchema = sourceContents['schema.json'];
+  if (rawSchema) {
+    try {
+      const parsed = JSON.parse(rawSchema) as { tables?: Record<string, { columns?: unknown[] }> };
+      if (parsed && typeof parsed === 'object' && parsed.tables && typeof parsed.tables === 'object') {
+        for (const [tableName, tableDef] of Object.entries(parsed.tables)) {
+          if (bySlug.has(tableName)) continue;
+          const cols = Array.isArray(tableDef?.columns) ? tableDef.columns.length : 0;
+          const sample = sampleDataMap?.get(tableName);
+          bySlug.set(tableName, {
+            slug: tableName,
+            displayName: sample?.displayName || tableName,
+            fieldCount: cols,
+            storage: 'sqlite',
+            ...(sample && sample.rows.length > 0 ? { sampleRowCount: sample.rows.length } : {}),
+          });
+        }
+      }
+    } catch {
+      // Ignore malformed schema.json here; verifyWorkbenchApp validates it separately
+    }
+  }
+  if (sampleDataMap) {
+    for (const [slug, sample] of sampleDataMap.entries()) {
+      if (bySlug.has(slug)) continue;
+      const fieldCount = sample.rows[0] ? Object.keys(sample.rows[0]).length : 0;
+      bySlug.set(slug, {
+        slug,
+        displayName: sample.displayName || slug,
+        fieldCount,
+        storage: sample.storage,
+        ...(sample.rows.length > 0 ? { sampleRowCount: sample.rows.length } : {}),
+      });
+    }
+  }
+  return Array.from(bySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+function collectBundledFunctions(sourceContents: Record<string, string>): SeedAppImportFunctionSummary[] {
+  const bySlug = new Map<string, SeedAppImportFunctionSummary>();
+  for (const [rel, raw] of Object.entries(sourceContents)) {
+    const match = /^functions\/([a-z0-9][a-z0-9_-]{0,63})\/(?:function|meta)\.json$/i.exec(rel);
+    if (!match) continue;
+    const slug = match[1]!;
+    if (bySlug.has(slug)) continue;
+    try {
+      const parsed = JSON.parse(raw) as { slug?: unknown; name?: unknown; description?: unknown };
+      const resolvedSlug = typeof parsed.slug === 'string' && parsed.slug.trim() ? parsed.slug.trim() : slug;
+      const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : resolvedSlug;
+      const description =
+        typeof parsed.description === 'string' && parsed.description.trim()
+          ? parsed.description.trim().slice(0, 240)
+          : undefined;
+      bySlug.set(slug, {
+        slug: resolvedSlug,
+        name: name.slice(0, 100),
+        ...(description ? { description } : {}),
+      });
+    } catch {
+      bySlug.set(slug, { slug, name: slug });
+    }
+  }
+  // Fallback for function directories without a function.json descriptor
+  for (const rel of Object.keys(sourceContents)) {
+    const match = /^functions\/([a-z0-9][a-z0-9_-]{0,63})\/[^/]+$/i.exec(rel);
+    if (!match) continue;
+    const slug = match[1]!;
+    if (!bySlug.has(slug)) {
+      bySlug.set(slug, { slug, name: slug });
+    }
+  }
+  return Array.from(bySlug.values()).sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+export function collectSeedAppManifestSummary(
+  sourceContents: Record<string, string>,
+  meta?: WorkbenchAppMeta | null,
+): {
+  collections: SeedAppImportCollectionSummary[];
+  playbooks: SeedAppImportPlaybookSummary[];
+  functions: SeedAppImportFunctionSummary[];
+  sampleDataSummary?: SeedAppSampleDataSummary;
+  templateSummary: WorkbenchTemplateManifestSummary;
+} {
+  const sampleDataMap = collectBundledSampleData(sourceContents);
+  const collections = collectBundledCollections(sourceContents, sampleDataMap);
+  const playbooks = collectBundledPlaybooks(sourceContents);
+  const functions = collectBundledFunctions(sourceContents);
+  let totalRows = 0;
+  let collectionCount = 0;
+  let truncated = false;
+  for (const sample of sampleDataMap.values()) {
+    if (sample.rows.length > 0) {
+      totalRows += sample.rows.length;
+      collectionCount += 1;
+    }
+    if (sample.truncated) truncated = true;
+  }
+  const sampleDataSummary: SeedAppSampleDataSummary | undefined =
+    totalRows > 0
+      ? {
+          totalRows,
+          collectionCount,
+          ...(truncated ? { truncated: true } : {}),
+        }
+      : undefined;
+  return {
+    collections,
+    playbooks,
+    functions,
+    ...(sampleDataSummary ? { sampleDataSummary } : {}),
+    templateSummary: {
+      collections,
+      playbooks,
+      functions,
+      datasets: meta?.datasets ?? [],
+      capabilities: meta?.capabilities ?? [],
+      theme: meta?.theme ?? null,
+      includeSampleData: totalRows > 0,
+      sampleRowCount: totalRows,
+    },
+  };
 }
 
 function stripYamlScalarQuotes(raw: string): string {
@@ -180,7 +416,13 @@ function isSafeArchivePath(entryPath: string): boolean {
     return false;
   }
   if (/\.sqlite(?:-wal|-shm)?$/i.test(normalized)) return false;
-  if (BUNDLED_PLAYBOOK_PATH_RE.test(normalized) || BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE.test(normalized)) return true;
+  if (
+    BUNDLED_PLAYBOOK_PATH_RE.test(normalized) ||
+    BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE.test(normalized) ||
+    SEEDAPP_SAMPLE_DATA_PATH_RE.test(normalized)
+  ) {
+    return true;
+  }
   return ALLOWED_ARCHIVE_EXTENSIONS.has(extname(normalized).toLowerCase());
 }
 
@@ -335,6 +577,7 @@ export async function inspectSeedAppArchive(input: {
 
   const directory = await unzipper.Open.file(input.archivePath);
   let totalSourceBytes = 0;
+  let totalSampleDataBytes = 0;
   await mkdir(input.extractDir, { recursive: true });
 
   for (const entry of directory.files) {
@@ -352,10 +595,23 @@ export async function inspectSeedAppArchive(input: {
       continue;
     }
     const content = await entry.buffer();
-    totalSourceBytes += content.byteLength;
-    if (totalSourceBytes > MAX_SOURCE_BYTES) {
-      issues.push({ stage: 'security', severity: 'error', message: 'Uncompressed archive source exceeds 5 MiB.' });
-      break;
+    if (SEEDAPP_SAMPLE_DATA_PATH_RE.test(rel)) {
+      totalSampleDataBytes += content.byteLength;
+      if (totalSampleDataBytes > SEEDAPP_MAX_SAMPLE_DATA_BYTES) {
+        issues.push({
+          stage: 'security',
+          severity: 'error',
+          file: rel,
+          message: 'Bundled sample data exceeds the 2 MiB limit.',
+        });
+        break;
+      }
+    } else {
+      totalSourceBytes += content.byteLength;
+      if (totalSourceBytes > MAX_SOURCE_BYTES) {
+        issues.push({ stage: 'security', severity: 'error', message: 'Uncompressed archive source exceeds 5 MiB.' });
+        break;
+      }
     }
     const dest = join(input.extractDir, rel);
     await mkdir(dirname(dest), { recursive: true });
@@ -432,8 +688,11 @@ export async function inspectSeedAppArchive(input: {
     }
   }
 
-  const bundledCollections = collectBundledCollections(sourceContents);
-  const bundledPlaybooks = collectBundledPlaybooks(sourceContents);
+  const summary = collectSeedAppManifestSummary(sourceContents, meta);
+  const bundledCollections = summary.collections;
+  const bundledPlaybooks = summary.playbooks;
+  const bundledFunctions = summary.functions;
+  const sampleDataSummary = summary.sampleDataSummary;
   const ok = Boolean(meta && !issues.some((issue) => issue.severity === 'error'));
   return {
     ok,
@@ -444,6 +703,8 @@ export async function inspectSeedAppArchive(input: {
     requestedCapabilities: meta?.capabilities ?? [],
     ...(bundledCollections.length > 0 ? { bundledCollections } : {}),
     ...(bundledPlaybooks.length > 0 ? { bundledPlaybooks } : {}),
+    ...(bundledFunctions.length > 0 ? { bundledFunctions } : {}),
+    ...(sampleDataSummary ? { sampleDataSummary } : {}),
     ...(ok && prebuiltBundle ? { prebuiltBundle } : {}),
     issues,
   };

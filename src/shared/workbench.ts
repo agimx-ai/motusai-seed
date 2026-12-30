@@ -410,6 +410,36 @@ export type WorkbenchRuntimeOperation =
       conflictStrategy?: 'copy' | 'overwrite';
     }
   | { type: 'seedapp.pack'; appId: string; outputFile: string }
+  | { type: 'template.sample_preview'; appId: string }
+  | {
+      type: 'template.pack_archive';
+      appId: string;
+      outputFile: string;
+      includeSampleData?: boolean;
+    }
+  | {
+      type: 'template.record_published_ref';
+      appId: string;
+      target: 'local' | 'official';
+      ref: import('@motus-ai/seed-sdk/workbench/contracts').WorkbenchPublishedTemplateRef | null;
+    }
+  | {
+      type: 'template.instantiate_cloud';
+      templateId: string;
+      title?: string;
+      providerPluginId?: string;
+    }
+  | {
+      type: 'template.instantiate_archive';
+      archivePath: string;
+      templateId: string;
+      templateSource: 'official' | 'local';
+      templateTitle: string;
+      templateVersion?: number;
+      title?: string;
+    }
+  | { type: 'template.clear_sample_data'; appId: string }
+  | { type: 'template.dismiss_sample_banner'; appId: string }
   | { type: 'dev.open_workspace'; appId: string; watch?: boolean; source?: WorkbenchExternalDebugSource }
   | { type: 'dev.preview_staging'; appId: string; source?: WorkbenchExternalDebugSource }
   | { type: 'dev.close_workspace'; appId?: string };

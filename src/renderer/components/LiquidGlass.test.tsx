@@ -574,6 +574,37 @@ describe('LiquidGlass client component suite', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('stays open on pointerdown and Escape while a nested ConfirmDialog alertdialog is open', () => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <div className="seed-dialog-overlay" data-state="open" />
+        <div
+          role="alertdialog"
+          data-slot="dialog-content"
+          data-state="open"
+          className="seed-dialog-content"
+        >
+          <button type="button">确认下架</button>
+        </div>
+        <LiquidGlassPopover
+          open
+          title="发布"
+          anchor={{ top: 10, left: 600, right: 680, bottom: 42, width: 80, height: 32 }}
+          onClose={onClose}
+        >
+          <div>面板内容</div>
+        </LiquidGlassPopover>
+      </div>,
+    );
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: '确认下架' }));
+    fireEvent.pointerDown(document.querySelector('.seed-dialog-overlay')!);
+    fireEvent.pointerDown(document.documentElement, { clientX: 100, clientY: 160 });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(0);
+  });
+
   it('tracks live anchor elements across window resize without flipping the caret to the left edge', () => {
     const origWidth = window.innerWidth;
     let currentVw = 1000;

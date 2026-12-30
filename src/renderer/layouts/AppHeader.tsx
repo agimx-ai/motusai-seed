@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, Info, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, RotateCw, Trash2, Users, Zap, ZapOff, icons } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Cloud, CloudUpload, Download, History, Info, LayoutTemplate, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, RotateCw, Trash2, Users, Zap, ZapOff, icons } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Fragment, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { SeedCatalogPlugin, SeedInstalledPlugin } from '../../shared/contracts';
@@ -403,24 +403,41 @@ export function AppHeader({
           </Button>
         </Tooltip>
       ) : (
-        <Tooltip side="bottom" content={t('workbench.header.teamShareTooltip', '查看团队分享的工作台')}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            aria-label={t('workbench.header.teamShare', '团队分享')}
-            className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-            onClick={(event) => {
-              workbenchSidebar.dispatchAction({
-                type: 'cloud',
-                anchor: snapshotPopoverAnchor(event.currentTarget),
-              });
-            }}
-          >
-            <Users size={14} strokeWidth={1.8} aria-hidden="true" />
-            <span>{t('workbench.header.teamShare', '团队分享')}</span>
-          </Button>
-        </Tooltip>
+        <>
+          <Tooltip side="bottom" content={t('workbench.header.templatesTooltip', '从官方、企业团队或个人模板快速创建工作台')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={t('workbench.header.templates', '模板')}
+              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                workbenchSidebar.dispatchAction({ type: 'templates' });
+              }}
+            >
+              <LayoutTemplate size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>{t('workbench.header.templates', '模板')}</span>
+            </Button>
+          </Tooltip>
+          <Tooltip side="bottom" content={t('workbench.header.teamShareTooltip', '查看团队分享的工作台')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-label={t('workbench.header.teamShare', '团队分享')}
+              className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={(event) => {
+                workbenchSidebar.dispatchAction({
+                  type: 'cloud',
+                  anchor: snapshotPopoverAnchor(event.currentTarget),
+                });
+              }}
+            >
+              <Users size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>{t('workbench.header.teamShare', '团队分享')}</span>
+            </Button>
+          </Tooltip>
+        </>
       )}
       {activeWorkbenchApp && !workbenchState.editMode && workbenchMoreMenu}
       {activeWorkbenchApp && workbenchState.editMode && (

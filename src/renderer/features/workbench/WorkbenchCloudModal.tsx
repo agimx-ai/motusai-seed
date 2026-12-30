@@ -14,6 +14,7 @@ import {
   Globe,
   KeyRound,
   LayoutGrid,
+  LayoutTemplate,
   Loader2,
   Lock,
   MessagesSquare,
@@ -28,6 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import {
+  Badge,
   Button,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -44,6 +46,7 @@ import {
 } from '@motus-ai/seed-sdk/react';
 import type { WorkbenchManifestAppEntry } from '@motus-ai/seed-sdk/workbench/contracts';
 import type { WorkbenchWebSnapshotPayload } from '../../../shared/workbench';
+import type { WorkbenchAppTemplateStatus } from '../../../shared/workbench-templates';
 import type { WorkbenchCloudProviderInfo } from '../../../shared/contracts';
 import type {
   WorkbenchWorkmateGovernance,
@@ -57,6 +60,7 @@ import { copyTextToClipboard } from '../../lib/clipboard';
 import { userFacingErrorMessage } from '../../lib/errors';
 import { pluginSidebar } from '../plugins/plugin-sidebar';
 import { WorkbenchScopePicker, type OrgDirectory } from './WorkbenchScopePicker';
+import { WorkbenchTemplatePublishSubView } from './WorkbenchTemplatePublishSubView';
 import { WorkbenchWorkmateGovernanceSubView } from './WorkbenchWorkmateGovernanceSubView';
 import {
   isPublishedCloudWorkbench,
@@ -186,6 +190,7 @@ type ChannelPublication = {
 type ScopePickerTarget =
   | { kind: 'share' }
   | { kind: 'workmate' }
+  | { kind: 'template' }
   | { kind: 'channel'; channel: PublishChannelInfo };
 
 function resolveUsernamesForScopeSelection(
@@ -251,6 +256,7 @@ type WorkbenchCloudModalProps = {
   activeApp: WorkbenchManifestAppEntry | undefined;
   organizationName?: string | null;
   workmateEnabled?: boolean;
+  canPublishOfficialTemplates?: boolean;
   pendingAdoptedUpstreamCommitId?: string | null;
   onCloudChanged: (openedAppId?: string) => Promise<void>;
   onAdoptedCommitPushed?: () => void;
@@ -398,6 +404,7 @@ export function WorkbenchCloudModal({
   activeApp,
   organizationName,
   workmateEnabled = true,
+  canPublishOfficialTemplates = false,
   pendingAdoptedUpstreamCommitId,
   onCloudChanged,
   onAdoptedCommitPushed,
@@ -455,6 +462,12 @@ export function WorkbenchCloudModal({
   const [workmateGovernance, setWorkmateGovernance] = useState<WorkbenchWorkmateGovernance | null>(null);
   const [loadingWorkmateGovernance, setLoadingWorkmateGovernance] = useState(false);
   const [workmateExternalSubViewOpen, setWorkmateExternalSubViewOpen] = useState(false);
+  const [templateSubViewOpen, setTemplateSubViewOpen] = useState(false);
+  const [templateStatus, setTemplateStatus] = useState<WorkbenchAppTemplateStatus | null>(null);
+  const [loadingTemplateStatus, setLoadingTemplateStatus] = useState(false);
+  const [templateAllOrg, setTemplateAllOrg] = useState(false);
+  const [templateCustomDepartments, setTemplateCustomDepartments] = useState<string[]>([]);
+  const [templateCustomUserIds, setTemplateCustomUserIds] = useState<string[]>([]);
   const [savingWorkmateMode, setSavingWorkmateMode] = useState(false);
   const [rotatingWorkmateCode, setRotatingWorkmateCode] = useState(false);
 
@@ -997,6 +1010,43 @@ export function WorkbenchCloudModal({
     });
   }, [open, loadCloudState]);
 
+  const refreshTemplateStatus = useCallback(async (targetAppId?: string) => {
+    const id = targetAppId ?? activeAppRef.current?.id;
+    if (!id || typeof window.motusSeed?.workbenchTemplateCall !== 'function') {
+      setTemplateStatus(null);
+      return;
+    }
+    setLoadingTemplateStatus(true);
+    try {
+      const next = await window.motusSeed.workbenchTemplateCall<WorkbenchAppTemplateStatus>({
+        kind: 'app_status',
+        appId: id,
+      });
+      if (activeAppRef.current?.id !== id) return;
+      setTemplateStatus(next);
+      setTemplateAllOrg(next.edgeTemplate?.visibility === 'org');
+      setTemplateCustomDepartments(next.edgeTemplate?.departmentIds ?? []);
+      setTemplateCustomUserIds(next.edgeTemplate?.userIds ?? []);
+    } catch {
+      if (activeAppRef.current?.id === id) {
+        setTemplateStatus(null);
+      }
+    } finally {
+      if (activeAppRef.current?.id === id) {
+        setLoadingTemplateStatus(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !activeApp) {
+      setTemplateSubViewOpen(false);
+      setTemplateStatus(null);
+      return;
+    }
+    void refreshTemplateStatus(activeApp.id);
+  }, [open, activeAppKey, refreshTemplateStatus]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1015,6 +1065,9 @@ export function WorkbenchCloudModal({
       if (pickerTarget !== null) {
         event.preventDefault();
         setPickerTarget(null);
+      } else if (templateSubViewOpen) {
+        event.preventDefault();
+        setTemplateSubViewOpen(false);
       } else if (workmateExternalSubViewOpen) {
         event.preventDefault();
         setWorkmateExternalSubViewOpen(false);
@@ -1024,7 +1077,7 @@ export function WorkbenchCloudModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, pickerTarget, workmateExternalSubViewOpen, onClose]);
+  }, [open, pickerTarget, templateSubViewOpen, workmateExternalSubViewOpen, onClose]);
 
   const buildClientShareLink = (workbenchId: string): string => `motusai-seed://workbench/${workbenchId}`;
 
@@ -1787,8 +1840,12 @@ export function WorkbenchCloudModal({
   };
 
   const pickerOpen = pickerTarget !== null;
-  const subViewOpen = pickerOpen || workmateExternalSubViewOpen;
-  const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
+  const subViewOpen = pickerOpen || workmateExternalSubViewOpen || templateSubViewOpen;
+  const activeWidth = pickerOpen
+    ? PICKER_POPOVER_WIDTH
+    : templateSubViewOpen
+      ? Math.max(POPOVER_WIDTH, 372)
+      : Math.max(POPOVER_WIDTH, 348);
 
   const rawEffectiveWorkmateCard = workmateGovernance?.share_card ?? workmateShareCard;
   const effectiveWorkmateCard =
@@ -1833,6 +1890,72 @@ export function WorkbenchCloudModal({
     sharedDesc: t('workbench.cloud.copySharedDesc', '自由修改界面，共用原工作台数据'),
   };
 
+  const publishedTemplateSummaries = [
+    ...(templateStatus?.officialTemplate ? [templateStatus.officialTemplate] : []),
+    ...(templateStatus?.edgeTemplate ? [templateStatus.edgeTemplate] : []),
+    ...(templateStatus?.localTemplate ? [templateStatus.localTemplate] : []),
+  ];
+  const anyTemplateHasUpdate = publishedTemplateSummaries.some((tpl) => tpl.hasSourceUpdate);
+
+  const templateLibraryCardNode =
+    activeApp && isOwner ? (
+      <>
+        <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
+          <span>{t('workbench.templates.sectionHeader', '模板库')}</span>
+          {anyTemplateHasUpdate && (
+            <Badge variant="secondary" className="border-info-border bg-info-soft px-1.5 py-0 text-[10px] text-info">
+              {t('workbench.templates.updateAvailableBadge', '有新版可同步')}
+            </Badge>
+          )}
+        </div>
+        <LiquidGlassSection padded={false}>
+          <button
+            type="button"
+            onClick={() => setTemplateSubViewOpen(true)}
+            className="group/tpl flex w-full cursor-pointer items-center justify-between gap-2 rounded-[14px] px-3 py-2.5 text-left focus-visible:outline-none"
+          >
+            {(() => {
+              const singleTpl = publishedTemplateSummaries.length === 1 ? publishedTemplateSummaries[0] : null;
+              const statusLabel =
+                publishedTemplateSummaries.length === 0
+                  ? t('workbench.templates.statusUnpublished', '未发布')
+                  : singleTpl
+                    ? singleTpl.source === 'official'
+                      ? t('workbench.templates.tierOfficial', '官方模板')
+                      : singleTpl.source === 'team'
+                        ? t('workbench.templates.tierTeam', '团队模板')
+                        : t('workbench.templates.tierPersonal', '个人模板')
+                    : Array.from(
+                        new Set(
+                          publishedTemplateSummaries.map((tpl) =>
+                            tpl.source === 'official'
+                              ? t('workbench.templates.tierOfficialShort', '官方')
+                              : tpl.source === 'team'
+                                ? t('workbench.templates.tierTeamShort', '团队')
+                                : t('workbench.templates.tierPersonalShort', '个人'),
+                          ),
+                        ),
+                      ).join(' · ');
+
+              return (
+                <>
+                  <div className="flex min-w-0 items-center gap-2 text-[12px] text-foreground">
+                    <LayoutTemplate size={14} className="shrink-0 text-muted-foreground" />
+                    <span className="truncate">{t('workbench.templates.publishAsTemplate', '发布为模板')}</span>
+                    {loadingTemplateStatus && <Loader2 size={11} className="animate-spin text-muted-foreground" />}
+                  </div>
+                  <span className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground transition-colors group-hover/tpl:bg-black/[0.055] group-hover/tpl:text-foreground dark:group-hover/tpl:bg-white/[0.10]">
+                    <span className="max-w-[140px] truncate">{statusLabel}</span>
+                    <ChevronRight size={13} className="shrink-0" />
+                  </span>
+                </>
+              );
+            })()}
+          </button>
+        </LiquidGlassSection>
+      </>
+    ) : null;
+
   return (
     <LiquidGlassPopover
       open={open}
@@ -1848,11 +1971,13 @@ export function WorkbenchCloudModal({
             })
           : pickerOpen
             ? t('workbench.cloud.ariaSelectScope', '选择可查看范围')
-            : workmateExternalSubViewOpen
-              ? '外部协作'
-              : activeApp
-                ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
-                : t('workbench.cloud.ariaTeamShare', '团队分享')
+            : templateSubViewOpen
+              ? t('workbench.templates.subviewAria', '发布为模板')
+              : workmateExternalSubViewOpen
+                ? '外部协作'
+                : activeApp
+                  ? t('workbench.cloud.ariaPublishAndShare', '发布与分享')
+                  : t('workbench.cloud.ariaTeamShare', '团队分享')
       }
       headerLeft={
         pickerOpen ? (
@@ -1870,8 +1995,19 @@ export function WorkbenchCloudModal({
                   })
                 : pickerTarget?.kind === 'workmate'
                   ? '选择搭子内部可用范围'
-                  : t('workbench.cloud.selectScopeTitle', '选择可查看范围')}
+                  : pickerTarget?.kind === 'template'
+                    ? t('workbench.templates.selectTeamScopeTitle', '选择企业模板可见范围')
+                    : t('workbench.cloud.selectScopeTitle', '选择可查看范围')}
             </span>
+          </button>
+        ) : templateSubViewOpen ? (
+          <button
+            type="button"
+            onClick={() => setTemplateSubViewOpen(false)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+          >
+            <ChevronLeft size={15} />
+            <span>{t('workbench.templates.publishSectionTitle', '发布为模板')}</span>
           </button>
         ) : workmateExternalSubViewOpen ? (
           <button
@@ -1917,32 +2053,44 @@ export function WorkbenchCloudModal({
       bodyClassName="p-0"
     >
       {/* Secondary Panel: Enterprise Department & Member Picker */}
-      {pickerOpen ? (
+      {pickerOpen && (
         <WorkbenchScopePicker
           directory={directory}
           organizationName={organizationName}
           loading={loadingDirectory}
-          allowSelectSelf={pickerTarget?.kind === 'channel' || pickerTarget?.kind === 'workmate'}
+          allowSelectSelf={
+            pickerTarget?.kind === 'channel' ||
+            pickerTarget?.kind === 'workmate' ||
+            pickerTarget?.kind === 'template'
+          }
+          allowSelectAllOrg={pickerTarget?.kind === 'template'}
+          initialAllOrg={pickerTarget?.kind === 'template' ? templateAllOrg : false}
           initialDepartments={
             pickerTarget?.kind === 'channel'
               ? (channelPubs[pickerTarget.channel.id]?.department_ids ?? [])
               : pickerTarget?.kind === 'workmate'
                 ? workmateCustomDepartments
-                : customDepartments
+                : pickerTarget?.kind === 'template'
+                  ? templateCustomDepartments
+                  : customDepartments
           }
           initialUserIds={
             pickerTarget?.kind === 'channel'
               ? (channelPubs[pickerTarget.channel.id]?.user_ids ?? [])
               : pickerTarget?.kind === 'workmate'
                 ? workmateCustomUserIds
-                : customUserIds
+                : pickerTarget?.kind === 'template'
+                  ? templateCustomUserIds
+                  : customUserIds
           }
           saving={
             pickerTarget?.kind === 'channel'
               ? savingChannelId === pickerTarget.channel.id
               : pickerTarget?.kind === 'workmate'
                 ? savingWorkmateMode
-                : savingShare
+                : pickerTarget?.kind === 'template'
+                  ? false
+                  : savingShare
           }
           onCancel={() => {
             if (pickerTarget?.kind === 'share' && customDepartments.length === 0 && customUserIds.length === 0) {
@@ -1951,6 +2099,14 @@ export function WorkbenchCloudModal({
             setPickerTarget(null);
           }}
           onConfirm={(sel) => {
+            if (pickerTarget?.kind === 'template') {
+              const allOrg = Boolean(sel.allOrg);
+              setTemplateAllOrg(allOrg);
+              setTemplateCustomDepartments(allOrg ? [] : sel.departments);
+              setTemplateCustomUserIds(allOrg ? [] : sel.userIds);
+              setPickerTarget(null);
+              return;
+            }
             if (pickerTarget?.kind === 'channel') {
               const targetChannel = pickerTarget.channel;
               const existingAccess = channelPubs[targetChannel.id]?.data_access ?? 'read';
@@ -1986,7 +2142,28 @@ export function WorkbenchCloudModal({
             void applyCustomSelection(sel);
           }}
         />
-      ) : workmateExternalSubViewOpen && activeApp?.cloud ? (
+      )}
+      {templateSubViewOpen && activeApp && (
+        <div className={pickerOpen ? 'hidden' : undefined}>
+          <WorkbenchTemplatePublishSubView
+            app={activeApp}
+            status={templateStatus}
+            canPublishOfficial={canPublishOfficialTemplates}
+            teamAllOrg={templateAllOrg}
+            teamDepartmentIds={templateCustomDepartments}
+            teamUserIds={templateCustomUserIds}
+            onOpenTeamScopePicker={() => {
+              void openScopePicker({ kind: 'template' });
+            }}
+            onPublishedOrRemoved={async () => {
+              await onCloudChanged();
+              await refreshTemplateStatus(activeApp.id);
+            }}
+            onDone={() => setTemplateSubViewOpen(false)}
+          />
+        </div>
+      )}
+      {!pickerOpen && !(templateSubViewOpen && activeApp) && (workmateExternalSubViewOpen && activeApp?.cloud ? (
         <WorkbenchWorkmateGovernanceSubView
           workbenchId={activeApp.cloud.workbenchId}
           governance={workmateGovernance}
@@ -2000,30 +2177,36 @@ export function WorkbenchCloudModal({
         /* Scrollable Compact Grouped Cards */
         <div className="max-h-[74vh] space-y-2.5 overflow-y-auto p-3.5 text-xs">
           {!cloudAvailable ? (
-            <div className="px-2 py-3 text-center">
-              <Cloud size={20} className="mx-auto text-muted-foreground" />
-              <div className="mt-1.5 text-[13px] font-semibold text-foreground">
-                {t('workbench.cloud.pluginDisabledTitle', '未启用企业云端插件')}
+            <div className="space-y-3">
+              <div className="px-2 py-3 text-center">
+                <Cloud size={20} className="mx-auto text-muted-foreground" />
+                <div className="mt-1.5 text-[13px] font-semibold text-foreground">
+                  {t('workbench.cloud.pluginDisabledTitle', '未启用企业云端插件')}
+                </div>
+                <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
+                  {t('workbench.cloud.pluginDisabledDesc', '请先在「插件」中启用并登录企业连接器插件')}
+                </p>
               </div>
-              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                {t('workbench.cloud.pluginDisabledDesc', '请先在「插件」中启用并登录企业连接器插件')}
-              </p>
+              {templateLibraryCardNode}
             </div>
           ) : !cloudConnected ? (
-            <div className="px-2 py-3 text-center">
-              <Cloud size={20} className="mx-auto text-muted-foreground" />
-              <div className="mt-1.5 text-[13px] font-semibold text-foreground">
-                {t('workbench.cloud.notConnectedTitle', {
-                  name: activeCloudProviderName,
-                  defaultValue: `尚未登录 ${activeCloudProviderName}`,
-                })}
+            <div className="space-y-3">
+              <div className="px-2 py-3 text-center">
+                <Cloud size={20} className="mx-auto text-muted-foreground" />
+                <div className="mt-1.5 text-[13px] font-semibold text-foreground">
+                  {t('workbench.cloud.notConnectedTitle', {
+                    name: activeCloudProviderName,
+                    defaultValue: `尚未登录 ${activeCloudProviderName}`,
+                  })}
+                </div>
+                <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
+                  {t('workbench.cloud.notConnectedDesc', {
+                    name: activeCloudProviderName,
+                    defaultValue: `请前往左侧「插件 → ${activeCloudProviderName}」点击「登录并连接」完成授权`,
+                  })}
+                </p>
               </div>
-              <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-                {t('workbench.cloud.notConnectedDesc', {
-                  name: activeCloudProviderName,
-                  defaultValue: `请前往左侧「插件 → ${activeCloudProviderName}」点击「登录并连接」完成授权`,
-                })}
-              </p>
+              {templateLibraryCardNode}
             </div>
           ) : activeApp ? (
             !isOwner ? (
@@ -2114,6 +2297,7 @@ export function WorkbenchCloudModal({
                   {publishing ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
                   <span>{t('workbench.cloud.publishToCloud', '发布到企业云端')}</span>
                 </Button>
+                {templateLibraryCardNode}
               </div>
             ) : cloudMissing ? (
               /* Stale Local Cloud Binding — Remote Record Deleted or Switched Node/Account */
@@ -3102,6 +3286,8 @@ export function WorkbenchCloudModal({
                     </LiquidGlassSection>
                   </>
                 )}
+
+                {templateLibraryCardNode}
               </>
             )
           ) : (
@@ -3205,7 +3391,7 @@ export function WorkbenchCloudModal({
             </>
           )}
         </div>
-      )}
+      ))}
     </LiquidGlassPopover>
   );
 }

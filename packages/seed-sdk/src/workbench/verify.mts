@@ -68,8 +68,11 @@ const ALLOWED_IMPORT_SET = new Set<string>(WORKBENCH_ALLOWED_IMPORTS);
 const MANAGED_COLLECTION_KEY_RE = /^(?:org|plg_[a-z0-9_]+|wb_[a-z0-9_]+)\.[a-z][a-z0-9_]{0,63}$/i;
 const BUNDLED_PLAYBOOK_PATH_RE = /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.ya?ml$/i;
 const BUNDLED_PLAYBOOK_SNAPSHOTS_PATH_RE = /^playbooks\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\.snapshots\.json$/i;
+const BUNDLED_SAMPLE_DATA_PATH_RE = /^sample-data\/[a-z][a-z0-9_]{0,63}\.json$/i;
 const MAX_PLAYBOOK_YAML_BYTES = 512 * 1024;
 const MAX_PLAYBOOK_SNAPSHOTS_BYTES = 768 * 1024;
+const MAX_SAMPLE_DATA_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_SAMPLE_DATA_ROWS = 200;
 const SAFE_PLAYBOOK_SNAPSHOT_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|webp|png);base64,[A-Za-z0-9+/=]+$/;
 const FORBIDDEN_PLAYBOOK_URL_SCHEME_RE = /\b(?:javascript|data|file|chrome|about|vbscript)\s*:/i;
 
@@ -79,6 +82,79 @@ function isCloudFunctionSourcePath(relPath: string): boolean {
 
 function isBundledPlaybookPath(relPath: string): boolean {
   return relPath.replace(/\\/g, '/').startsWith('playbooks/');
+}
+
+function isBundledSampleDataPath(relPath: string): boolean {
+  return relPath.replace(/\\/g, '/').startsWith('sample-data/');
+}
+
+function validateBundledSampleDataJson(relPath: string, content: string): WorkbenchVerifyIssue[] {
+  const normalized = relPath.replace(/\\/g, '/');
+  if (!BUNDLED_SAMPLE_DATA_PATH_RE.test(normalized)) {
+    return [
+      {
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: 'Bundled sample data must use safe filenames under sample-data/<slug>.json.',
+      },
+    ];
+  }
+  if (Buffer.byteLength(content, 'utf8') > MAX_SAMPLE_DATA_FILE_BYTES) {
+    return [
+      {
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: 'Bundled sample data file exceeds the 2 MiB limit.',
+      },
+    ];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return [
+      {
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: 'Bundled sample data must be valid UTF-8 JSON.',
+      },
+    ];
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return [
+      {
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: 'Bundled sample data must be a JSON object.',
+      },
+    ];
+  }
+  const rec = parsed as { version?: unknown; storage?: unknown; rows?: unknown };
+  if (rec.version !== 1 || (rec.storage !== 'edge_collection' && rec.storage !== 'sqlite') || !Array.isArray(rec.rows)) {
+    return [
+      {
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: 'Bundled sample data must declare version: 1, storage ("edge_collection" | "sqlite"), and a rows array.',
+      },
+    ];
+  }
+  if (rec.rows.length > MAX_SAMPLE_DATA_ROWS) {
+    return [
+      {
+        stage: 'security',
+        severity: 'error',
+        file: relPath,
+        message: `Bundled sample data exceeds the ${MAX_SAMPLE_DATA_ROWS} row limit per table.`,
+      },
+    ];
+  }
+  return [];
 }
 
 function validateBundledPlaybookSnapshotsJson(relPath: string, content: string): WorkbenchVerifyIssue[] {
@@ -1045,6 +1121,11 @@ export async function verifyWorkbenchApp(options: VerifyWorkbenchAppOptions): Pr
     if (isBundledPlaybookPath(relPath)) {
       const content = await readFile(join(options.sourceDir, relPath), 'utf8');
       issues.push(...validateBundledPlaybookYaml(relPath, content));
+      continue;
+    }
+    if (isBundledSampleDataPath(relPath)) {
+      const content = await readFile(join(options.sourceDir, relPath), 'utf8');
+      issues.push(...validateBundledSampleDataJson(relPath, content));
       continue;
     }
     const isFunctionFile = isCloudFunctionSourcePath(relPath);

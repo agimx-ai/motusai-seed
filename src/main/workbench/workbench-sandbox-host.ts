@@ -1391,6 +1391,25 @@ const SANDBOX_BOOTSTRAP_JS = `
       }
     }
 
+    function findNearbyHeading(el) {
+      try {
+        let cur = el;
+        for (let depth = 0; depth < 4 && cur && cur !== rootEl && cur !== document.body; depth += 1) {
+          const parent = cur.parentElement;
+          if (!parent) break;
+          const heading = parent.querySelector('h1, h2, h3, h4, [role="heading"]');
+          if (heading && heading !== el && !el.contains(heading) && isElementDisplayed(heading)) {
+            const text = cleanText(heading.innerText || heading.textContent, 80);
+            if (text) return text;
+          }
+          cur = parent;
+        }
+      } catch {
+        // Ignore DOM traversal errors
+      }
+      return '';
+    }
+
     function collectPageInspectionSnapshot(selector, scrolledToTarget = false) {
       const docEl = document.documentElement;
       const vw = Math.max(1, window.innerWidth || docEl?.clientWidth || 1);

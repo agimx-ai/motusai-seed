@@ -907,6 +907,9 @@ export type SeedApi = {
   agentClearMemory(expectedRevision: number): Promise<BuiltinAgentMemoryView>;
   agentRemoveSkill(id: string): Promise<{ skills: BuiltinAgentSkillSummary[] }>;
   workbenchCall<T = unknown>(operation: import('./workbench').WorkbenchRuntimeOperation): Promise<T>;
+  workbenchTemplateCall<T = unknown>(
+    operation: import('./workbench-templates').WorkbenchTemplateOperation,
+  ): Promise<T>;
   workbenchPickSeedAppFile(): Promise<string | null>;
   workbenchSaveSeedAppFile(defaultFileName?: string): Promise<string | null>;
   workbenchOpenExportedFile(input: { filePath: string; reveal?: boolean }): Promise<{ ok: true }>;
@@ -1548,6 +1551,7 @@ export const ipcChannels = {
   agentClearMemory: 'seed:agent:clear-memory',
   agentRemoveSkill: 'seed:agent:remove-skill',
   workbenchCall: 'seed:workbench:call',
+  workbenchTemplateCall: 'seed:workbench:template-call',
   workbenchPickSeedAppFile: 'seed:workbench:pick-seedapp-file',
   workbenchSaveSeedAppFile: 'seed:workbench:save-seedapp-file',
   workbenchOpenExportedFile: 'seed:workbench:open-exported-file',

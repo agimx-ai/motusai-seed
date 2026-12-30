@@ -47,9 +47,11 @@ type WorkbenchScopePickerProps = {
   initialDepartments: string[];
   initialUserIds: string[];
   allowSelectSelf?: boolean;
+  allowSelectAllOrg?: boolean;
+  initialAllOrg?: boolean;
   saving: boolean;
   onCancel: () => void;
-  onConfirm: (selection: { departments: string[]; userIds: string[] }) => void;
+  onConfirm: (selection: { allOrg?: boolean; departments: string[]; userIds: string[] }) => void;
 };
 
 const AVATAR_TONES = [
@@ -211,12 +213,15 @@ export function WorkbenchScopePicker({
   initialDepartments,
   initialUserIds,
   allowSelectSelf = false,
+  allowSelectAllOrg = false,
+  initialAllOrg = false,
   saving,
   onCancel,
   onConfirm,
 }: WorkbenchScopePickerProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  const [selectAllOrg, setSelectAllOrg] = useState(Boolean(allowSelectAllOrg && initialAllOrg));
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>(initialDepartments);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>(initialUserIds);
   const [expandedDepts, setExpandedDepts] = useState<Record<string, boolean>>({});
@@ -236,9 +241,10 @@ export function WorkbenchScopePicker({
         normalized.push(resolvedKey);
       }
     }
+    setSelectAllOrg(Boolean(allowSelectAllOrg && initialAllOrg));
     setSelectedDepartments(normalized);
     setSelectedUserIds(initialUserIds);
-  }, [initialDepartments, initialUserIds, nodeByKey, nodeByName]);
+  }, [allowSelectAllOrg, initialAllOrg, initialDepartments, initialUserIds, nodeByKey, nodeByName]);
 
   useEffect(() => {
     if (!directory) return;
@@ -306,6 +312,7 @@ export function WorkbenchScopePicker({
   );
 
   const isDeptInherited = (node: DepartmentTreeNode): boolean => {
+    if (allowSelectAllOrg && selectAllOrg) return true;
     for (const ancestorKey of node.ancestorKeys) {
       if (deptSet.has(ancestorKey)) return true;
     }
@@ -313,6 +320,7 @@ export function WorkbenchScopePicker({
   };
 
   const isMemberInherited = (member: OrgDirectoryMember): boolean => {
+    if (allowSelectAllOrg && selectAllOrg) return true;
     for (const selectedKey of selectedDepartments) {
       const node = nodeByKey.get(selectedKey) ?? nodeByName.get(selectedKey);
       if (node) {
@@ -322,6 +330,18 @@ export function WorkbenchScopePicker({
       }
     }
     return false;
+  };
+
+  const toggleAllOrg = () => {
+    if (!allowSelectAllOrg) return;
+    setSelectAllOrg((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedDepartments([]);
+        setSelectedUserIds([]);
+      }
+      return next;
+    });
   };
 
   const toggleDepartment = (node: DepartmentTreeNode) => {
@@ -459,7 +479,9 @@ export function WorkbenchScopePicker({
     );
   };
 
-  const totalSelected = selectedDepartments.length + selectedUserIds.length;
+  const totalSelected =
+    allowSelectAllOrg && selectAllOrg ? 1 : selectedDepartments.length + selectedUserIds.length;
+  const resolvedOrgName = organizationName?.trim() || directory?.organization_name || '';
 
   return (
     <div className="grid h-[392px] grid-cols-[1.15fr_1fr] overflow-hidden rounded-b-[14px] text-xs">
@@ -488,14 +510,33 @@ export function WorkbenchScopePicker({
           ) : (
             <div className="space-y-0.5">
               {/* Organization Root Header */}
-              <div className="flex items-center gap-2 px-2 py-1.5 font-medium text-foreground">
-                <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[5px] bg-blue-500 text-white">
-                  <Building2 size={12} />
-                </span>
-                <span className="truncate text-[12px]">
-                  {organizationName?.trim() || directory.organization_name}
-                </span>
-              </div>
+              {allowSelectAllOrg ? (
+                <button
+                  type="button"
+                  onClick={toggleAllOrg}
+                  className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left font-medium transition-colors ${
+                    selectAllOrg
+                      ? 'bg-accent text-accent-foreground'
+                      : 'text-foreground hover:bg-muted/80'
+                  }`}
+                >
+                  <CheckboxBox checked={selectAllOrg} />
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[5px] bg-blue-500 text-white">
+                    <Building2 size={12} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[12px]">{resolvedOrgName}</span>
+                  <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+                    {t('workbench.scopePicker.allOrgTag', '全员')}
+                  </span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2 px-2 py-1.5 font-medium text-foreground">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[5px] bg-blue-500 text-white">
+                    <Building2 size={12} />
+                  </span>
+                  <span className="truncate text-[12px]">{resolvedOrgName}</span>
+                </div>
+              )}
 
               {/* Top-level unassigned members */}
               {filteredUnassigned.map((member) => {
@@ -562,10 +603,38 @@ export function WorkbenchScopePicker({
         <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
           {totalSelected === 0 ? (
             <div className="flex h-full items-center justify-center px-3 text-center text-[11px] text-muted-foreground">
-              {t('workbench.scopePicker.emptyHint', '请从左侧勾选可查看的部门或具体成员')}
+              {allowSelectAllOrg
+                ? t('workbench.scopePicker.emptyHintWithOrg', '请从左侧勾选企业全员、部门或具体成员')
+                : t('workbench.scopePicker.emptyHint', '请从左侧勾选可查看的部门或具体成员')}
             </div>
           ) : (
             <div className="space-y-1">
+              {allowSelectAllOrg && selectAllOrg && (
+                <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/60">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[5px] bg-blue-500 text-white">
+                      <Building2 size={12} />
+                    </span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[12px] text-foreground">
+                        {resolvedOrgName || t('workbench.templates.teamScopeOrg', '企业全员')}
+                      </span>
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                        {t('workbench.scopePicker.allOrgTag', '全员')}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectAllOrg(false)}
+                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label={t('workbench.scopePicker.removeAllOrgAria', '移除企业全员')}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+
               {selectedDepartments.map((deptKey) => {
                 const deptNode = nodeByKey.get(deptKey) ?? nodeByName.get(deptKey);
                 const displayName = deptNode?.name || deptKey;
@@ -659,8 +728,9 @@ export function WorkbenchScopePicker({
             disabled={saving}
             onClick={() =>
               onConfirm({
-                departments: selectedDepartments,
-                userIds: selectedUserIds,
+                ...(allowSelectAllOrg ? { allOrg: selectAllOrg } : {}),
+                departments: allowSelectAllOrg && selectAllOrg ? [] : selectedDepartments,
+                userIds: allowSelectAllOrg && selectAllOrg ? [] : selectedUserIds,
               })
             }
           >

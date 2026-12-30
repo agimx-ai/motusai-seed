@@ -246,6 +246,8 @@ export function WorkbenchPropertiesDialog({
   plugins,
   syncStatus,
   onAdoptUpstream,
+  onClearSampleData,
+  clearingSampleData = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -260,6 +262,8 @@ export function WorkbenchPropertiesDialog({
   plugins?: readonly SeedInstalledPlugin[];
   syncStatus?: WorkbenchPropertiesSyncStatus | null;
   onAdoptUpstream?: () => void;
+  onClearSampleData?: () => Promise<void> | void;
+  clearingSampleData?: boolean;
 }) {
   const { t } = useTranslation();
   const { locale } = useSeedI18n();
@@ -671,6 +675,61 @@ export function WorkbenchPropertiesDialog({
                   </>
                 )}
               </PropertySection>
+
+              {(app.templateOrigin || app.sampleSeed) && (
+                <PropertySection title={t('workbench.propertiesModal.templateSection', '模板与示例数据')}>
+                  {app.templateOrigin && (
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                      <span className="text-muted-foreground">
+                        {t('workbench.propertiesModal.templateOriginLabel', '创建自模板')}
+                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{app.templateOrigin.title}</span>
+                        {app.templateOrigin.version ? (
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                            v{app.templateOrigin.version}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+                  {app.sampleSeed && (() => {
+                    const totalSeedRows = Object.values(app.sampleSeed.collections ?? {}).reduce(
+                      (sum, col) => sum + (col.rowIds?.length ?? 0),
+                      0,
+                    );
+                    return totalSeedRows > 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-medium text-foreground">
+                            {t('workbench.propertiesModal.sampleDataActive', {
+                              count: totalSeedRows,
+                              defaultValue: `包含 ${totalSeedRows} 条模板示例数据`,
+                            })}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {t(
+                              'workbench.propertiesModal.sampleDataClearSafeHint',
+                              '仅清空模板自带示例行，不会删除你自行录入的数据',
+                            )}
+                          </div>
+                        </div>
+                        {onClearSampleData && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={clearingSampleData}
+                            onClick={() => void onClearSampleData()}
+                          >
+                            {t('workbench.templates.clearSampleAction', '一键清空示例数据')}
+                          </Button>
+                        )}
+                      </div>
+                    ) : null;
+                  })()}
+                </PropertySection>
+              )}
             </div>
           )}
         </div>

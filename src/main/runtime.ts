@@ -20,6 +20,7 @@ import {
   type WorkbenchPageInspectFramePayload,
   type WorkbenchPageInspectVisualMeta,
 } from './workbench/workbench-page-inspect';
+import { WorkbenchTemplatesCoordinator } from './workbench/workbench-templates-coordinator';
 import {
   ModelCatalogCoordinator,
   toModelCatalogMeta,
@@ -526,6 +527,59 @@ export class SeedRuntime {
         },
         ['builtin.experience-tips'],
       ),
+  });
+  private readonly workbenchTemplatesCoordinator = new WorkbenchTemplatesCoordinator({
+    getWorkbenchRootDir: () => this.workbenchRuntime.rootDir(),
+    getActiveScopeKey: () => this.activeWorkbenchScopeId(),
+    isCloudSignedIn: () => Boolean(this.user),
+    canPublishOfficialTemplates: () =>
+      this.user?.role === 'admin' || this.user?.role === 'developer',
+    getOfficialCloudDeps: () => {
+      const accountId = this.user?.id ?? '';
+      return {
+        cloudUrl: this.seedCloudUrl,
+        getAccessToken: (rejectedToken) => this.cloudAccessToken(rejectedToken),
+        accountIsCurrent: () => Boolean(accountId && this.user?.id === accountId),
+      };
+    },
+    workbenchCall: (operation) => this.workbenchCall(operation),
+    hasEdgeTemplateProvider: () => {
+      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud');
+      if (!plugin) return false;
+      const cap = this.pluginCapabilityCatalog
+        .capabilities(plugin)
+        .find((item) => item.id === 'workbench_cloud');
+      return Boolean(cap?.methods.some((method) => method.name === 'list_workbench_templates'));
+    },
+    invokeEdgeTemplateMethod: async <T = unknown>(
+      method: string,
+      args: Record<string, unknown>,
+      providerPluginId?: string,
+    ): Promise<T> => {
+      const plugin = this.findEnterpriseConnectorPlugin('workbench_cloud', undefined, {
+        ...(providerPluginId ? { providerPluginId } : {}),
+      });
+      if (!plugin || !this.connector) {
+        throw new Error('当前未启用支持模板的企业连接器插件。');
+      }
+      return (await this.connector.invokePluginCapability(
+        'builtin.workbench',
+        {
+          provider_plugin_id: plugin.package_id,
+          capability: 'workbench_cloud',
+          method,
+          arguments: args,
+          request_id: randomUUID(),
+        },
+        ['builtin.workbench'],
+      )) as T;
+    },
+    listDatasets: () => this.workbenchListDatasets({ refresh: false }),
+    listInstalledPlugins: () => this.snapshot().plugins,
+    captureVisualScreenshot: async (appId: string) => {
+      const inspected = await this.runWorkbenchPageInspect({ appId, includeVisual: true });
+      return 'screenshot' in inspected ? (inspected.screenshot ?? null) : null;
+    },
   });
   private pluginReloadWork: Promise<void> = Promise.resolve();
   private pluginServicesReady: Promise<void> = Promise.resolve();
@@ -9872,6 +9926,12 @@ export class SeedRuntime {
       }
     }
     return { seedUser, organization, enterpriseCloudActive, edgeUser };
+  }
+
+  async workbenchTemplateCall<T = unknown>(
+    operation: import('../shared/workbench-templates').WorkbenchTemplateOperation,
+  ): Promise<T> {
+    return (await this.workbenchTemplatesCoordinator.handle(operation)) as T;
   }
 
   async workbenchCall<T = unknown>(operation: WorkbenchRuntimeOperation): Promise<T> {

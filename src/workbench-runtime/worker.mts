@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   bootstrapWorkbench,
   cleanupAppPackages,
+  collectSeedAppManifestSummary,
   ensureAppDependencies,
   generateWorkbenchAppFiles,
   inspectSeedAppArchive,
@@ -13,7 +14,12 @@ import {
   mergeMetaDependencies,
   packWorkbenchApp,
   parsePackageSpec,
+  parseSampleDataFile,
   readWorkbenchManifest,
+  SEEDAPP_MAX_SAMPLE_DATA_BYTES,
+  SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE,
+  SEEDAPP_SAMPLE_DATA_PATH_RE,
+  serializeSampleDataFile,
   verifyWorkbenchApp,
   writeWorkbenchManifest,
   type CompiledWorkbenchArtifacts,
@@ -82,6 +88,7 @@ import {
   type WorkbenchUpstreamSyncManifest,
 } from './upstream-sync.mjs';
 import { computeWorkbenchTreeHash, readTextFiles } from './text-files.mjs';
+import { WorkbenchSqliteManager } from './sqlite-engine.mjs';
 import {
   normalizePersistedWorkbenchTheme,
   preserveMetaTheme,
@@ -1594,6 +1601,9 @@ async function publishArtifacts(
     ...(resolvedCloud ? { cloud: resolvedCloud } : {}),
     ...(resolvedTheme ? { theme: resolvedTheme } : {}),
     ...(sameOrgExisting?.migratedToEdgeAt ? { migratedToEdgeAt: sameOrgExisting.migratedToEdgeAt } : {}),
+    ...(sameOrgExisting?.templateOrigin ? { templateOrigin: sameOrgExisting.templateOrigin } : {}),
+    ...(sameOrgExisting?.sampleSeed ? { sampleSeed: sameOrgExisting.sampleSeed } : {}),
+    ...(sameOrgExisting?.publishedTemplates ? { publishedTemplates: sameOrgExisting.publishedTemplates } : {}),
   };
   manifest.apps = existingEntry && sameOrgExisting
     ? manifest.apps.map((item) => (item.id === appId ? nextEntry : item))
@@ -3047,12 +3057,18 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       const manifest = await readWorkbenchManifest(rootDir);
       const entry = manifest.apps.find((item) => item.id === appId);
       const providerPluginId = await resolveCloudProviderForEntry(entry);
-      return await resolveWorkbenchCloudLocalStatus({
+      const statusRes = await resolveWorkbenchCloudLocalStatus({
         rootDir,
         appId,
         fetchRemoteWorkbench: async (workbenchId) =>
           (await invokeCloud('get_workbench', { workbenchId }, providerPluginId)) as RemoteWorkbenchHeadInfo,
       });
+      const currentFiles = await readTextFiles(join(rootDir, 'apps', appId)).catch(() => ({}));
+      const currentTreeHash = Object.keys(currentFiles).length > 0 ? computeWorkbenchTreeHash(currentFiles) : undefined;
+      return {
+        ...statusRes,
+        ...(currentTreeHash ? { currentTreeHash } : {}),
+      };
     }
     case 'cloud.unbind': {
       const appId = assertAppId(operation.appId);
@@ -4750,6 +4766,810 @@ async function executeOperation(operation: WorkbenchRuntimeOperation): Promise<u
       });
       emitSeedAppProgress({ operation: 'pack', stage: 'done', percent: 100, appId });
       return packedResult;
+    }
+    case 'template.sample_preview': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
+      const entry = manifest?.apps.find((item) => item.id === appId);
+      const tables: Array<{
+        slug: string;
+        displayName: string;
+        storage: 'edge_collection' | 'sqlite';
+        rowCount: number;
+        cappedRowCount: number;
+        truncated: boolean;
+      }> = [];
+
+      if (entry?.cloud?.workbenchId && (await isCloudAvailable())) {
+        const providerPluginId = await resolveCloudProviderForEntry(entry);
+        const rawCatalog = (await invokeCloud(
+          'get_unified_catalog',
+          { workbenchId: entry.cloud.workbenchId },
+          providerPluginId,
+        ).catch(() => null)) as { managed_collections?: Array<Record<string, unknown>> } | null;
+        for (const col of rawCatalog?.managed_collections ?? []) {
+          if (col.scope !== 'workbench' || col.owner_workbench_id !== entry.cloud.workbenchId) continue;
+          if (typeof col.status === 'string' && col.status !== 'active') continue;
+          const key = String(col.key ?? '').trim();
+          const slug =
+            (typeof col.short_name === 'string' && col.short_name.trim()) ||
+            (key.includes('.') ? key.slice(key.indexOf('.') + 1) : key);
+          if (!slug || !key) continue;
+          const displayName =
+            typeof col.display_name === 'string' && col.display_name.trim() ? col.display_name.trim() : slug;
+          try {
+            const qRes = (await invokeCloud(
+              'edge_command',
+              {
+                workbenchId: entry.cloud.workbenchId,
+                command: {
+                  type: 'items.query',
+                  collection: key,
+                  query: { include_total: true, page_size: 1 },
+                },
+              },
+              providerPluginId,
+            )) as { total?: number | null; rows?: unknown[] };
+            const rowCount =
+              typeof qRes?.total === 'number'
+                ? qRes.total
+                : Array.isArray(qRes?.rows)
+                  ? qRes.rows.length
+                  : 0;
+            const cappedRowCount = Math.min(rowCount, SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE);
+            tables.push({
+              slug,
+              displayName,
+              storage: 'edge_collection',
+              rowCount,
+              cappedRowCount,
+              truncated: rowCount > SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE,
+            });
+          } catch {
+            tables.push({
+              slug,
+              displayName,
+              storage: 'edge_collection',
+              rowCount: 0,
+              cappedRowCount: 0,
+              truncated: false,
+            });
+          }
+        }
+      }
+
+      const previewSqlite = new WorkbenchSqliteManager(rootDir);
+      const sqliteTables = await previewSqlite.listUserTablesWithCounts(appId).catch(() => []);
+      previewSqlite.closeAll();
+      for (const st of sqliteTables) {
+        if (tables.some((item) => item.slug === st.name)) continue;
+        const cappedRowCount = Math.min(st.rowCount, SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE);
+        tables.push({
+          slug: st.name,
+          displayName: st.name,
+          storage: 'sqlite',
+          rowCount: st.rowCount,
+          cappedRowCount,
+          truncated: st.rowCount > SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE,
+        });
+      }
+
+      const totalRows = tables.reduce((sum, item) => sum + item.rowCount, 0);
+      const cappedTotalRows = tables.reduce((sum, item) => sum + item.cappedRowCount, 0);
+      const hasTruncated = tables.some((item) => item.truncated);
+      return { tables, totalRows, cappedTotalRows, hasTruncated };
+    }
+    case 'template.pack_archive': {
+      const appId = assertAppId(operation.appId);
+      const sourceDir = join(rootDir, 'apps', appId);
+      const diskFiles = await readTextFiles(sourceDir);
+      const extraFiles: Record<string, string> = {};
+      const manifest = await readWorkbenchManifest(rootDir).catch(() => null);
+      const entry = manifest?.apps.find((item) => item.id === appId);
+      let totalSampleBytes = 0;
+
+      if (entry?.cloud?.workbenchId && (await isCloudAvailable())) {
+        const providerPluginId = await resolveCloudProviderForEntry(entry);
+        const existingSet = new Set(Object.keys(diskFiles));
+        const rawCatalog = (await invokeCloud(
+          'get_unified_catalog',
+          { workbenchId: entry.cloud.workbenchId },
+          providerPluginId,
+        ).catch(() => null)) as Record<string, unknown> | null;
+        const hydratedFns = await hydrateMissingWorkbenchFunctions({
+          appId,
+          workbenchId: entry.cloud.workbenchId,
+          providerPluginId,
+          existingFilePaths: existingSet,
+          ...(Array.isArray(rawCatalog?.functions) ? { catalogFunctions: rawCatalog.functions } : {}),
+          writeToStaging: false,
+        }).catch(() => ({}));
+        const hydratedCols = buildBundledCollectionFilesFromCatalog(
+          rawCatalog?.managed_collections,
+          entry.cloud.workbenchId,
+          existingSet,
+        );
+        Object.assign(extraFiles, hydratedFns, hydratedCols);
+
+        if (operation.includeSampleData && Array.isArray(rawCatalog?.managed_collections)) {
+          for (const rawCol of rawCatalog.managed_collections) {
+            if (!rawCol || typeof rawCol !== 'object') continue;
+            const col = rawCol as Record<string, unknown>;
+            if (col.scope !== 'workbench' || col.owner_workbench_id !== entry.cloud.workbenchId) continue;
+            if (typeof col.status === 'string' && col.status !== 'active') continue;
+            const key = String(col.key ?? '').trim();
+            const slug =
+              (typeof col.short_name === 'string' && col.short_name.trim()) ||
+              (key.includes('.') ? key.slice(key.indexOf('.') + 1) : key);
+            if (!slug || !key || !/^[a-z][a-z0-9_]{0,63}$/i.test(slug)) continue;
+            const displayName =
+              typeof col.display_name === 'string' && col.display_name.trim() ? col.display_name.trim() : slug;
+            try {
+              const qRes = (await invokeCloud(
+                'edge_command',
+                {
+                  workbenchId: entry.cloud.workbenchId,
+                  command: {
+                    type: 'items.query',
+                    collection: key,
+                    query: { page_size: SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE + 1 },
+                  },
+                },
+                providerPluginId,
+              )) as { rows?: Array<Record<string, unknown>> };
+              const rows = Array.isArray(qRes?.rows) ? qRes.rows : [];
+              if (rows.length === 0) continue;
+              const serialized = serializeSampleDataFile({
+                storage: 'edge_collection',
+                slug,
+                displayName,
+                rows,
+              });
+              const bytes = Buffer.byteLength(serialized.content, 'utf8');
+              if (totalSampleBytes + bytes <= SEEDAPP_MAX_SAMPLE_DATA_BYTES) {
+                totalSampleBytes += bytes;
+                extraFiles[`sample-data/${slug}.json`] = serialized.content;
+              }
+            } catch {
+              // Skip unreadable collection sample
+            }
+          }
+        }
+      }
+
+      if (operation.includeSampleData) {
+        const localSqlite = new WorkbenchSqliteManager(rootDir);
+        try {
+          const sqliteTables = await localSqlite.listUserTablesWithCounts(appId).catch(() => []);
+          for (const st of sqliteTables) {
+            if (extraFiles[`sample-data/${st.name}.json`] || !/^[a-z][a-z0-9_]{0,63}$/i.test(st.name)) continue;
+            if (st.rowCount <= 0) continue;
+            try {
+              const qRes = await localSqlite.queryTable(appId, st.name, {
+                limit: SEEDAPP_MAX_SAMPLE_ROWS_PER_TABLE + 1,
+              });
+              if (!qRes.rows.length) continue;
+              const serialized = serializeSampleDataFile({
+                storage: 'sqlite',
+                slug: st.name,
+                displayName: st.name,
+                rows: qRes.rows,
+              });
+              const bytes = Buffer.byteLength(serialized.content, 'utf8');
+              if (totalSampleBytes + bytes <= SEEDAPP_MAX_SAMPLE_DATA_BYTES) {
+                totalSampleBytes += bytes;
+                extraFiles[`sample-data/${st.name}.json`] = serialized.content;
+              }
+            } catch {
+              // Skip unreadable sqlite table
+            }
+          }
+        } finally {
+          localSqlite.closeAll();
+        }
+      }
+
+      let overrideFiles: Record<string, string> | undefined;
+      if (entry && diskFiles['meta.json']) {
+        const syncedMeta = syncThemeInMetaJson(diskFiles['meta.json'], entry.theme);
+        if (syncedMeta.changed) {
+          overrideFiles = { 'meta.json': syncedMeta.content };
+        }
+      }
+      const prebuiltBundle = await resolveExportPrebuiltBundle(rootDir, appId, diskFiles);
+      const packedResult = await packWorkbenchApp({
+        sourceDir,
+        outputFile: operation.outputFile,
+        ...(Object.keys(extraFiles).length > 0 ? { extraFiles } : {}),
+        ...(overrideFiles ? { overrideFiles } : {}),
+        ...(prebuiltBundle ? { prebuiltBundle } : {}),
+      });
+      const combinedForSummary: Record<string, string> = {
+        ...diskFiles,
+        ...extraFiles,
+        ...(overrideFiles ?? {}),
+      };
+      const summary = collectSeedAppManifestSummary(combinedForSummary, packedResult.meta);
+      return {
+        ...packedResult,
+        treeHash: computeWorkbenchTreeHash(diskFiles),
+        manifestSummary: summary.templateSummary,
+      };
+    }
+    case 'template.record_published_ref': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      manifest.apps = manifest.apps.map((item) => {
+        if (item.id !== appId) return item;
+        const nextRefs = { ...(item.publishedTemplates ?? {}) };
+        if (operation.ref) {
+          nextRefs[operation.target] = operation.ref;
+        } else {
+          delete nextRefs[operation.target];
+        }
+        const hasAny = Boolean(nextRefs.local || nextRefs.official);
+        return {
+          ...item,
+          ...(hasAny ? { publishedTemplates: nextRefs } : { publishedTemplates: undefined }),
+        };
+      });
+      await persistWorkbenchManifest(rootDir, manifest);
+      return { ok: true };
+    }
+    case 'template.instantiate_cloud': {
+      const targetProviderId = operation.providerPluginId || (await resolveActiveCloudProviderId());
+      const res = (await invokeCloud(
+        'instantiate_workbench_template',
+        {
+          templateId: operation.templateId,
+          ...(operation.title?.trim() ? { title: operation.title.trim() } : {}),
+        },
+        targetProviderId,
+      )) as {
+        workbench: {
+          id: string;
+          slug: string;
+          title: string;
+          description: string;
+          icon: string | null;
+          head_seq: number;
+        };
+        template: {
+          id: string;
+          source: 'team' | 'personal';
+          title: string;
+          version: number;
+        };
+        files: Record<string, string>;
+        web_bundle?: { bundle_js?: string; app_css?: string; bundle_hash?: string } | null;
+        seeded_sample_rows?: Record<
+          string,
+          { slug: string; display_name: string; row_ids: string[] }
+        >;
+      };
+
+      const prebuiltBundle = toPrebuiltBundle(res.web_bundle);
+      const remoteFiles = res.files ?? {};
+      if (!Object.keys(remoteFiles).length) {
+        throw Object.assign(new Error('该模板暂无可运行的代码快照。'), { code: 'empty_template_snapshot' });
+      }
+
+      const manifest = await readWorkbenchManifest(rootDir);
+      const targetOrgId =
+        activeScopeOrgId ||
+        (targetProviderId ? parseOrgPluginInstanceId(targetProviderId)?.organizationId : undefined) ||
+        null;
+      assertWorkbenchOrgAppQuota(manifest.apps, targetOrgId);
+
+      const rawSlug = res.workbench.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+      const candidateBase = rawSlug && /^[a-z]/.test(rawSlug) ? rawSlug.slice(0, 34) : `tpl-${res.workbench.id.slice(0, 8)}`;
+      let localAppId = candidateBase;
+      if (!WORKBENCH_APP_ID_REGEX.test(localAppId) || manifest.apps.some((a) => a.id === localAppId)) {
+        localAppId = `wb-${res.workbench.id.slice(0, 8)}-${Date.now().toString(36).slice(-4)}`;
+      }
+      assertAppId(localAppId);
+
+      const stagingDir = join(rootDir, '.staging', localAppId);
+      await rm(stagingDir, { recursive: true, force: true });
+      await mkdir(stagingDir, { recursive: true });
+      for (const [rel, content] of Object.entries(remoteFiles)) {
+        const safeRel = assertSafeRelativeFile(rel);
+        let finalContent = content;
+        if (safeRel === 'meta.json') {
+          try {
+            const parsed = JSON.parse(content) as Record<string, unknown>;
+            parsed.id = localAppId;
+            parsed.name = res.workbench.title;
+            if (res.workbench.description) parsed.description = res.workbench.description;
+            finalContent = JSON.stringify(parsed, null, 2);
+          } catch {
+            // Keep original content
+          }
+        }
+        const dest = join(stagingDir, safeRel);
+        await mkdir(dirname(dest), { recursive: true });
+        await writeFile(dest, finalContent, 'utf8');
+      }
+
+      const verified = await runVerifyWorkbenchApp({
+        workbenchRoot: rootDir,
+        appId: localAppId,
+        sourceDir: stagingDir,
+        catalog: currentCatalog,
+        runTypecheck: false,
+        tscBinaryPath: startConfig.tscBinaryPath,
+        ...(prebuiltBundle ? { prebuiltBundle } : {}),
+      });
+      if (!verified.result.ok || !verified.artifacts) {
+        await rm(stagingDir, { recursive: true, force: true });
+        throw Object.assign(
+          new Error(`模板工作台校验未通过：${verified.result.issues.map((i) => i.message).join('; ')}`),
+          { code: 'template_verify_failed' },
+        );
+      }
+
+      const syncedFiles = await readTextFiles(stagingDir);
+      const binding: WorkbenchCloudBinding = {
+        workbenchId: res.workbench.id,
+        dataSpaceId: null,
+        role: 'owner',
+        permission: 'owner',
+        dataAccess: 'read_write',
+        headSeq: res.workbench.head_seq,
+        isFork: false,
+        publishedTreeHash: computeWorkbenchTreeHash(syncedFiles),
+        ...(targetProviderId ? { providerPluginId: targetProviderId } : {}),
+      };
+
+      await publishArtifacts(localAppId, stagingDir, verified.artifacts, {
+        commitMessage: `feat(${localAppId}): created from template "${res.template.title}"`,
+        ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
+        cloudBinding: binding,
+        themeMode: 'prefer-meta',
+      });
+
+      const seededCollections: Record<
+        string,
+        { storage: 'edge_collection' | 'sqlite'; displayName: string; rowIds: Array<string | number> }
+      > = {};
+      let sampleRowCount = 0;
+      for (const [colKey, entry] of Object.entries(res.seeded_sample_rows ?? {})) {
+        if (!entry || !Array.isArray(entry.row_ids) || entry.row_ids.length === 0) continue;
+        seededCollections[colKey] = {
+          storage: 'edge_collection',
+          displayName: entry.display_name || entry.slug || colKey,
+          rowIds: entry.row_ids,
+        };
+        sampleRowCount += entry.row_ids.length;
+      }
+
+      const updatedManifest = await readWorkbenchManifest(rootDir);
+      const nowIso = new Date().toISOString();
+      updatedManifest.apps = updatedManifest.apps.map((item) =>
+        item.id === localAppId
+          ? {
+              ...item,
+              templateOrigin: {
+                templateId: res.template.id,
+                source: res.template.source,
+                title: res.template.title,
+                version: res.template.version,
+                instantiatedAt: nowIso,
+              },
+              ...(sampleRowCount > 0
+                ? {
+                    sampleSeed: {
+                      templateId: res.template.id,
+                      templateSource: res.template.source,
+                      templateTitle: res.template.title,
+                      seededAt: nowIso,
+                      collections: seededCollections,
+                    },
+                  }
+                : {}),
+            }
+          : item,
+      );
+      await persistWorkbenchManifest(rootDir, updatedManifest);
+
+      return { appId: localAppId, name: res.workbench.title, sampleRowCount };
+    }
+    case 'template.instantiate_archive': {
+      const extractDir = join(rootDir, '.tmp', `tpl-inst-${Date.now()}-${randomUUID().slice(0, 6)}`);
+      try {
+        const inspected = await inspectSeedAppArchive({
+          archivePath: operation.archivePath,
+          extractDir,
+          workbenchRoot: rootDir,
+          catalog: currentCatalog,
+        });
+        if (!inspected.ok || !inspected.meta) {
+          throw new Error(
+            `模板包校验未通过：${inspected.issues.map((i) => i.message).join('; ') || '未知错误'}`,
+          );
+        }
+
+        const manifest = await readWorkbenchManifest(rootDir);
+        assertWorkbenchOrgAppQuota(manifest.apps, activeScopeOrgId);
+
+        const desiredBaseName = (operation.title?.trim() || inspected.meta.name || operation.templateTitle).slice(0, 80);
+        const sameOrgNames = new Set(
+          manifest.apps
+            .filter((item) => normalizeWorkbenchOrgScope(item.organizationId) === normalizeWorkbenchOrgScope(activeScopeOrgId))
+            .map((item) => item.name.trim().toLowerCase()),
+        );
+        let finalName = desiredBaseName;
+        if (sameOrgNames.has(finalName.toLowerCase())) {
+          let idx = 2;
+          while (sameOrgNames.has(`${desiredBaseName} (${idx})`.toLowerCase()) && idx < 1000) {
+            idx += 1;
+          }
+          finalName = `${desiredBaseName} (${idx})`.slice(0, 80);
+        }
+
+        const candidateBase = inspected.meta.id.slice(0, 34);
+        let targetAppId = candidateBase;
+        if (!WORKBENCH_APP_ID_REGEX.test(targetAppId) || manifest.apps.some((a) => a.id === targetAppId)) {
+          targetAppId = `tpl-${Date.now().toString(36).slice(-5)}${randomUUID().slice(0, 4)}`;
+        }
+        assertAppId(targetAppId);
+
+        const stagingDir = join(rootDir, '.staging', targetAppId);
+        await rm(stagingDir, { recursive: true, force: true });
+        await mkdir(stagingDir, { recursive: true });
+
+        const sampleFiles: Array<{ slug: string; raw: string }> = [];
+        for (const rel of inspected.files) {
+          const raw = await readFile(join(extractDir, rel), 'utf8');
+          const sampleMatch = SEEDAPP_SAMPLE_DATA_PATH_RE.exec(rel);
+          if (sampleMatch) {
+            sampleFiles.push({ slug: sampleMatch[1]!, raw });
+            continue;
+          }
+          const dest = join(stagingDir, rel);
+          await mkdir(dirname(dest), { recursive: true });
+          await writeFile(dest, raw, 'utf8');
+        }
+
+        const metaPath = join(stagingDir, 'meta.json');
+        const sanitizedProviders = sanitizeDatasetProvidersForOrg(
+          inspected.meta.datasetProviders,
+          activeScopeOrgId,
+        );
+        const nextMeta: Record<string, unknown> = {
+          ...inspected.meta,
+          id: targetAppId,
+          name: finalName,
+        };
+        if (sanitizedProviders.changed) {
+          if (sanitizedProviders.next) {
+            nextMeta.datasetProviders = sanitizedProviders.next;
+          } else {
+            delete nextMeta.datasetProviders;
+          }
+        }
+        await writeFile(metaPath, `${JSON.stringify(nextMeta, null, 2)}\n`, 'utf8');
+
+        let effectivePrebuiltBundle = inspected.prebuiltBundle;
+        const stagingCollectionsRoot = join(stagingDir, 'collections');
+        if (fs.existsSync(stagingCollectionsRoot)) {
+          const stagingCollectionEntries = (
+            await readdir(stagingCollectionsRoot, { withFileTypes: true }).catch(() => [])
+          ).filter((ent) => ent.isFile() && /^[a-z][a-z0-9_]{0,63}\.json$/i.test(ent.name));
+          const collectionTextMap: Record<string, string> = {};
+          for (const ent of stagingCollectionEntries) {
+            collectionTextMap[`collections/${ent.name}`] = await readFile(
+              join(stagingCollectionsRoot, ent.name),
+              'utf8',
+            );
+          }
+          const rewrites = extractBundledCollectionRewrites(collectionTextMap);
+          if (rewrites.length > 0) {
+            const rewritten = await rewriteBundledCollectionRefsInDir(stagingDir, rewrites);
+            if (rewritten && effectivePrebuiltBundle) {
+              const stagingMetaRaw = await readFile(metaPath, 'utf8').catch(() => undefined);
+              if (
+                !hasDeclaredMetaDependencies(stagingMetaRaw) ||
+                hasInstalledAppNodeModules(rootDir, targetAppId)
+              ) {
+                effectivePrebuiltBundle = undefined;
+              } else {
+                const rewrittenJs = rewriteBundledCollectionRefsInText(
+                  effectivePrebuiltBundle.bundleJs,
+                  rewrites,
+                  { quotedOnly: true },
+                );
+                effectivePrebuiltBundle = {
+                  bundleJs: rewrittenJs.content,
+                  appCss: effectivePrebuiltBundle.appCss,
+                };
+              }
+            }
+          }
+        }
+
+        const verified = await runVerifyWorkbenchApp({
+          workbenchRoot: rootDir,
+          appId: targetAppId,
+          sourceDir: stagingDir,
+          catalog: currentCatalog,
+          runTypecheck: false,
+          tscBinaryPath: startConfig.tscBinaryPath,
+          ...(effectivePrebuiltBundle ? { prebuiltBundle: effectivePrebuiltBundle } : {}),
+        });
+        if (!verified.result.ok || !verified.artifacts) {
+          await rm(stagingDir, { recursive: true, force: true });
+          throw new Error(`模板校验失败：${verified.result.issues.map((i) => i.message).join('; ')}`);
+        }
+
+        await publishArtifacts(targetAppId, stagingDir, verified.artifacts, {
+          commitMessage: `feat(${targetAppId}): created from template "${operation.templateTitle}"`,
+          ...(activeScopeOrgId ? { organizationIdOverride: activeScopeOrgId } : {}),
+          themeMode: 'prefer-meta',
+        });
+
+        const warnings: string[] = [];
+        const seededCollections: Record<
+          string,
+          { storage: 'edge_collection' | 'sqlite'; displayName: string; rowIds: Array<string | number> }
+        > = {};
+        let sampleRowCount = 0;
+
+        const collectionsRoot = join(rootDir, 'apps', targetAppId, 'collections');
+        const functionsRoot = join(rootDir, 'apps', targetAppId, 'functions');
+        const collectionFiles = fs.existsSync(collectionsRoot)
+          ? (await readdir(collectionsRoot, { withFileTypes: true }).catch(() => []))
+              .filter((ent) => ent.isFile() && /^[a-z][a-z0-9_]{0,63}\.json$/i.test(ent.name))
+              .sort((a, b) => a.name.localeCompare(b.name))
+          : [];
+        const fnDirs = fs.existsSync(functionsRoot)
+          ? (await readdir(functionsRoot, { withFileTypes: true }).catch(() => [])).filter(
+              (ent) => ent.isDirectory() && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(ent.name),
+            )
+          : [];
+
+        let syncedWorkbenchId: string | null = null;
+        let syncedProviderPluginId: string | undefined;
+        const syncedCollectionKeyBySlug = new Map<string, string>();
+
+        if ((collectionFiles.length > 0 || fnDirs.length > 0) && (await isCloudAvailable())) {
+          try {
+            syncedWorkbenchId = await ensureDraftWorkbench(targetAppId, { throwIfUnavailable: true });
+            if (syncedWorkbenchId) {
+            const latestManifest = await readWorkbenchManifest(rootDir);
+            syncedProviderPluginId = await resolveCloudProviderForEntry(
+              latestManifest.apps.find((item) => item.id === targetAppId),
+            );
+            const shortId = syncedWorkbenchId.replace(/-/g, '').slice(0, 8).toLowerCase();
+
+            for (const colEnt of collectionFiles) {
+              const fallbackSlug = colEnt.name.replace(/\.json$/i, '');
+              try {
+                const rawJson = await readFile(join(collectionsRoot, colEnt.name), 'utf8');
+                const parsed = parseBundledCollectionSpec(rawJson, fallbackSlug);
+                if (!parsed) continue;
+                const syncRes = (await invokeCloud(
+                  'sync_collection_schema',
+                  { workbenchId: syncedWorkbenchId, name: parsed.slug, spec: parsed.spec },
+                  syncedProviderPluginId,
+                )) as { collection?: { key?: string } } | null;
+                const resolvedKey =
+                  typeof syncRes?.collection?.key === 'string' && syncRes.collection.key.trim()
+                    ? syncRes.collection.key.trim()
+                    : `wb_${shortId}.${parsed.slug}`;
+                syncedCollectionKeyBySlug.set(parsed.slug, resolvedKey);
+              } catch (err) {
+                warnings.push(`collections/${colEnt.name}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            }
+
+            for (const fnEnt of fnDirs) {
+              const slug = fnEnt.name;
+              try {
+                const { sourceFiles, meta: fnMeta } = await readLocalFunctionDir(join(functionsRoot, slug));
+                if (Object.keys(sourceFiles).length === 0) continue;
+                const key = typeof fnMeta.slug === 'string' ? fnMeta.slug : slug;
+                await invokeCloud(
+                  'upsert_workbench_function',
+                  {
+                    workbenchId: syncedWorkbenchId,
+                    key,
+                    spec: {
+                      name: typeof fnMeta.name === 'string' ? fnMeta.name : slug,
+                      ...(typeof fnMeta.description === 'string' ? { description: fnMeta.description } : {}),
+                      ...(typeof fnMeta.entry_file === 'string' ? { entry_file: fnMeta.entry_file } : {}),
+                      ...(fnMeta.execution_mode === 'sync' || fnMeta.execution_mode === 'async'
+                        ? { execution_mode: fnMeta.execution_mode }
+                        : {}),
+                      ...(fnMeta.concurrency_mode === 'unlimited' || fnMeta.concurrency_mode === 'single_flight'
+                        ? { concurrency_mode: fnMeta.concurrency_mode }
+                        : {}),
+                      ...(typeof fnMeta.expose_as_agent_tool === 'boolean'
+                        ? { expose_as_agent_tool: fnMeta.expose_as_agent_tool }
+                        : {}),
+                      ...(typeof fnMeta.enabled === 'boolean' ? { enabled: fnMeta.enabled } : {}),
+                      source_files: sourceFiles,
+                    },
+                  },
+                  syncedProviderPluginId,
+                );
+              } catch (err) {
+                warnings.push(`functions/${slug}: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            }
+            }
+          } catch (err) {
+            warnings.push(err instanceof Error ? err.message : String(err));
+          }
+        }
+
+        // Seed bundled sample-data rows and record exact row IDs for safe one-click clearing
+        for (const sf of sampleFiles) {
+          const parsedSample = parseSampleDataFile(sf.raw, sf.slug);
+          if (!parsedSample || parsedSample.rows.length === 0) continue;
+
+          if (parsedSample.storage === 'edge_collection' && syncedWorkbenchId) {
+            const colKey = syncedCollectionKeyBySlug.get(parsedSample.slug);
+            if (!colKey) continue;
+            const insertedIds: string[] = [];
+            for (const row of parsedSample.rows) {
+              try {
+                const created = (await invokeCloud(
+                  'edge_command',
+                  {
+                    workbenchId: syncedWorkbenchId,
+                    command: {
+                      type: 'items.create',
+                      collection: colKey,
+                      item: row,
+                    },
+                  },
+                  syncedProviderPluginId,
+                )) as { rows?: Array<Record<string, unknown>>; item?: Record<string, unknown>; id?: string };
+                const newId =
+                  created?.rows?.[0]?.id ?? created?.item?.id ?? created?.id;
+                if (typeof newId === 'string' && newId.trim()) {
+                  insertedIds.push(newId.trim());
+                }
+              } catch {
+                // Skip incompatible sample row
+              }
+            }
+            if (insertedIds.length > 0) {
+              seededCollections[colKey] = {
+                storage: 'edge_collection',
+                displayName: parsedSample.displayName || parsedSample.slug,
+                rowIds: insertedIds,
+              };
+              sampleRowCount += insertedIds.length;
+            }
+          } else if (parsedSample.storage === 'sqlite') {
+            const insertedIds: Array<string | number> = [];
+            const localSqlite = new WorkbenchSqliteManager(rootDir);
+            try {
+              for (const row of parsedSample.rows) {
+                try {
+                  const inserted = await localSqlite.insertRow(targetAppId, parsedSample.slug, row);
+                  const newId = inserted.row?.id;
+                  if (typeof newId === 'string' || typeof newId === 'number') {
+                    insertedIds.push(newId);
+                  }
+                } catch {
+                  // Skip incompatible sample row
+                }
+              }
+            } finally {
+              localSqlite.closeAll();
+            }
+            if (insertedIds.length > 0) {
+              seededCollections[parsedSample.slug] = {
+                storage: 'sqlite',
+                displayName: parsedSample.displayName || parsedSample.slug,
+                rowIds: insertedIds,
+              };
+              sampleRowCount += insertedIds.length;
+            }
+          }
+        }
+
+        const updatedManifest = await readWorkbenchManifest(rootDir);
+        const nowIso = new Date().toISOString();
+        updatedManifest.apps = updatedManifest.apps.map((item) =>
+          item.id === targetAppId
+            ? {
+                ...item,
+                templateOrigin: {
+                  templateId: operation.templateId,
+                  source: operation.templateSource,
+                  title: operation.templateTitle,
+                  ...(operation.templateVersion ? { version: operation.templateVersion } : {}),
+                  instantiatedAt: nowIso,
+                },
+                ...(sampleRowCount > 0
+                  ? {
+                      sampleSeed: {
+                        templateId: operation.templateId,
+                        templateSource: operation.templateSource,
+                        templateTitle: operation.templateTitle,
+                        seededAt: nowIso,
+                        collections: seededCollections,
+                      },
+                    }
+                  : {}),
+              }
+            : item,
+        );
+        await persistWorkbenchManifest(rootDir, updatedManifest);
+
+        return {
+          appId: targetAppId,
+          name: finalName,
+          sampleRowCount,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        };
+      } finally {
+        await rm(extractDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+    case 'template.clear_sample_data': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      const entry = manifest.apps.find((item) => item.id === appId);
+      if (!entry?.sampleSeed) {
+        return { ok: true, deletedCount: 0 };
+      }
+      const edgeCollectionsToClear: Record<string, string[]> = {};
+      let deletedCount = 0;
+
+      for (const [colKey, meta] of Object.entries(entry.sampleSeed.collections ?? {})) {
+        if (!meta?.rowIds?.length) continue;
+        if (meta.storage === 'edge_collection') {
+          edgeCollectionsToClear[colKey] = meta.rowIds.map(String);
+        } else if (meta.storage === 'sqlite') {
+          const localSqlite = new WorkbenchSqliteManager(rootDir);
+          try {
+            deletedCount += await localSqlite.deleteRowsByIds(appId, colKey, meta.rowIds);
+          } finally {
+            localSqlite.closeAll();
+          }
+        }
+      }
+
+      if (Object.keys(edgeCollectionsToClear).length > 0 && entry.cloud?.workbenchId) {
+        const providerPluginId = await resolveCloudProviderForEntry(entry);
+        const res = (await invokeCloud(
+          'clear_workbench_sample_data',
+          {
+            workbenchId: entry.cloud.workbenchId,
+            collections: edgeCollectionsToClear,
+          },
+          providerPluginId,
+        )) as { deleted_count?: number } | null;
+        deletedCount += Number(res?.deleted_count ?? 0);
+      }
+
+      manifest.apps = manifest.apps.map((item) =>
+        item.id === appId ? { ...item, sampleSeed: undefined, updatedAt: new Date().toISOString() } : item,
+      );
+      await persistWorkbenchManifest(rootDir, manifest);
+      return { ok: true, deletedCount };
+    }
+    case 'template.dismiss_sample_banner': {
+      const appId = assertAppId(operation.appId);
+      const manifest = await readWorkbenchManifest(rootDir);
+      manifest.apps = manifest.apps.map((item) =>
+        item.id === appId && item.sampleSeed
+          ? {
+              ...item,
+              sampleSeed: {
+                ...item.sampleSeed,
+                dismissed: true,
+              },
+            }
+          : item,
+      );
+      await persistWorkbenchManifest(rootDir, manifest);
+      return { ok: true };
     }
     case 'dev.open_workspace': {
       const appId = assertAppId(operation.appId);

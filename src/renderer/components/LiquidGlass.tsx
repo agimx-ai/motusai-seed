@@ -506,9 +506,9 @@ export function LiquidGlassPopover({
   }, [closeOnResize, effectiveAnchor?.element, onClose, open]);
 
 const OPEN_NESTED_MENU_SELECTOR =
-  '[data-slot="select-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="popover-content"][data-state="open"], .seed-image-preview, .seed-preview-backdrop';
+  '[data-slot="select-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dialog-content"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], .seed-image-preview, .seed-preview-backdrop';
 const NESTED_FLOATING_TARGET_SELECTOR =
-  '[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"], [data-slot="select-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-sonner-toaster], .seed-image-preview, .seed-preview-backdrop';
+  '[data-radix-popper-content-wrapper], [role="listbox"], [role="menu"], [role="alertdialog"], [data-slot="select-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], .seed-dialog-overlay, .seed-dialog-content, [data-sonner-toaster], .seed-image-preview, .seed-preview-backdrop';
 
   useEffect(() => {
     if (!open || !closeOnEscape || typeof window === 'undefined') return;
