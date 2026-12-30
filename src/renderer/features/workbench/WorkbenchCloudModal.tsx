@@ -1841,11 +1841,7 @@ export function WorkbenchCloudModal({
 
   const pickerOpen = pickerTarget !== null;
   const subViewOpen = pickerOpen || workmateExternalSubViewOpen || templateSubViewOpen;
-  const activeWidth = pickerOpen
-    ? PICKER_POPOVER_WIDTH
-    : templateSubViewOpen
-      ? Math.max(POPOVER_WIDTH, 372)
-      : Math.max(POPOVER_WIDTH, 348);
+  const activeWidth = pickerOpen ? PICKER_POPOVER_WIDTH : Math.max(POPOVER_WIDTH, 348);
 
   const rawEffectiveWorkmateCard = workmateGovernance?.share_card ?? workmateShareCard;
   const effectiveWorkmateCard =

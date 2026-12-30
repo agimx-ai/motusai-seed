@@ -4077,7 +4077,11 @@ export function WorkbenchPage({
 
       <WorkbenchTemplateGalleryDialog
         open={active && templateGalleryOpen}
+        canPublishOfficial={canPublishOfficialTemplates}
         onClose={() => setTemplateGalleryOpen(false)}
+        onTemplateRemoved={async () => {
+          await refreshSnapshot();
+        }}
         onStartBlank={() => {
           setCreatingNew(true);
           workbenchSidebar.setCreatingNew(true);

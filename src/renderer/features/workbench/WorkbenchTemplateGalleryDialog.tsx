@@ -15,6 +15,7 @@ import {
   Lock,
   Palette,
   Sparkles,
+  Trash2,
   Users,
   Wand2,
   X,
@@ -45,15 +46,18 @@ import type {
   WorkbenchTemplateItem,
   WorkbenchTemplateListResponse,
 } from '../../../shared/workbench-templates';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { userFacingErrorMessage } from '../../lib/errors';
 
 export type WorkbenchTemplateGalleryScope = 'all' | 'official' | 'team' | 'mine';
 
 type WorkbenchTemplateGalleryDialogProps = {
   open: boolean;
+  canPublishOfficial?: boolean;
   onClose: () => void;
   onStartBlank?: () => void;
   onImportSeedApp?: () => void;
+  onTemplateRemoved?: () => Promise<void> | void;
   onInstantiated: (result: WorkbenchTemplateInstantiateResult, mode: 'use' | 'customize') => Promise<void> | void;
 };
 
@@ -443,7 +447,9 @@ function SourceBadge({
 
 export function WorkbenchTemplateGalleryDialog({
   open,
+  canPublishOfficial = false,
   onClose,
+  onTemplateRemoved,
   onInstantiated,
 }: WorkbenchTemplateGalleryDialogProps) {
   const { t } = useTranslation();
@@ -459,6 +465,8 @@ export function WorkbenchTemplateGalleryDialog({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [instantiating, setInstantiating] = useState(false);
+  const [confirmingUnpublish, setConfirmingUnpublish] = useState(false);
+  const [removingTemplate, setRemovingTemplate] = useState(false);
   const [lightboxState, setLightboxState] = useState<{
     images: ImagePreviewImage[];
     initialIndex: number;
@@ -499,6 +507,8 @@ export function WorkbenchTemplateGalleryDialog({
       setPreviewDetail(null);
       setPreviewError(null);
       setInstantiating(false);
+      setConfirmingUnpublish(false);
+      setRemovingTemplate(false);
       setLightboxState(null);
       return;
     }
@@ -537,7 +547,7 @@ export function WorkbenchTemplateGalleryDialog({
 
   const handleInstantiate = async (mode: 'use' | 'customize') => {
     const target = previewDetail ?? selectedPreview;
-    if (!target || instantiating || !window.motusSeed?.workbenchTemplateCall) return;
+    if (!target || instantiating || removingTemplate || !window.motusSeed?.workbenchTemplateCall) return;
     setInstantiating(true);
     try {
       const result = await window.motusSeed.workbenchTemplateCall<WorkbenchTemplateInstantiateResult>({
@@ -554,6 +564,37 @@ export function WorkbenchTemplateGalleryDialog({
       toast.error(userFacingErrorMessage(err) || t('workbench.templates.instantiateFailed', '使用模板创建工作台失败'));
     } finally {
       setInstantiating(false);
+    }
+  };
+
+  const handleUnpublishSelected = async () => {
+    const target = previewDetail ?? selectedPreview;
+    if (!target || removingTemplate || !window.motusSeed?.workbenchTemplateCall) return;
+    setRemovingTemplate(true);
+    try {
+      const publishTarget =
+        target.source === 'official' ? 'official' : target.source === 'team' ? 'team' : 'personal';
+      await window.motusSeed.workbenchTemplateCall({
+        kind: 'unpublish',
+        target: publishTarget,
+        templateId: target.id,
+      });
+      toast.success(
+        t('workbench.templates.unpublishedTemplateToast', {
+          title: target.title,
+          defaultValue: `已下架模板「${target.title}」`,
+        }),
+      );
+      setConfirmingUnpublish(false);
+      setSelectedPreview(null);
+      setPreviewDetail(null);
+      setPreviewError(null);
+      await fetchTemplates(query);
+      await onTemplateRemoved?.();
+    } catch (err) {
+      toast.error(userFacingErrorMessage(err) || t('workbench.templates.unpublishFailed', '下架模板失败'));
+    } finally {
+      setRemovingTemplate(false);
     }
   };
 
@@ -716,13 +757,13 @@ export function WorkbenchTemplateGalleryDialog({
       <DialogContent
         hideClose
         onPointerDownOutside={(event) => {
-          if (lightboxState) event.preventDefault();
+          if (lightboxState || confirmingUnpublish || removingTemplate) event.preventDefault();
         }}
         onInteractOutside={(event) => {
-          if (lightboxState) event.preventDefault();
+          if (lightboxState || confirmingUnpublish || removingTemplate) event.preventDefault();
         }}
         onEscapeKeyDown={(event) => {
-          if (instantiating || lightboxState) {
+          if (instantiating || lightboxState || confirmingUnpublish || removingTemplate) {
             event.preventDefault();
             return;
           }
@@ -812,27 +853,44 @@ export function WorkbenchTemplateGalleryDialog({
                         </div>
                       </div>
 
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="default"
-                        disabled={instantiating}
-                        onClick={() => void handleInstantiate(recommendCustomize ? 'customize' : 'use')}
-                        className="shrink-0 rounded-full px-5"
-                      >
-                        {instantiating ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : recommendCustomize ? (
-                          <Wand2 size={14} />
-                        ) : (
-                          <Sparkles size={14} />
+                      <div className="flex shrink-0 items-center gap-2">
+                        {(detailModel.source === 'official'
+                          ? canPublishOfficial
+                          : detailModel.source === 'local' || detailModel.isOwner) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="default"
+                            disabled={instantiating || removingTemplate}
+                            onClick={() => setConfirmingUnpublish(true)}
+                            className="shrink-0 rounded-full px-3.5 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 size={14} />
+                            <span>{t('workbench.templates.unpublishShortAction', '下架')}</span>
+                          </Button>
                         )}
-                        <span>
-                          {recommendCustomize
-                            ? t('workbench.templates.useAndAdaptDeps', '使用并适配依赖')
-                            : t('workbench.templates.useTemplate', '使用此模板')}
-                        </span>
-                      </Button>
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="default"
+                          disabled={instantiating || removingTemplate}
+                          onClick={() => void handleInstantiate(recommendCustomize ? 'customize' : 'use')}
+                          className="shrink-0 rounded-full px-5"
+                        >
+                          {instantiating ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : recommendCustomize ? (
+                            <Wand2 size={14} />
+                          ) : (
+                            <Sparkles size={14} />
+                          )}
+                          <span>
+                            {recommendCustomize
+                              ? t('workbench.templates.useAndAdaptDeps', '使用并适配依赖')
+                              : t('workbench.templates.useTemplate', '使用此模板')}
+                          </span>
+                        </Button>
+                      </div>
                     </div>
 
                     {/* App Store Hairline Metadata Strip */}
@@ -894,7 +952,7 @@ export function WorkbenchTemplateGalleryDialog({
                     title={detailModel.title}
                     includeSampleData={detailModel.includeSampleData}
                     sampleRowCount={detailModel.sampleRowCount}
-                    keyboardDisabled={Boolean(lightboxState)}
+                    keyboardDisabled={Boolean(lightboxState) || confirmingUnpublish}
                     onOpenLightbox={(slides, initialIndex) =>
                       setLightboxState({
                         images: slides,
@@ -1217,6 +1275,30 @@ export function WorkbenchTemplateGalleryDialog({
         onClose={() => setLightboxState(null)}
       />
     )}
+    <ConfirmDialog
+      open={confirmingUnpublish && Boolean(detailModel)}
+      title={t('workbench.templates.unpublishTemplateConfirmTitle', {
+        title: detailModel?.title ?? '',
+        defaultValue: `确认下架「${detailModel?.title ?? ''}」？`,
+      })}
+      description={t(
+        'workbench.templates.unpublishConfirmDesc',
+        '下架后模板库不再展示，原工作台和已创建的工作台均不受影响。',
+      )}
+      icon={
+        <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-destructive/10 text-destructive">
+          <Trash2 size={17} strokeWidth={1.8} />
+        </span>
+      }
+      tone="danger"
+      confirmLabel={t('workbench.templates.confirmUnpublish', '确认下架')}
+      cancelLabel={t('common.cancel', '取消')}
+      busy={removingTemplate}
+      onConfirm={() => void handleUnpublishSelected()}
+      onCancel={() => {
+        if (!removingTemplate) setConfirmingUnpublish(false);
+      }}
+    />
     </>
   );
 }

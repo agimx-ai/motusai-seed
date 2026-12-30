@@ -645,6 +645,40 @@ export class WorkbenchTemplatesCoordinator {
     }
   }
 
+  private async clearPublishedRefForTemplate(
+    target: 'official' | 'local',
+    templateId: string | undefined,
+    preferredAppId?: string,
+  ): Promise<void> {
+    if (preferredAppId) {
+      await this.deps
+        .workbenchCall({
+          type: 'template.record_published_ref',
+          appId: preferredAppId,
+          target,
+          ref: null,
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (!templateId) return;
+    const snap = await this.deps.workbenchCall<WorkbenchSnapshot>({ type: 'snapshot' }).catch(() => null);
+    if (!snap) return;
+    for (const app of snap.manifest.apps) {
+      const refId = target === 'official' ? app.publishedTemplates?.official?.templateId : app.publishedTemplates?.local?.templateId;
+      if (refId === templateId) {
+        await this.deps
+          .workbenchCall({
+            type: 'template.record_published_ref',
+            appId: app.id,
+            target,
+            ref: null,
+          })
+          .catch(() => undefined);
+      }
+    }
+  }
+
   async unpublishTemplate(input: {
     appId?: string;
     target: WorkbenchTemplatePublishTarget;
@@ -659,39 +693,30 @@ export class WorkbenchTemplatesCoordinator {
       if (targetId) {
         await deleteOfficialWorkbenchTemplateFromCloud(this.deps.getOfficialCloudDeps(), targetId);
       }
-      if (input.appId) {
-        await this.deps.workbenchCall({
-          type: 'template.record_published_ref',
-          appId: input.appId,
-          target: 'official',
-          ref: null,
-        });
-      }
+      await this.clearPublishedRefForTemplate('official', targetId, input.appId);
       return { ok: true };
     }
 
     if (input.templateId && input.templateId.startsWith('local-')) {
       await this.localStore.remove(this.deps.getActiveScopeKey(), input.templateId);
-      if (input.appId) {
-        await this.deps.workbenchCall({
-          type: 'template.record_published_ref',
-          appId: input.appId,
-          target: 'local',
-          ref: null,
-        });
-      }
+      await this.clearPublishedRefForTemplate('local', input.templateId, input.appId);
       return { ok: true };
     }
 
-    if (input.target === 'personal' && appEntry?.publishedTemplates?.local?.templateId && !appEntry.cloud?.workbenchId) {
-      await this.localStore.remove(this.deps.getActiveScopeKey(), appEntry.publishedTemplates.local.templateId);
-      if (input.appId) {
-        await this.deps.workbenchCall({
-          type: 'template.record_published_ref',
-          appId: input.appId,
-          target: 'local',
-          ref: null,
-        });
+    if (input.target === 'personal') {
+      const localTemplateId = appEntry?.publishedTemplates?.local?.templateId;
+      if (input.templateId) {
+        await this.deps.invokeEdgeTemplateMethod('delete_workbench_template', { templateId: input.templateId });
+      } else if (appEntry?.cloud?.workbenchId) {
+        await this.deps.invokeEdgeTemplateMethod(
+          'unpublish_workbench_template',
+          { workbenchId: appEntry.cloud.workbenchId },
+          appEntry.cloud.providerPluginId,
+        );
+      }
+      if (localTemplateId) {
+        await this.localStore.remove(this.deps.getActiveScopeKey(), localTemplateId).catch(() => undefined);
+        await this.clearPublishedRefForTemplate('local', localTemplateId, input.appId);
       }
       return { ok: true };
     }

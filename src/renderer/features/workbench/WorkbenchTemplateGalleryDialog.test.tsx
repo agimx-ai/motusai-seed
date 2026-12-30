@@ -276,4 +276,97 @@ describe('WorkbenchTemplateGalleryDialog', () => {
     expect(document.querySelector('.seed-dialog-overlay')).toBe(initialOverlay);
     expect(document.querySelector('[data-slot="dialog-content"]')).toBe(initialDialog);
   });
+
+  it('allows withdrawing owned templates and staff-managed official templates directly from the gallery detail view', async () => {
+    const ownedTeamItem = {
+      ...MOCK_LIST.templates[1]!,
+      isOwner: true,
+    };
+    const listWithOwned: WorkbenchTemplateListResponse = {
+      ...MOCK_LIST,
+      templates: [MOCK_LIST.templates[0]!, ownedTeamItem],
+    };
+    let removedIds = new Set<string>();
+    const onTemplateRemoved = vi.fn();
+
+    workbenchTemplateCall.mockImplementation(async (op: { kind: string; templateId?: string }) => {
+      if (op.kind === 'list') {
+        return {
+          ...listWithOwned,
+          templates: listWithOwned.templates.filter((item) => !removedIds.has(item.id)),
+        };
+      }
+      if (op.kind === 'detail') {
+        const found = listWithOwned.templates.find((item) => item.id === op.templateId)!;
+        return { ...found, dependencies: [] };
+      }
+      if (op.kind === 'unpublish' && op.templateId) {
+        removedIds.add(op.templateId);
+        return { ok: true };
+      }
+      return {};
+    });
+
+    const { rerender } = render(
+      <WorkbenchTemplateGalleryDialog
+        open
+        canPublishOfficial={false}
+        onClose={vi.fn()}
+        onTemplateRemoved={onTemplateRemoved}
+        onInstantiated={vi.fn()}
+      />,
+    );
+
+    // Non-staff opening official template must NOT see unpublish button
+    const officialCard = await screen.findByText('项目进展 AI 总结');
+    fireEvent.click(officialCard.closest('button')!);
+    await screen.findByText('返回模板库');
+    expect(screen.queryByRole('button', { name: '下架' })).toBeNull();
+
+    // Go back and open owned team template -> unpublish button IS shown
+    fireEvent.click(screen.getByText('返回模板库').closest('button')!);
+    const ownedCard = await screen.findByText('华南产线排产看板');
+    fireEvent.click(ownedCard.closest('button')!);
+    await screen.findByRole('button', { name: '下架' });
+
+    fireEvent.click(screen.getByRole('button', { name: '下架' }));
+    const confirmModal = await screen.findByRole('alertdialog');
+    expect(confirmModal.textContent).toContain('确认下架「华南产线排产看板」？');
+
+    fireEvent.click(screen.getByRole('button', { name: '确认下架' }));
+    await waitFor(() => {
+      expect(workbenchTemplateCall).toHaveBeenCalledWith({
+        kind: 'unpublish',
+        target: 'team',
+        templateId: 'tpl-team-1',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('华南产线排产看板')).toBeNull();
+    });
+    expect(onTemplateRemoved).toHaveBeenCalledTimes(1);
+
+    // Platform staff CAN unpublish official templates from gallery
+    rerender(
+      <WorkbenchTemplateGalleryDialog
+        open
+        canPublishOfficial
+        onClose={vi.fn()}
+        onTemplateRemoved={onTemplateRemoved}
+        onInstantiated={vi.fn()}
+      />,
+    );
+    const officialCard2 = await screen.findByText('项目进展 AI 总结');
+    fireEvent.click(officialCard2.closest('button')!);
+    fireEvent.click(await screen.findByRole('button', { name: '下架' }));
+    await screen.findByRole('alertdialog');
+    fireEvent.click(screen.getByRole('button', { name: '确认下架' }));
+    await waitFor(() => {
+      expect(workbenchTemplateCall).toHaveBeenCalledWith({
+        kind: 'unpublish',
+        target: 'official',
+        templateId: 'tpl-official-1',
+      });
+    });
+  });
 });

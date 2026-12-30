@@ -164,31 +164,50 @@ export function WorkbenchTemplatePublishSubView({
   const edgeConnected = Boolean(status?.edgeConnected);
   const effectiveCanOfficial = Boolean(canPublishOfficial && (status ? status.canPublishOfficial : true));
 
-  const initialTarget: WorkbenchTemplatePublishTarget =
-    existingOfficial && effectiveCanOfficial
-      ? 'official'
-      : existingEdge?.visibility === 'org' || existingEdge?.visibility === 'custom'
-        ? 'team'
-        : 'personal';
+  const getPublishedEntryForTarget = (
+    tTarget: WorkbenchTemplatePublishTarget,
+  ): { item: WorkbenchTemplateItem; backend: 'edge' | 'official' | 'local' } | null => {
+    if (tTarget === 'official') {
+      return existingOfficial && effectiveCanOfficial ? { item: existingOfficial, backend: 'official' } : null;
+    }
+    if (tTarget === 'team') {
+      return existingEdge && existingEdge.visibility !== 'private' ? { item: existingEdge, backend: 'edge' } : null;
+    }
+    if (existingEdge && existingEdge.visibility === 'private') {
+      return { item: existingEdge, backend: 'edge' };
+    }
+    if (existingLocal) {
+      return { item: existingLocal, backend: 'local' };
+    }
+    return null;
+  };
+
+  const publishedPersonal = getPublishedEntryForTarget('personal');
+  const publishedTeam = getPublishedEntryForTarget('team');
+  const publishedOfficial = getPublishedEntryForTarget('official');
+
+  const resolvePreferredTarget = (): WorkbenchTemplatePublishTarget =>
+    publishedOfficial ? 'official' : publishedTeam ? 'team' : 'personal';
+
+  const initialTarget = resolvePreferredTarget();
+  const initialEntry = getPublishedEntryForTarget(initialTarget);
 
   const [target, setTarget] = useState<WorkbenchTemplatePublishTarget>(initialTarget);
   const [title, setTitle] = useState(
-    existingEdge?.title || existingOfficial?.title || existingLocal?.title || app.name,
+    initialEntry?.item.title || existingEdge?.title || existingOfficial?.title || existingLocal?.title || app.name,
   );
   const [description, setDescription] = useState(
-    existingEdge?.description || existingOfficial?.description || existingLocal?.description || app.description || '',
+    initialEntry?.item.description ??
+      existingEdge?.description ??
+      existingOfficial?.description ??
+      existingLocal?.description ??
+      app.description ??
+      '',
   );
-  const [includeSampleData, setIncludeSampleData] = useState(
-    Boolean(
-      (initialTarget === 'official'
-        ? existingOfficial?.includeSampleData
-        : initialTarget === 'team'
-          ? existingEdge?.includeSampleData
-          : existingEdge?.includeSampleData ?? existingLocal?.includeSampleData) ?? false,
-    ),
-  );
+  const [includeSampleData, setIncludeSampleData] = useState(Boolean(initialEntry?.item.includeSampleData ?? false));
   const [officialFeatured, setOfficialFeatured] = useState(Boolean(existingOfficial?.featured ?? true));
   const [previewImages, setPreviewImages] = useState<DraftPreviewImage[]>(() => {
+    if (initialEntry) return buildInitialDraftImages(initialEntry.item, initialEntry.backend);
     if (existingEdge) return buildInitialDraftImages(existingEdge, 'edge');
     if (existingOfficial) return buildInitialDraftImages(existingOfficial, 'official');
     if (existingLocal) return buildInitialDraftImages(existingLocal, 'local');
@@ -204,6 +223,47 @@ export function WorkbenchTemplatePublishSubView({
   const descTextareaRef = useRef<HTMLTextAreaElement>(null);
   const autoCapturedRef = useRef(false);
   const imageSeqRef = useRef(0);
+  const statusHydratedRef = useRef(Boolean(status));
+  const userTouchedRef = useRef(false);
+
+  const syncFormFromEntry = useCallback(
+    (entry: { item: WorkbenchTemplateItem; backend: 'edge' | 'official' | 'local' }) => {
+      setTitle(entry.item.title || app.name);
+      setDescription(entry.item.description ?? '');
+      setIncludeSampleData(Boolean(entry.item.includeSampleData));
+      if (entry.backend === 'official') {
+        setOfficialFeatured(Boolean(entry.item.featured));
+      }
+      const nextImgs = buildInitialDraftImages(entry.item, entry.backend);
+      if (nextImgs.length > 0) {
+        setPreviewImages(nextImgs);
+        setActiveImageIdx(0);
+      }
+    },
+    [app.name],
+  );
+
+  useEffect(() => {
+    if (!status || statusHydratedRef.current) return;
+    statusHydratedRef.current = true;
+    if (userTouchedRef.current) return;
+    const preferred = resolvePreferredTarget();
+    setTarget(preferred);
+    const entry = getPublishedEntryForTarget(preferred);
+    if (entry) {
+      syncFormFromEntry(entry);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  const handleSelectTarget = (nextTarget: WorkbenchTemplatePublishTarget) => {
+    userTouchedRef.current = true;
+    setTarget(nextTarget);
+    const entry = getPublishedEntryForTarget(nextTarget);
+    if (entry) {
+      syncFormFromEntry(entry);
+    }
+  };
 
   useLayoutEffect(() => {
     const el = descTextareaRef.current;
@@ -215,16 +275,21 @@ export function WorkbenchTemplatePublishSubView({
     el.style.overflowY = contentHeight > DESC_TEXTAREA_MAX_HEIGHT ? 'auto' : 'hidden';
   }, [description]);
 
-  const activeExistingForTarget: WorkbenchTemplateItem | null =
+  const activeExistingForTarget: WorkbenchTemplateItem | null = getPublishedEntryForTarget(target)?.item ?? null;
+  const otherPublishedTarget: WorkbenchTemplatePublishTarget | null =
+    target !== 'official' && publishedOfficial
+      ? 'official'
+      : target !== 'team' && publishedTeam
+        ? 'team'
+        : target !== 'personal' && publishedPersonal
+          ? 'personal'
+          : null;
+  const targetDisplayLabel =
     target === 'official'
-      ? existingOfficial
+      ? t('workbench.templates.sourceOfficial', '官方精选')
       : target === 'team'
-        ? existingEdge && existingEdge.visibility !== 'private'
-          ? existingEdge
-          : null
-        : existingEdge && existingEdge.visibility === 'private'
-          ? existingEdge
-          : existingLocal;
+        ? t('workbench.templates.sourceTeam', '企业团队')
+        : t('workbench.templates.sourceMine', '我的模板');
 
   const safeActiveIdx = previewImages.length === 0 ? 0 : Math.min(activeImageIdx, previewImages.length - 1);
   const activeImage = previewImages[safeActiveIdx] ?? null;
@@ -420,10 +485,14 @@ export function WorkbenchTemplatePublishSubView({
       toast.success(
         activeExistingForTarget
           ? t('workbench.templates.updatedToast', {
+              target: targetDisplayLabel,
               version: saved.version,
-              defaultValue: `已更新模板至 v${saved.version}`,
+              defaultValue: `已更新「${targetDisplayLabel}」至 v${saved.version}`,
             })
-          : t('workbench.templates.publishedToast', '已发布为工作台模板'),
+          : t('workbench.templates.publishedToast', {
+              target: targetDisplayLabel,
+              defaultValue: `已发布到「${targetDisplayLabel}」`,
+            }),
       );
       await onPublishedOrRemoved();
       onDone();
@@ -436,6 +505,8 @@ export function WorkbenchTemplatePublishSubView({
 
   const handleUnpublish = async () => {
     if (!activeExistingForTarget || !window.motusSeed?.workbenchTemplateCall) return;
+    const remainingTarget = otherPublishedTarget;
+    const removedLabel = targetDisplayLabel;
     setRemoving(true);
     try {
       await window.motusSeed.workbenchTemplateCall({
@@ -444,10 +515,19 @@ export function WorkbenchTemplatePublishSubView({
         target,
         templateId: activeExistingForTarget.id,
       });
-      toast.success(t('workbench.templates.unpublishedToast', '已从模板库下架'));
+      toast.success(
+        t('workbench.templates.unpublishedTargetToast', {
+          target: removedLabel,
+          defaultValue: `已下架「${removedLabel}」`,
+        }),
+      );
       setConfirmingRemove(false);
       await onPublishedOrRemoved();
-      onDone();
+      if (remainingTarget) {
+        handleSelectTarget(remainingTarget);
+      } else {
+        onDone();
+      }
     } catch (err) {
       toast.error(userFacingErrorMessage(err) || t('workbench.templates.unpublishFailed', '下架模板失败'));
     } finally {
@@ -459,7 +539,7 @@ export function WorkbenchTemplatePublishSubView({
   const hasSampleTables = Boolean(samplePreview && samplePreview.tables.length > 0);
 
   return (
-    <div className="flex max-h-[78vh] flex-col text-xs">
+    <div className="flex max-h-[74vh] flex-col text-xs">
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {/* Multi-image Preview & Cover Picker */}
         <LiquidGlassSection padded={false} className="p-2.5">
@@ -472,7 +552,20 @@ export function WorkbenchTemplatePublishSubView({
                 {previewImages.length}/{MAX_PREVIEW_IMAGES}
               </span>
             </div>
-            <div className="flex items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-0.5">
+              {activeImage && safeActiveIdx > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={saving}
+                  onClick={() => handleSetAsCover(safeActiveIdx)}
+                  className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  <Star size={11} />
+                  <span>{t('workbench.templates.setAsCover', '设为封面')}</span>
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"
@@ -512,37 +605,11 @@ export function WorkbenchTemplatePublishSubView({
 
           <div className="relative flex h-[138px] w-full items-center justify-center overflow-hidden rounded-lg border border-border/70 bg-muted/40 p-2">
             {activeImage ? (
-              <>
-                <img
-                  src={activeImage.previewUrl}
-                  alt={title}
-                  className="max-h-full max-w-full rounded-[6px] object-contain shadow-xs ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
-                />
-                {safeActiveIdx > 0 && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={saving}
-                    onClick={() => handleSetAsCover(safeActiveIdx)}
-                    className="absolute top-1.5 left-1.5 h-6 gap-1 rounded-full bg-card/90 px-2 text-[10.5px] backdrop-blur-md hover:bg-card"
-                  >
-                    <Star size={10} />
-                    <span>{t('workbench.templates.setAsCover', '设为封面')}</span>
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  disabled={saving}
-                  onClick={() => handleRemoveImage(safeActiveIdx)}
-                  aria-label={t('workbench.templates.removePreviewImage', '删除当前截图')}
-                  className="absolute top-1.5 right-1.5 size-6 rounded-full bg-card/90 text-muted-foreground backdrop-blur-md hover:bg-card hover:text-foreground"
-                >
-                  <X size={11} />
-                </Button>
-              </>
+              <img
+                src={activeImage.previewUrl}
+                alt={title}
+                className="max-h-full max-w-full rounded-[6px] object-contain shadow-xs ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
+              />
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] text-muted-foreground">
                 {capturingCover ? (
@@ -557,63 +624,69 @@ export function WorkbenchTemplatePublishSubView({
             )}
           </div>
 
-          {previewImages.length > 0 && (
+          {(previewImages.length > 0 || capturingCover) && (
             <div className="mt-1.5 flex items-center gap-2 overflow-x-auto px-0.5 pt-1.5 pb-1">
-              {previewImages.map((img, idx) => {
-                const selected = idx === safeActiveIdx;
-                return (
-                  <div
-                    key={img.id}
-                    className={cn(
-                      'group relative h-[32px] w-[50px] shrink-0 rounded-[6px] transition-all',
-                      selected
-                        ? 'ring-[1.5px] ring-foreground'
-                        : 'ring-1 ring-border/80 opacity-75 hover:opacity-100',
-                    )}
-                  >
-                    <div className="relative h-full w-full overflow-hidden rounded-[6px] bg-muted/40">
-                      <button
-                        type="button"
-                        onClick={() => setActiveImageIdx(idx)}
-                        aria-label={t('workbench.templates.selectPreviewIndex', {
-                          index: idx + 1,
-                          defaultValue: `查看第 ${idx + 1} 张预览图`,
-                        })}
-                        className="block h-full w-full cursor-pointer"
+              {previewImages.length === 0 ? (
+                <div className="seed-skeleton-shimmer h-[32px] w-[50px] shrink-0 rounded-[6px] ring-1 ring-border/70" />
+              ) : (
+                <>
+                  {previewImages.map((img, idx) => {
+                    const selected = idx === safeActiveIdx;
+                    return (
+                      <div
+                        key={img.id}
+                        className={cn(
+                          'group relative h-[32px] w-[50px] shrink-0 rounded-[6px] transition-all',
+                          selected
+                            ? 'ring-[1.5px] ring-foreground'
+                            : 'ring-1 ring-border/80 opacity-75 hover:opacity-100',
+                        )}
                       >
-                        <img src={img.previewUrl} alt="" className="h-full w-full object-cover object-top" />
-                      </button>
-                      {idx === 0 && (
-                        <span className="pointer-events-none absolute -inset-x-px -bottom-px bg-foreground/85 text-center text-[8.5px] leading-[13px] font-medium text-background">
-                          {t('workbench.templates.coverBadge', '封面')}
-                        </span>
-                      )}
-                    </div>
+                        <div className="relative h-full w-full overflow-hidden rounded-[6px] bg-muted/40">
+                          <button
+                            type="button"
+                            onClick={() => setActiveImageIdx(idx)}
+                            aria-label={t('workbench.templates.selectPreviewIndex', {
+                              index: idx + 1,
+                              defaultValue: `查看第 ${idx + 1} 张预览图`,
+                            })}
+                            className="block h-full w-full cursor-pointer"
+                          >
+                            <img src={img.previewUrl} alt="" className="h-full w-full object-cover object-top" />
+                          </button>
+                          {idx === 0 && (
+                            <span className="pointer-events-none absolute -inset-x-px -bottom-px bg-foreground/85 text-center text-[8.5px] leading-[13px] font-medium text-background">
+                              {t('workbench.templates.coverBadge', '封面')}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveImage(idx);
+                          }}
+                          aria-label={t('workbench.templates.removePreviewImage', '删除截图')}
+                          className="absolute -top-1 -right-1 hidden size-4 cursor-pointer place-items-center rounded-full border border-border/80 bg-card text-foreground shadow-xs group-focus-within:grid group-hover:grid"
+                        >
+                          <X size={8} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {previewImages.length < MAX_PREVIEW_IMAGES && (
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveImage(idx);
-                      }}
-                      aria-label={t('workbench.templates.removePreviewImage', '删除截图')}
-                      className="absolute -top-1 -right-1 hidden size-4 cursor-pointer place-items-center rounded-full border border-border/80 bg-card text-foreground shadow-xs group-hover:grid"
+                      disabled={saving || capturingCover}
+                      onClick={() => fileInputRef.current?.click()}
+                      aria-label={t('workbench.templates.addMorePreviews', '继续上传截图')}
+                      className="grid h-[32px] w-[40px] shrink-0 cursor-pointer place-items-center rounded-[6px] border border-dashed border-border/80 text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-50"
                     >
-                      <X size={8} />
+                      <Plus size={13} />
                     </button>
-                  </div>
-                );
-              })}
-              {previewImages.length < MAX_PREVIEW_IMAGES && (
-                <button
-                  type="button"
-                  disabled={saving || capturingCover}
-                  onClick={() => fileInputRef.current?.click()}
-                  aria-label={t('workbench.templates.addMorePreviews', '继续上传截图')}
-                  className="grid h-[32px] w-[40px] shrink-0 cursor-pointer place-items-center rounded-[6px] border border-dashed border-border/80 text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:opacity-50"
-                >
-                  <Plus size={13} />
-                </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -632,7 +705,10 @@ export function WorkbenchTemplatePublishSubView({
               maxLength={160}
               disabled={saving}
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) => {
+                userTouchedRef.current = true;
+                setTitle(event.target.value);
+              }}
               placeholder={app.name}
             />
           </div>
@@ -647,7 +723,10 @@ export function WorkbenchTemplatePublishSubView({
               maxLength={600}
               disabled={saving}
               value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) => {
+                userTouchedRef.current = true;
+                setDescription(event.target.value);
+              }}
               placeholder={t('workbench.templates.publishDescPlaceholder', '简单介绍用途和主要功能')}
               className="min-h-7 max-h-[112px] resize-none overflow-hidden px-2 py-1.5 text-xs leading-4"
             />
@@ -660,7 +739,7 @@ export function WorkbenchTemplatePublishSubView({
         </div>
 
         <LiquidGlassSection padded={false} className="space-y-2.5 p-2.5">
-          <Tabs value={target} onValueChange={(value) => setTarget(value as WorkbenchTemplatePublishTarget)}>
+          <Tabs value={target} onValueChange={(value) => handleSelectTarget(value as WorkbenchTemplatePublishTarget)}>
             <TabsList
               size="xs"
               aria-label={t('workbench.templates.publishTargetLabel', '发布到')}
@@ -669,30 +748,48 @@ export function WorkbenchTemplatePublishSubView({
               <TabsTrigger
                 value="personal"
                 disabled={saving}
-                onClick={() => setTarget('personal')}
-                className="text-[11.5px]"
+                onClick={() => handleSelectTarget('personal')}
+                className="gap-1 px-1.5 text-[11.5px]"
               >
-                <Lock size={12} />
+                <Lock size={12} className="shrink-0" />
                 <span className="truncate">{t('workbench.templates.sourceMine', '我的模板')}</span>
+                {publishedPersonal && (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                    title={t('workbench.templates.tierPublishedDot', '已上架')}
+                  />
+                )}
               </TabsTrigger>
               <TabsTrigger
                 value="team"
                 disabled={saving || !edgeConnected}
-                onClick={() => setTarget('team')}
-                className="text-[11.5px]"
+                onClick={() => handleSelectTarget('team')}
+                className="gap-1 px-1.5 text-[11.5px]"
               >
-                <Users size={12} />
+                <Users size={12} className="shrink-0" />
                 <span className="truncate">{t('workbench.templates.sourceTeam', '企业团队')}</span>
+                {publishedTeam && (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                    title={t('workbench.templates.tierPublishedDot', '已上架')}
+                  />
+                )}
               </TabsTrigger>
               {effectiveCanOfficial && (
                 <TabsTrigger
                   value="official"
                   disabled={saving}
-                  onClick={() => setTarget('official')}
-                  className="text-[11.5px]"
+                  onClick={() => handleSelectTarget('official')}
+                  className="gap-1 px-1.5 text-[11.5px]"
                 >
-                  <BadgeCheck size={12} />
+                  <BadgeCheck size={12} className="shrink-0" />
                   <span className="truncate">{t('workbench.templates.sourceOfficial', '官方精选')}</span>
+                  {publishedOfficial && (
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                      title={t('workbench.templates.tierPublishedDot', '已上架')}
+                    />
+                  )}
                 </TabsTrigger>
               )}
             </TabsList>
@@ -744,16 +841,11 @@ export function WorkbenchTemplatePublishSubView({
         </LiquidGlassSection>
 
         {/* Sample Data Option */}
-        <LiquidGlassSection padded={false} className="p-3">
-          <div className="flex items-start justify-between gap-2.5">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <Database size={13.5} className="text-muted-foreground" />
-                <span>{t('workbench.templates.includeSampleToggle', '附带示例数据')}</span>
-              </div>
-              <p className="m-0 pl-[20px] text-[10.5px] leading-relaxed text-muted-foreground">
-                {t('workbench.templates.includeSampleHint', '将当前内容作为示例一起发布，使用后可随时一键清空')}
-              </p>
+        <LiquidGlassSection padded={false} className="px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+              <Database size={13.5} className="shrink-0 text-muted-foreground" />
+              <span className="truncate">{t('workbench.templates.includeSampleToggle', '附带示例数据')}</span>
             </div>
             <Switch
               checked={includeSampleData}
@@ -792,13 +884,20 @@ export function WorkbenchTemplatePublishSubView({
           {saving ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
           <span>
             {saving
-              ? t('workbench.templates.publishingAction', '正在发布模板…')
+              ? t('workbench.templates.publishingAction', {
+                  target: targetDisplayLabel,
+                  defaultValue: `正在发布到${targetDisplayLabel}…`,
+                })
               : activeExistingForTarget
                 ? t('workbench.templates.updateTemplateAction', {
+                    target: targetDisplayLabel,
                     version: activeExistingForTarget.version + 1,
-                    defaultValue: `同步更新模板（v${activeExistingForTarget.version + 1}）`,
+                    defaultValue: `更新${targetDisplayLabel}（v${activeExistingForTarget.version + 1}）`,
                   })
-                : t('workbench.templates.publishTemplateAction', '发布为模板')}
+                : t('workbench.templates.publishTemplateAction', {
+                    target: targetDisplayLabel,
+                    defaultValue: `发布到${targetDisplayLabel}`,
+                  })}
           </span>
         </Button>
 
@@ -812,18 +911,33 @@ export function WorkbenchTemplatePublishSubView({
             className="w-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           >
             <Trash2 size={12.5} />
-            <span>{t('workbench.templates.unpublishAction', '从模板库下架')}</span>
+            <span>
+              {t('workbench.templates.unpublishTargetAction', {
+                target: targetDisplayLabel,
+                defaultValue: `下架${targetDisplayLabel}`,
+              })}
+            </span>
           </Button>
         )}
       </div>
 
       <ConfirmDialog
         open={confirmingRemove && Boolean(activeExistingForTarget)}
-        title={t('workbench.templates.unpublishConfirmTitle', '确认从模板库下架？')}
-        description={t(
-          'workbench.templates.unpublishConfirmDesc',
-          '下架后模板库不再展示，原工作台和已创建的工作台均不受影响。',
-        )}
+        title={t('workbench.templates.unpublishTargetConfirmTitle', {
+          target: targetDisplayLabel,
+          defaultValue: `确认下架「${targetDisplayLabel}」？`,
+        })}
+        description={
+          otherPublishedTarget
+            ? t(
+                'workbench.templates.unpublishTargetConfirmDescMulti',
+                '仅从当前层级下架，其他已上架层级、原工作台及已创建的工作台均不受影响。',
+              )
+            : t(
+                'workbench.templates.unpublishConfirmDesc',
+                '下架后模板库不再展示，原工作台和已创建的工作台均不受影响。',
+              )
+        }
         icon={
           <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-destructive/10 text-destructive">
             <Trash2 size={17} strokeWidth={1.8} />

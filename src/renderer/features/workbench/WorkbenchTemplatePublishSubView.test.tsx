@@ -122,7 +122,7 @@ describe('WorkbenchTemplatePublishSubView', () => {
     // Select official target and publish
     fireEvent.click(screen.getByText('官方精选').closest('button')!);
     expect(screen.queryByText('发布至全平台官方模板库，所有登录用户可见')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '发布为模板' }));
+    fireEvent.click(screen.getByRole('button', { name: '发布到官方精选' }));
 
     await waitFor(() => {
       expect(workbenchTemplateCall).toHaveBeenCalledWith(
@@ -183,7 +183,7 @@ describe('WorkbenchTemplatePublishSubView', () => {
 
     // Promote second screenshot to cover (index 0)
     fireEvent.click(screen.getByRole('button', { name: '设为封面' }));
-    fireEvent.click(screen.getByRole('button', { name: '发布为模板' }));
+    fireEvent.click(screen.getByRole('button', { name: '发布到我的模板' }));
 
     await waitFor(() => {
       expect(workbenchTemplateCall).toHaveBeenCalledWith(
@@ -220,7 +220,7 @@ describe('WorkbenchTemplatePublishSubView', () => {
     expect(screen.queryByText('指定范围')).toBeNull();
     expect(screen.getByText('点击选择可见范围')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '发布为模板' }));
+    fireEvent.click(screen.getByRole('button', { name: '发布到企业团队' }));
     expect(onOpenTeamScopePicker).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -238,7 +238,7 @@ describe('WorkbenchTemplatePublishSubView', () => {
     );
 
     expect(screen.getByText('企业全员')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '发布为模板' }));
+    fireEvent.click(screen.getByRole('button', { name: '发布到企业团队' }));
 
     await waitFor(() => {
       expect(workbenchTemplateCall).toHaveBeenCalledWith(
@@ -300,10 +300,10 @@ describe('WorkbenchTemplatePublishSubView', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '从模板库下架' }));
+    fireEvent.click(screen.getByRole('button', { name: '下架我的模板' }));
 
     const alertDialog = await screen.findByRole('alertdialog');
-    expect(alertDialog.textContent).toContain('确认从模板库下架？');
+    expect(alertDialog.textContent).toContain('确认下架「我的模板」？');
     expect(alertDialog.textContent).toContain('下架后模板库不再展示，原工作台和已创建的工作台均不受影响。');
 
     // Cancel closes the modal without unpublishing
@@ -314,7 +314,7 @@ describe('WorkbenchTemplatePublishSubView', () => {
     expect(workbenchTemplateCall).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'unpublish' }));
 
     // Reopen and confirm unpublish
-    fireEvent.click(screen.getByRole('button', { name: '从模板库下架' }));
+    fireEvent.click(screen.getByRole('button', { name: '下架我的模板' }));
     await screen.findByRole('alertdialog');
     fireEvent.click(screen.getByRole('button', { name: '确认下架' }));
 
@@ -328,5 +328,128 @@ describe('WorkbenchTemplatePublishSubView', () => {
       expect(onPublishedOrRemoved).toHaveBeenCalledTimes(1);
       expect(onDone).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('supports selectively unpublishing one tier when both official and personal are published, and hydrates async status', async () => {
+    const onPublishedOrRemoved = vi.fn().mockResolvedValue(undefined);
+    const onDone = vi.fn();
+
+    const dualStatus: WorkbenchAppTemplateStatus = {
+      ...MOCK_STATUS,
+      edgeTemplate: {
+        id: 'tpl-personal-1',
+        source: 'personal',
+        visibility: 'private',
+        title: '个人版日报',
+        description: '仅自己用',
+        icon: 'layout-grid',
+        featured: false,
+        sortOrder: 0,
+        version: 2,
+        coverUrl: null,
+        useCount: 1,
+        includeSampleData: false,
+        sampleRowCount: 0,
+        manifestSummary: {
+          collections: [],
+          playbooks: [],
+          functions: [],
+          datasets: [],
+          capabilities: [],
+          includeSampleData: false,
+          sampleRowCount: 0,
+        },
+        authorName: 'Tester',
+        isOwner: true,
+        updatedAt: '2026-12-30T00:00:00Z',
+      },
+      officialTemplate: {
+        id: 'tpl-official-1',
+        source: 'official',
+        visibility: 'official',
+        title: '官方精选日报',
+        description: '全平台可用',
+        icon: 'layout-grid',
+        featured: true,
+        sortOrder: 10,
+        version: 1,
+        coverUrl: null,
+        useCount: 12,
+        includeSampleData: true,
+        sampleRowCount: 5,
+        manifestSummary: {
+          collections: [],
+          playbooks: [],
+          functions: [],
+          datasets: [],
+          capabilities: [],
+          includeSampleData: true,
+          sampleRowCount: 5,
+        },
+        authorName: 'MotusAI 官方',
+        isOwner: true,
+        updatedAt: '2026-12-30T00:00:00Z',
+      },
+    };
+
+    // Start with status=null (loading) then resolve asynchronously
+    const { rerender } = render(
+      <WorkbenchTemplatePublishSubView
+        app={MOCK_APP}
+        status={null}
+        canPublishOfficial
+        teamDepartmentIds={[]}
+        teamUserIds={[]}
+        onOpenTeamScopePicker={vi.fn()}
+        onPublishedOrRemoved={onPublishedOrRemoved}
+        onDone={onDone}
+      />,
+    );
+
+    rerender(
+      <WorkbenchTemplatePublishSubView
+        app={MOCK_APP}
+        status={dualStatus}
+        canPublishOfficial
+        teamDepartmentIds={[]}
+        teamUserIds={[]}
+        onOpenTeamScopePicker={vi.fn()}
+        onPublishedOrRemoved={onPublishedOrRemoved}
+        onDone={onDone}
+      />,
+    );
+
+    // Automatically hydrated to official tab with official title and tier-specific buttons
+    await waitFor(() => {
+      expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('官方精选日报');
+    });
+    expect(screen.getAllByTitle('已上架')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: '更新官方精选（v2）' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '下架官方精选' })).toBeTruthy();
+
+    // Switching to personal tab syncs personal title and shows personal action buttons
+    fireEvent.click(screen.getByText('我的模板').closest('button')!);
+    expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('个人版日报');
+    expect(screen.getByRole('button', { name: '更新我的模板（v3）' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '下架我的模板' })).toBeTruthy();
+
+    // Switch back to official and unpublish only official
+    fireEvent.click(screen.getByText('官方精选').closest('button')!);
+    fireEvent.click(screen.getByRole('button', { name: '下架官方精选' }));
+    const alertDialog = await screen.findByRole('alertdialog');
+    expect(alertDialog.textContent).toContain('确认下架「官方精选」？');
+    expect(alertDialog.textContent).toContain('仅从当前层级下架，其他已上架层级、原工作台及已创建的工作台均不受影响。');
+
+    fireEvent.click(screen.getByRole('button', { name: '确认下架' }));
+    await waitFor(() => {
+      expect(workbenchTemplateCall).toHaveBeenCalledWith({
+        kind: 'unpublish',
+        appId: 'app-demo',
+        target: 'official',
+        templateId: 'tpl-official-1',
+      });
+    });
+    // Because personal tier is still published, stay in subview and switch to remaining tier instead of closing
+    expect(onDone).not.toHaveBeenCalled();
   });
 });
