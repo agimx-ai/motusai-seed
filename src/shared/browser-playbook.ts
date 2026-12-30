@@ -28,8 +28,10 @@ export type BrowserPlaybookStepAction =
   | 'fill'
   | 'select'
   | 'press_key'
+  | 'scroll'
   | 'wait_for'
   | 'extract'
+  | 'capture_long_screenshot'
   | 'wait_download'
   | 'handover_login';
 
@@ -41,6 +43,18 @@ export type BrowserPlaybookStep = {
   locator?: BrowserPlaybookLocator;
   value?: string;
   key?: string;
+  target?: string;
+  scroll_container?: string;
+  delta_x?: number;
+  delta_y?: number;
+  max_frames?: number;
+  max_height?: number;
+  step_px?: number;
+  end_marker_text?: string;
+  end_marker_selector?: string;
+  output_key?: string;
+  format?: 'jpeg' | 'png';
+  quality?: number;
   wait_for_selector?: string;
   wait_for_text?: string;
   wait_ms?: number;
@@ -129,6 +143,7 @@ export type BrowserPlaybookRunDownload = {
   save_path: string;
   mime_type: string;
   url: string;
+  tab_id?: string;
 };
 
 export type BrowserPlaybookHealStepChange = {
@@ -168,6 +183,7 @@ export type BrowserPlaybookRunResult = {
   };
   outputs: Record<string, unknown>;
   downloads: BrowserPlaybookRunDownload[];
+  tab_id?: string;
   final_url: string;
   final_title: string;
   error?: string;

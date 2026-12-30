@@ -69,6 +69,8 @@ describe('builtin capabilities registry (files + terminal)', () => {
       'snapshot',
       'act',
       'screenshot',
+      'capture_long_screenshot',
+      'diagnostics',
       'read',
       'autofill',
       'handover',

@@ -1558,6 +1558,54 @@ export type SeedBrowserPlaybookDownload = {
   save_path: string;
   mime_type?: string;
   url?: string;
+  tab_id?: string;
+};
+
+export type SeedBrowserLongScreenshotFrameMeta = {
+  frame_index: number;
+  scroll_top_before: number;
+  scroll_top_after: number;
+  actual_delta_css: number;
+  capture_ms: number;
+  frame_changed: boolean;
+  diff_score: number;
+};
+
+export type SeedBrowserLongScreenshotArgs = {
+  tab_id?: string;
+  target?: string;
+  scroll_container?: string;
+  max_frames?: number;
+  max_height?: number;
+  step_px?: number;
+  wait_ms?: number;
+  timeout_ms?: number;
+  frame_timeout_ms?: number;
+  end_marker_text?: string;
+  end_marker_selector?: string;
+  format?: 'jpeg' | 'png';
+  quality?: number;
+  include_base64?: boolean;
+};
+
+export type SeedBrowserLongScreenshotResult = {
+  ok: true;
+  tab_id: string;
+  url: string;
+  title: string;
+  save_path: string;
+  mime_type: 'image/jpeg' | 'image/png';
+  width: number;
+  height: number;
+  css_width: number;
+  css_height: number;
+  frames_captured: number;
+  reached_end: boolean;
+  stop_reason: 'reached_bottom' | 'end_marker' | 'max_frames' | 'max_height' | 'scroll_stalled' | 'single_frame';
+  truncated_reason?: 'max_frames' | 'max_height' | 'scroll_stalled';
+  displacements: SeedBrowserLongScreenshotFrameMeta[];
+  total_duration_ms: number;
+  image_base64?: string;
 };
 
 export type SeedBrowserPlaybookRunResult = {
@@ -1570,6 +1618,7 @@ export type SeedBrowserPlaybookRunResult = {
   outputs: Record<
     string,
     | SeedBrowserTableOutput
+    | SeedBrowserLongScreenshotResult
     | { item_count: number; items: string[] }
     | { text: string }
     | SeedBrowserPlaybookDownload
@@ -1577,6 +1626,7 @@ export type SeedBrowserPlaybookRunResult = {
     | unknown
   >;
   downloads: SeedBrowserPlaybookDownload[];
+  tab_id?: string;
   final_url: string;
   final_title: string;
   error?: string;
@@ -1597,6 +1647,11 @@ export type SeedBrowserRunPlaybookArgs = {
   yaml?: string;
   params?: Record<string, unknown>;
   tab_id?: string;
+  background?: boolean;
+  silent_background?: boolean;
+  on_login_required?: 'handover' | 'fail';
+  keep_tab_open?: boolean;
+  tab_ttl_ms?: number;
 };
 
 export type SeedBrowserSavePlaybookArgs = {
@@ -1613,7 +1668,7 @@ export type SeedBrowserSavePlaybookResult = {
 export type SeedBrowserCapabilityMethods = {
   tabs: {
     args: { action: 'list' | 'new' | 'switch' | 'close'; tab_id?: string; url?: string; background?: boolean };
-    result: { active_tab_id: string | null; tabs: SeedBrowserTabSummary[] };
+    result: { active_tab_id: string | null; created_tab_id?: string; tabs: SeedBrowserTabSummary[] };
   };
   navigate: {
     args: SeedBrowserNavigateArgs;
@@ -1630,6 +1685,26 @@ export type SeedBrowserCapabilityMethods = {
       elements: Array<{ ref: string; role: string; name: string; value?: string }>;
       text_excerpt: string;
     };
+  };
+  screenshot: {
+    args: {
+      tab_id?: string;
+      ref?: string;
+      selector?: string;
+      annotate_refs?: boolean;
+      format?: 'jpeg' | 'png';
+      quality?: number;
+      timeout_ms?: number;
+    };
+    result: { tab_id: string; url: string; title: string; mime_type: string; image_base64: string };
+  };
+  capture_long_screenshot: {
+    args: SeedBrowserLongScreenshotArgs;
+    result: SeedBrowserLongScreenshotResult;
+  };
+  diagnostics: {
+    args: { domain?: string; tab_id?: string; kind?: string; limit?: number };
+    result: { count: number; events: Array<Record<string, unknown>> };
   };
   read: {
     args: { tab_id?: string; mode?: 'markdown' | 'text' | 'console' | 'network'; selector?: string; max_chars?: number };
@@ -1669,6 +1744,14 @@ export type UseBrowserPlaybookOptions<TRow extends Record<string, unknown> = Rec
   defaultParams?: Record<string, unknown>;
   /** Optional target Delegate browser tab ID. */
   tabId?: string;
+  /** Run in a dedicated silent background tab without stealing focus or hijacking active tab. */
+  background?: boolean;
+  /** Login behavior in background mode ('handover' notifies user to take over; 'fail' errors immediately). */
+  onLoginRequired?: 'handover' | 'fail';
+  /** Keep the background tab open under a bounded lease after completion and return its tab_id. */
+  keepTabOpen?: boolean;
+  /** Optional lease duration in milliseconds when `keepTabOpen` is true. */
+  tabTtlMs?: number;
   /** Optional column rename map (`{ '原始表头': 'field_key' }`) applied before `mapRow`. */
   columnMap?: Record<string, string>;
   /** Optional custom row transformer (applied after `columnMap`). */

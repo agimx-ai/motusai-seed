@@ -4,18 +4,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { MockWebContentsView, createdViews } = vi.hoisted(() => {
+const { MockWebContentsView, MockBrowserWindow, createdViews, createdWindows } = vi.hoisted(() => {
   const { EventEmitter: EE } = require('node:events') as typeof import('node:events');
   const views: Array<InstanceType<typeof HoistedMockWebContentsView>> = [];
+  const windows: Array<InstanceType<typeof HoistedMockBrowserWindow>> = [];
 
   class HoistedMockWebContents extends EE {
     private destroyed = false;
     private debuggerAttached = false;
     private url = 'about:blank';
+    id = views.length + 1;
     setBackgroundThrottling = vi.fn();
     setWindowOpenHandler = vi.fn();
     loadURL = vi.fn(async (nextUrl: string) => {
       this.url = nextUrl;
+      if (!this.destroyed) {
+        this.emit('did-navigate', {}, nextUrl);
+        this.emit('did-stop-loading');
+      }
     });
     send = vi.fn();
     focus = vi.fn();
@@ -99,61 +105,86 @@ const { MockWebContentsView, createdViews } = vi.hoisted(() => {
     }
   }
 
-  return { MockWebContentsView: HoistedMockWebContentsView, createdViews: views };
-});
+  class HoistedMockContentView extends EE {
+    children: HoistedMockWebContentsView[] = [];
+    private bounds = { x: 0, y: 0, width: 1200, height: 800 };
 
-type MockWebContentsViewInstance = InstanceType<typeof MockWebContentsView>;
-
-class MockContentView extends EventEmitter {
-  children: MockWebContentsViewInstance[] = [];
-  private bounds = { x: 0, y: 0, width: 1200, height: 800 };
-
-  getBounds = vi.fn(() => ({ ...this.bounds }));
-  setSize(width: number, height: number) {
-    this.bounds = { x: 0, y: 0, width, height };
+    getBounds = vi.fn(() => ({ ...this.bounds }));
+    setSize(width: number, height: number) {
+      this.bounds = { x: 0, y: 0, width, height };
+    }
+    addChildView = vi.fn((child: HoistedMockWebContentsView, index?: number) => {
+      if (child.destroyedView) {
+        throw new Error("Can't add a destroyed child view to a parent view");
+      }
+      const existingIdx = this.children.indexOf(child);
+      if (existingIdx >= 0) this.children.splice(existingIdx, 1);
+      if (typeof index === 'number') {
+        this.children.splice(index, 0, child);
+      } else {
+        this.children.push(child);
+      }
+    });
+    removeChildView = vi.fn((child: HoistedMockWebContentsView) => {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+    });
   }
-  addChildView = vi.fn((child: MockWebContentsViewInstance, index?: number) => {
-    if (child.destroyedView) {
-      throw new Error("Can't add a destroyed child view to a parent view");
-    }
-    const existingIdx = this.children.indexOf(child);
-    if (existingIdx >= 0) this.children.splice(existingIdx, 1);
-    if (typeof index === 'number') {
-      this.children.splice(index, 0, child);
-    } else {
-      this.children.push(child);
-    }
-  });
-  removeChildView = vi.fn((child: MockWebContentsViewInstance) => {
-    const idx = this.children.indexOf(child);
-    if (idx >= 0) this.children.splice(idx, 1);
-  });
-}
 
-class MockBrowserWindow extends EventEmitter {
-  readonly contentView = new MockContentView();
-  private destroyed = false;
-  webContents = {
-    focus: vi.fn(),
-    isDestroyed: vi.fn(() => this.destroyed),
+  class HoistedMockBrowserWindow extends EE {
+    readonly contentView = new HoistedMockContentView();
+    private destroyed = false;
+    readonly options?: Record<string, unknown>;
+    webContents = {
+      focus: vi.fn(),
+      isDestroyed: vi.fn(() => this.destroyed),
+    };
+
+    constructor(options?: Record<string, unknown>) {
+      super();
+      this.options = options;
+      if (typeof options?.width === 'number' && typeof options?.height === 'number') {
+        this.contentView.setSize(options.width, options.height);
+      }
+      windows.push(this);
+    }
+
+    isDestroyed = vi.fn(() => this.destroyed);
+    getContentBounds = vi.fn(() => this.contentView.getBounds());
+    setContentSize = vi.fn((width: number, height: number) => {
+      this.contentView.setSize(width, height);
+    });
+    destroy = vi.fn(() => {
+      this.destroyed = true;
+      this.emit('closed');
+    });
+
+    simulateResize(width: number, height: number, extraEvents: string[] = ['resize']) {
+      this.contentView.setSize(width, height);
+      this.contentView.emit('bounds-changed');
+      for (const ev of extraEvents) {
+        this.emit(ev);
+      }
+    }
+  }
+
+  return {
+    MockWebContentsView: HoistedMockWebContentsView,
+    MockBrowserWindow: HoistedMockBrowserWindow,
+    createdViews: views,
+    createdWindows: windows,
   };
-
-  isDestroyed = vi.fn(() => this.destroyed);
-  getContentBounds = vi.fn(() => this.contentView.getBounds());
-
-  simulateResize(width: number, height: number, extraEvents: string[] = ['resize']) {
-    this.contentView.setSize(width, height);
-    this.contentView.emit('bounds-changed');
-    for (const ev of extraEvents) {
-      this.emit(ev);
-    }
-  }
-}
+});
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => tmpdir()) },
+  BrowserWindow: MockBrowserWindow,
   clipboard: { writeText: vi.fn() },
   dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
+  nativeImage: {
+    createFromBuffer: vi.fn(),
+    createFromBitmap: vi.fn(),
+  },
   safeStorage: {
     isEncryptionAvailable: () => false,
     encryptString: (s: string) => Buffer.from(s, 'utf8'),
@@ -187,6 +218,7 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
 
   beforeEach(() => {
     createdViews.length = 0;
+    createdWindows.length = 0;
     vi.useFakeTimers();
   });
 
@@ -639,6 +671,191 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
     mgr.setHostVisibility(false);
     expect(mgr.getState().modalPanel).toBeNull();
     expect(mgr.getState().recording.draftPlaybook).toBeNull();
+
+    mgr.dispose();
+  });
+
+  it('strictly fails when an explicit tab_id is closed/missing and never hijacks the user active tab', async () => {
+    vi.useRealTimers();
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    const userTab = mgr.createTab('https://mail.example.com/inbox', true);
+    const bgRes = (await mgr.handleCapabilityInvoke('tabs', {
+      action: 'new',
+      url: 'https://hr.example.com/list',
+      background: true,
+    })) as { active_tab_id: string; created_tab_id?: string };
+
+    expect(bgRes.active_tab_id).toBe(userTab.id);
+    expect(bgRes.created_tab_id).toBeTruthy();
+    const bgTabId = bgRes.created_tab_id!;
+
+    // Navigating the background tab by explicit tab_id must NOT steal active_tab_id
+    await mgr.handleCapabilityInvoke('navigate', {
+      tab_id: bgTabId,
+      action: 'goto',
+      url: 'https://hr.example.com/candidate/42',
+    });
+    expect(mgr.getState().activeTabId).toBe(userTab.id);
+
+    // Close the background tab, then verify subsequent calls with that tab_id fail with TARGET_TAB_CLOSED
+    mgr.closeTab(bgTabId);
+    await expect(
+      mgr.handleCapabilityInvoke('screenshot', { tab_id: bgTabId }),
+    ).rejects.toThrow(/TARGET_TAB_CLOSED/);
+    await expect(
+      mgr.handleCapabilityInvoke('act', { tab_id: bgTabId, action: 'scroll', delta_y: 200 }),
+    ).rejects.toThrow(/TARGET_TAB_CLOSED/);
+    await expect(
+      mgr.handleCapabilityInvoke('navigate', { tab_id: bgTabId, action: 'goto', url: 'https://hr.example.com' }),
+    ).rejects.toThrow(/TARGET_TAB_CLOSED/);
+
+    // Active user tab remains untouched
+    expect(mgr.getActiveTab()?.id).toBe(userTab.id);
+    expect(mgr.getActiveTab()?.url).toBe('https://mail.example.com/inbox');
+
+    mgr.dispose();
+  });
+
+  it('attributes downloads strictly to the originating tab_id so concurrent downloads never cross-contaminate', async () => {
+    vi.useRealTimers();
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    const tabA = mgr.createTab('https://hr.example.com/resume/A', true);
+    const tabB = mgr.createTab('https://finance.example.com/invoices', false);
+    const managedTabs = (
+      mgr as unknown as { tabs: Map<string, { view: { webContents: unknown } }> }
+    ).tabs;
+    const wcA = managedTabs.get(tabA.id)!.view.webContents;
+    const wcB = managedTabs.get(tabB.id)!.view.webContents;
+    const ses = (mgr as unknown as { guestSession: EventEmitter }).guestSession;
+
+    const emitCompletedDownload = (filename: string, url: string, sourceWc: unknown) => {
+      const item = new EventEmitter() as EventEmitter & {
+        getFilename: () => string;
+        getSavePath: () => string;
+        setSavePath: (p: string) => void;
+        getURL: () => string;
+        getMimeType: () => string;
+        getReceivedBytes: () => number;
+        getTotalBytes: () => number;
+      };
+      let savePath = '';
+      item.getFilename = () => filename;
+      item.getSavePath = () => savePath;
+      item.setSavePath = (p: string) => {
+        savePath = p;
+      };
+      item.getURL = () => url;
+      item.getMimeType = () => 'application/pdf';
+      item.getReceivedBytes = () => 1024;
+      item.getTotalBytes = () => 1024;
+      ses.emit('will-download', {}, item, sourceWc);
+      item.emit('done', {}, 'completed');
+    };
+
+    const runPromise = mgr.runPlaybook({
+      tabId: tabA.id,
+      yaml: [
+        'version: 1',
+        'name: 简历 PDF 下载归属验证',
+        'site_origin: https://hr.example.com',
+        'start_url: https://hr.example.com/resume/A',
+        'steps:',
+        '  - id: w1',
+        '    action: wait_download',
+        '    timeout_ms: 4000',
+        '    expect_download: resume_pdf',
+        '    intent: 等待候选人 A 的简历下载',
+      ].join('\n'),
+    });
+
+    // Fire an unrelated download from tabB first, then the genuine download from tabA
+    await new Promise((r) => setTimeout(r, 60));
+    emitCompletedDownload('reimbursement-invoice.pdf', 'https://finance.example.com/invoice.pdf', wcB);
+    await new Promise((r) => setTimeout(r, 120));
+    emitCompletedDownload('candidate-A-resume.pdf', 'https://hr.example.com/resume-A.pdf', wcA);
+
+    const result = await runPromise;
+    expect(result.ok).toBe(true);
+    expect(result.downloads).toHaveLength(1);
+    expect(result.downloads[0]?.filename).toBe('candidate-A-resume.pdf');
+    expect(result.downloads[0]?.tab_id).toBe(tabA.id);
+
+    mgr.dispose();
+  });
+
+  it('supports background run_playbook with keep_tab_open lease and sanitized diagnostics query', async () => {
+    vi.useRealTimers();
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    const userTab = mgr.createTab('https://workbench.example.com/jd', true);
+    const runRes = (await mgr.handleCapabilityInvoke('run_playbook', {
+      background: true,
+      keep_tab_open: true,
+      tab_ttl_ms: 30_000,
+      yaml: [
+        'version: 1',
+        'name: 后台打开候选人页并交接标签',
+        'site_origin: https://hr.example.com',
+        'start_url: https://hr.example.com/candidates',
+        'steps:',
+        '  - id: s1',
+        '    action: navigate',
+        '    url: https://hr.example.com/candidates',
+        '    intent: 打开候选人列表',
+      ].join('\n'),
+    })) as { ok: boolean; tab_id?: string };
+
+    expect(runRes.ok).toBe(true);
+    expect(runRes.tab_id).toBeTruthy();
+    expect(runRes.tab_id).not.toBe(userTab.id);
+    // User's active tab was never stolen
+    expect(mgr.getState().activeTabId).toBe(userTab.id);
+
+    // The leased background tab remains usable by the caller until closed
+    const navAgain = (await mgr.handleCapabilityInvoke('navigate', {
+      tab_id: runRes.tab_id,
+      action: 'goto',
+      url: 'https://hr.example.com/candidates/detail',
+    })) as { tab_id: string };
+    expect(navAgain.tab_id).toBe(runRes.tab_id);
+
+    // Closing the leased ephemeral tab cleans it up without touching userTab
+    await mgr.handleCapabilityInvoke('tabs', { action: 'close', tab_id: runRes.tab_id });
+    expect(mgr.getState().activeTabId).toBe(userTab.id);
+    await expect(
+      mgr.handleCapabilityInvoke('snapshot', { tab_id: runRes.tab_id }),
+    ).rejects.toThrow(/TARGET_TAB_CLOSED/);
+
+    // Diagnostics query returns recorded sanitized lifecycle events
+    const diag = (await mgr.handleCapabilityInvoke('diagnostics', { limit: 20 })) as {
+      count: number;
+      events: Array<{ kind: string; tab_id?: string }>;
+    };
+    expect(diag.count).toBeGreaterThan(0);
+    expect(diag.events.some((e) => e.kind === 'tab_closed' && e.tab_id === runRes.tab_id)).toBe(true);
 
     mgr.dispose();
   });

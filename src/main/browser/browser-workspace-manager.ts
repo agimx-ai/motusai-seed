@@ -3,15 +3,17 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   app,
+  BrowserWindow,
   clipboard,
   ClipboardItem,
   dialog,
+  nativeImage,
   session,
   shell,
   WebContentsView,
-  type BrowserWindow,
   type DownloadItem,
   type Session,
+  type WebContents,
 } from 'electron';
 import {
   computeDeviceViewportLayout,
@@ -46,6 +48,7 @@ import {
   BrowserPlaybookSummary,
   BrowserPopoverKind,
   BrowserRecordingState,
+  BrowserSessionDiagnosticEvent,
   BrowserSettingsState,
   BrowserTabSnapshot,
   BrowserWorkModalPanel,
@@ -58,6 +61,12 @@ import { buildAxPageSnapshot, type CachedRefTarget } from './ax-snapshot';
 import { BrowserVaultStore } from './browser-vault';
 import { CdpEngine, type BrowserActInput } from './cdp-engine';
 import { normalizeHttpOrigin } from './csv-password-parser';
+import {
+  captureLongScreenshotOnTab,
+  cropBitmapRect,
+  type LongScreenshotInput,
+  type LongScreenshotResult,
+} from './long-screenshot';
 import { runBrowserPlaybook, type PlaybookExecutionDriver } from './playbook-runner';
 import {
   BrowserPlaybookStore,
@@ -65,6 +74,7 @@ import {
   parsePlaybookYaml,
   serializePlaybookYaml,
 } from './playbook-store';
+import { BrowserSessionDiagnosticsStore } from './session-diagnostics';
 
 type ManagedTab = {
   id: string;
@@ -78,6 +88,10 @@ type ManagedTab = {
   deviceEmulationActive: boolean;
   lastEmulatedScale?: number;
   backgroundViewportEmulated?: boolean;
+  hostedInHiddenRenderWindow?: boolean;
+  backgroundLeaseTimer?: NodeJS.Timeout;
+  backgroundLeaseExpiresAt?: number;
+  pendingNavInitiator?: 'agent' | 'playbook' | 'user_or_page';
   isBlank: boolean;
   pendingLoadUrl?: string;
   createdAt: number;
@@ -85,6 +99,10 @@ type ManagedTab = {
   closingByManager?: boolean;
   ephemeralBackground?: boolean;
 };
+
+const DEFAULT_BACKGROUND_TAB_LEASE_MS = 10 * 60_000;
+const MAX_BACKGROUND_TAB_LEASE_MS = 30 * 60_000;
+const HIDDEN_RENDER_IDLE_RELEASE_MS = 15_000;
 
 const BACKGROUND_FALLBACK_BOUNDS: BrowserOverlayBounds = {
   x: 0,
@@ -178,9 +196,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   private readonly overlay = new BrowserAnnotationOverlay(this.cdp);
   private vault: BrowserVaultStore;
   private playbookStore: BrowserPlaybookStore;
+  private sessionDiagnostics: BrowserSessionDiagnosticsStore;
   private partitionScope = 'default';
   private guestSession: Session | null = null;
   private downloadsWired = new WeakSet<Session>();
+  private diagnosticsWired = new WeakSet<Session>();
+  private hiddenRenderWindow: BrowserWindow | null = null;
+  private hiddenRenderReleaseTimer: NodeJS.Timeout | null = null;
 
   private readonly tabs = new Map<string, ManagedTab>();
   private tabOrder: string[] = [];
@@ -245,6 +267,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   private pendingNavSnapshotStepId: string | null = null;
   private pendingNavSnapshotTimer: NodeJS.Timeout | null = null;
   private readonly inFlightSnapshotCaptures = new Set<Promise<void>>();
+  private readonly claimedPlaybookDownloadIds = new Set<string>();
   private pendingPlaybookHealUpdate: BrowserPlaybookHealProposal | null = null;
   private composer: BrowserComposerUiState = {
     visible: true,
@@ -286,6 +309,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.storageBaseRoot = storageBaseRoot;
     this.vault = new BrowserVaultStore(join(this.storageBaseRoot, this.partitionScope));
     this.playbookStore = new BrowserPlaybookStore(join(this.storageBaseRoot, this.partitionScope));
+    this.sessionDiagnostics = new BrowserSessionDiagnosticsStore(
+      join(this.storageBaseRoot, this.partitionScope),
+      this.partitionScope,
+    );
     this.composer.visible = true;
     this.ensureWindowListenersBound(this.getMainWindow());
   }
@@ -357,6 +384,120 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       }
       this.appliedViewVisible.delete(view);
     }
+  }
+
+  private clearHiddenRenderReleaseTimer(): void {
+    if (this.hiddenRenderReleaseTimer) {
+      clearTimeout(this.hiddenRenderReleaseTimer);
+      this.hiddenRenderReleaseTimer = null;
+    }
+  }
+
+  private ensureHiddenRenderWindow(bounds: BrowserOverlayBounds): BrowserWindow | null {
+    if (this.disposing || typeof BrowserWindow !== 'function') return null;
+    const width = Math.max(320, Math.round(bounds.width || BACKGROUND_FALLBACK_BOUNDS.width));
+    const height = Math.max(240, Math.round(bounds.height || BACKGROUND_FALLBACK_BOUNDS.height));
+    if (!this.hiddenRenderWindow || this.hiddenRenderWindow.isDestroyed()) {
+      const helper = new BrowserWindow({
+        width,
+        height,
+        show: false,
+        focusable: false,
+        skipTaskbar: true,
+        paintWhenInitiallyHidden: true,
+        webPreferences: {
+          backgroundThrottling: false,
+        },
+      });
+      helper.on('closed', () => {
+        if (this.hiddenRenderWindow === helper) {
+          this.hiddenRenderWindow = null;
+        }
+      });
+      this.hiddenRenderWindow = helper;
+    } else {
+      const cur = this.hiddenRenderWindow.getContentBounds();
+      if (Math.abs(cur.width - width) > 2 || Math.abs(cur.height - height) > 2) {
+        this.hiddenRenderWindow.setContentSize(width, height);
+      }
+    }
+    return this.hiddenRenderWindow;
+  }
+
+  /**
+   * Hosts a non-visible tab inside a dedicated hidden `paintWhenInitiallyHidden` BrowserWindow
+   * with `view.setVisible(true)` so macOS/Windows Chromium compositors continue producing fresh
+   * frames (for screenshots, Canvas redraws, and inner scroll containers) without stealing focus
+   * or flashing UI — even when the user switches to Workbench or minimizes the main window.
+   */
+  private attachTabToHiddenRenderHost(tab: ManagedTab, bounds: BrowserOverlayBounds): boolean {
+    if (!this.isViewAlive(tab.view)) return false;
+    const helper = this.ensureHiddenRenderWindow(bounds);
+    if (!helper || helper.isDestroyed()) return false;
+    const mainWin = this.getMainWindow();
+    if (mainWin && !mainWin.isDestroyed()) {
+      this.detachViewFromWindow(mainWin, tab.view);
+    }
+    const alreadyAttached = helper.contentView.children.includes(tab.view);
+    if (!alreadyAttached) {
+      helper.contentView.addChildView(tab.view);
+      this.appliedViewVisible.delete(tab.view);
+    } else if (helper.contentView.children[helper.contentView.children.length - 1] !== tab.view) {
+      // Raise target background tab to the top of the hidden render host so sibling hidden tabs never cover it.
+      helper.contentView.addChildView(tab.view);
+    }
+    const width = Math.max(320, Math.round(bounds.width || BACKGROUND_FALLBACK_BOUNDS.width));
+    const height = Math.max(240, Math.round(bounds.height || BACKGROUND_FALLBACK_BOUNDS.height));
+    this.applyViewBounds(tab.view, { x: 0, y: 0, width, height });
+    this.applyViewVisible(tab.view, true);
+    tab.hostedInHiddenRenderWindow = true;
+    return !alreadyAttached;
+  }
+
+  private detachTabFromHiddenRenderHost(tab: ManagedTab): void {
+    if (!tab.hostedInHiddenRenderWindow && (!this.hiddenRenderWindow || this.hiddenRenderWindow.isDestroyed())) {
+      tab.hostedInHiddenRenderWindow = false;
+      return;
+    }
+    const helper = this.hiddenRenderWindow;
+    if (helper && !helper.isDestroyed()) {
+      this.detachViewFromWindow(helper, tab.view);
+    }
+    tab.hostedInHiddenRenderWindow = false;
+  }
+
+  private scheduleHiddenRenderIdleRelease(): void {
+    this.clearHiddenRenderReleaseTimer();
+    this.hiddenRenderReleaseTimer = setTimeout(() => {
+      this.hiddenRenderReleaseTimer = null;
+      if (this.activeCapabilityOps > 0 || this.agentActivity.status === 'running') return;
+      for (const tab of this.tabs.values()) {
+        if (!tab.hostedInHiddenRenderWindow || tab.backgroundLeaseTimer) continue;
+        this.detachTabFromHiddenRenderHost(tab);
+        this.applyViewVisible(tab.view, false);
+      }
+    }, HIDDEN_RENDER_IDLE_RELEASE_MS);
+  }
+
+  private clearBackgroundLease(tab: ManagedTab): void {
+    if (tab.backgroundLeaseTimer) {
+      clearTimeout(tab.backgroundLeaseTimer);
+      tab.backgroundLeaseTimer = undefined;
+    }
+    tab.backgroundLeaseExpiresAt = undefined;
+  }
+
+  private setBackgroundLease(tab: ManagedTab, ttlMs: number): void {
+    this.clearBackgroundLease(tab);
+    const clamped = Math.max(10_000, Math.min(MAX_BACKGROUND_TAB_LEASE_MS, Math.round(ttlMs)));
+    tab.backgroundLeaseExpiresAt = Date.now() + clamped;
+    tab.backgroundLeaseTimer = setTimeout(() => {
+      tab.backgroundLeaseTimer = undefined;
+      tab.backgroundLeaseExpiresAt = undefined;
+      if (tab.ephemeralBackground && this.tabs.get(tab.id) === tab) {
+        this.disposeEphemeralTab(tab.id);
+      }
+    }, clamped);
   }
 
   private preSizeIdlePopoverView(win: BrowserWindow): void {
@@ -478,6 +619,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.guestSession = null;
     this.vault = new BrowserVaultStore(join(this.storageBaseRoot, this.partitionScope));
     this.playbookStore = new BrowserPlaybookStore(join(this.storageBaseRoot, this.partitionScope));
+    this.sessionDiagnostics = new BrowserSessionDiagnosticsStore(
+      join(this.storageBaseRoot, this.partitionScope),
+      this.partitionScope,
+    );
     this.composer.visible = true;
     this.annotations = [];
     this.pendingSaveSecret = null;
@@ -524,16 +669,43 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const ses = session.fromPartition(`persist:seed-browser-${this.partitionScope}`);
     if (!this.downloadsWired.has(ses)) {
       this.downloadsWired.add(ses);
-      ses.on('will-download', (_event, item: DownloadItem) => {
-        this.trackDownload(item);
+      ses.on('will-download', (_event, item: DownloadItem, webContents?: WebContents) => {
+        this.trackDownload(item, webContents);
+      });
+    }
+    if (!this.diagnosticsWired.has(ses) && ses.cookies && typeof ses.cookies.on === 'function') {
+      this.diagnosticsWired.add(ses);
+      ses.cookies.on('changed', (_event, cookie, cause, removed) => {
+        this.sessionDiagnostics.recordCookieChange({
+          domain: cookie?.domain,
+          cookieName: cookie?.name || '',
+          cause: String(cause || ''),
+          removed: Boolean(removed),
+          sessionCookie: Boolean(cookie?.session),
+        });
       });
     }
     this.guestSession = ses;
     return ses;
   }
 
-  private trackDownload(item: DownloadItem): void {
+  private findTabIdByWebContents(webContents?: WebContents | null): string | undefined {
+    if (!webContents) return undefined;
+    const targetId = typeof webContents.id === 'number' ? webContents.id : undefined;
+    for (const tab of this.tabs.values()) {
+      const wc = this.getLiveWebContents(tab.view);
+      if (!wc) continue;
+      if (wc === webContents || (targetId !== undefined && typeof wc.id === 'number' && wc.id === targetId)) {
+        return tab.id;
+      }
+    }
+    return undefined;
+  }
+
+  private trackDownload(item: DownloadItem, webContents?: WebContents): void {
     const id = `dl_${randomUUID().slice(0, 10)}`;
+    const sourceTabId = this.findTabIdByWebContents(webContents);
+    const webContentsId = typeof webContents?.id === 'number' ? webContents.id : undefined;
     const rawName = basename(item.getFilename() || 'download').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'download';
     let savePath = item.getSavePath();
     if (!savePath) {
@@ -557,6 +729,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       totalBytes: item.getTotalBytes(),
       state: 'progressing',
       startedAt: new Date().toISOString(),
+      ...(sourceTabId ? { tabId: sourceTabId } : {}),
+      ...(webContentsId !== undefined ? { webContentsId } : {}),
     };
     this.downloads = [entry, ...this.downloads].slice(0, 100);
     this.emitState();
@@ -573,6 +747,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       entry.receivedBytes = item.getReceivedBytes();
       entry.totalBytes = item.getTotalBytes();
       entry.state = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'interrupted';
+      if (state === 'completed') {
+        entry.completedAt = new Date().toISOString();
+      }
       if (state === 'completed' && this.recording.active && !this.recording.paused) {
         const stepId = `r${++this.recordingStepSeq}`;
         this.appendRecordedStep({
@@ -680,6 +857,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       if (!wc) continue;
       const isCurrent = tab.id === activeTab?.id && shouldShowPage;
       if (isCurrent) {
+        if (tab.hostedInHiddenRenderWindow) {
+          this.detachTabFromHiddenRenderHost(tab);
+        }
         if (!win.contentView.children.includes(tab.view)) {
           win.contentView.addChildView(tab.view);
           this.appliedViewVisible.delete(tab.view);
@@ -697,9 +877,19 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           }
         }
       } else {
-        this.applyViewVisible(tab.view, false);
-        if (modalActive) {
+        const keepInHiddenRender =
+          Boolean(tab.hostedInHiddenRenderWindow) &&
+          (this.activeCapabilityOps > 0 || this.agentActivity.status === 'running' || Boolean(tab.backgroundLeaseTimer));
+        if (keepInHiddenRender) {
           this.detachViewFromWindow(win, tab.view);
+        } else {
+          if (tab.hostedInHiddenRenderWindow) {
+            this.detachTabFromHiddenRenderHost(tab);
+          }
+          this.applyViewVisible(tab.view, false);
+          if (modalActive) {
+            this.detachViewFromWindow(win, tab.view);
+          }
         }
       }
     }
@@ -1038,6 +1228,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       }
       this.emitState();
     });
+    wc.on('will-redirect', (_ev, nextUrl) => {
+      this.sessionDiagnostics.recordNavigation({
+        tabId: tab.id,
+        url: nextUrl,
+        title: tab.title,
+        eventType: 'redirect',
+        initiator: tab.pendingNavInitiator ?? 'user_or_page',
+      });
+    });
     wc.on('did-navigate', (_ev, nextUrl) => {
       tab.pendingLoadUrl = undefined;
       tab.url = nextUrl;
@@ -1049,6 +1248,17 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.cdp.detach(wc);
       }
       this.syncTabMetadata(tab);
+      const navInitiator = tab.pendingNavInitiator ?? 'user_or_page';
+      tab.pendingNavInitiator = undefined;
+      if (!tab.isBlank) {
+        this.sessionDiagnostics.recordNavigation({
+          tabId: tab.id,
+          url: nextUrl,
+          title: tab.title,
+          eventType: 'navigate',
+          initiator: navInitiator,
+        });
+      }
       if (tab.ephemeralBackground) return;
       if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
       if (this.recording.active && !this.recording.paused && tab.id === this.recording.tabId && !tab.isBlank) {
@@ -1075,6 +1285,17 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       tab.url = nextUrl;
       tab.refMap.clear();
       this.syncTabMetadata(tab);
+      const navInitiator = tab.pendingNavInitiator ?? 'user_or_page';
+      tab.pendingNavInitiator = undefined;
+      if (!tab.isBlank) {
+        this.sessionDiagnostics.recordNavigation({
+          tabId: tab.id,
+          url: nextUrl,
+          title: tab.title,
+          eventType: 'in_page',
+          initiator: navInitiator,
+        });
+      }
       if (tab.ephemeralBackground) return;
       if (!tab.isBlank) this.vault.recordVisit(tab.url, tab.title, tab.faviconUrl);
       if (this.recording.active && !this.recording.paused && tab.id === this.recording.tabId && !tab.isBlank) {
@@ -1137,9 +1358,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.emitState();
       }
     });
-    wc.on('render-process-gone', () => {
+    wc.on('render-process-gone', (_ev, details) => {
       if (tab.closingByManager || this.disposing) return;
       tab.isLoading = false;
+      this.sessionDiagnostics.recordLifecycle({
+        kind: 'render_process_gone',
+        tabId: tab.id,
+        url: tab.url,
+        reason: details?.reason || 'unknown',
+      });
       this.emitState();
     });
     wc.once('destroyed', () => {
@@ -1179,7 +1406,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const tab = this.tabs.get(tabId);
     if (!tab || !tab.ephemeralBackground) return;
     tab.closingByManager = true;
+    this.clearBackgroundLease(tab);
     this.clearIdleDebuggerDetachTimer(tabId);
+    this.detachTabFromHiddenRenderHost(tab);
+    const win = this.getMainWindow();
+    if (win && !win.isDestroyed()) {
+      this.detachViewFromWindow(win, tab.view);
+    }
     const wc = this.getLiveWebContents(tab.view);
     if (wc) {
       try {
@@ -1194,12 +1427,26 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       }
     }
     this.tabs.delete(tabId);
+    this.sessionDiagnostics.recordLifecycle({
+      kind: 'tab_closed',
+      tabId,
+      url: tab.url,
+      reason: 'ephemeral_disposed',
+    });
   }
 
   private handleUnexpectedTabDestroyed(tab: ManagedTab): void {
+    this.clearBackgroundLease(tab);
     this.clearIdleDebuggerDetachTimer(tab.id);
+    this.detachTabFromHiddenRenderHost(tab);
     if (this.disposing || tab.closingByManager) return;
     if (this.tabs.get(tab.id) !== tab) return;
+    this.sessionDiagnostics.recordLifecycle({
+      kind: 'tab_closed',
+      tabId: tab.id,
+      url: tab.url,
+      reason: 'destroyed',
+    });
 
     const win = this.getMainWindow();
     const winAlive = Boolean(win && !win.isDestroyed());
@@ -2053,8 +2300,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   closeTab(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    if (tab.ephemeralBackground) {
+      this.disposeEphemeralTab(tabId);
+      return;
+    }
     tab.closingByManager = true;
+    this.clearBackgroundLease(tab);
     this.clearIdleDebuggerDetachTimer(tabId);
+    this.detachTabFromHiddenRenderHost(tab);
     if (this.pendingGlowWaveTabId === tabId) {
       this.pendingGlowWaveTabId = null;
     }
@@ -2071,6 +2324,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       wc.close();
     }
     this.tabs.delete(tabId);
+    this.sessionDiagnostics.recordLifecycle({
+      kind: 'tab_closed',
+      tabId,
+      url: tab.url,
+      reason: 'closed_by_manager',
+    });
     const idx = this.tabOrder.indexOf(tabId);
     this.tabOrder = this.tabOrder.filter((id) => id !== tabId);
     this.annotations = this.annotations.filter((ann) => ann.tabId !== tabId);
@@ -2095,19 +2354,39 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
   }
 
-  async navigate(input: { tabId?: string; url: string }): Promise<void> {
-    let tab = (input.tabId ? this.tabs.get(input.tabId) : this.getActiveTab()) ?? this.ensureInitialTab();
-    if (!this.isViewAlive(tab.view)) {
-      this.handleUnexpectedTabDestroyed(tab);
-      tab = this.ensureInitialTab();
+  async navigate(input: {
+    tabId?: string;
+    url: string;
+    activate?: boolean;
+    initiator?: 'agent' | 'playbook' | 'user_or_page';
+  }): Promise<void> {
+    const explicitTabId = typeof input.tabId === 'string' && input.tabId.trim() ? input.tabId.trim() : '';
+    let tab: ManagedTab;
+    if (explicitTabId) {
+      const matched = this.tabs.get(explicitTabId);
+      if (!matched || !this.isViewAlive(matched.view)) {
+        if (matched) this.handleUnexpectedTabDestroyed(matched);
+        throw new Error(
+          `TARGET_TAB_CLOSED: 指定的浏览器标签页（${explicitTabId}）不存在或已关闭，已中止导航以防误操作当前标签页。`,
+        );
+      }
+      tab = matched;
+    } else {
+      tab = this.getActiveTab() ?? this.ensureInitialTab();
+      if (!this.isViewAlive(tab.view)) {
+        this.handleUnexpectedTabDestroyed(tab);
+        tab = this.ensureInitialTab();
+      }
     }
     const targetUrl = normalizeNavigableUrl(input.url);
     tab.pendingLoadUrl = undefined;
+    tab.pendingNavInitiator = input.initiator ?? (explicitTabId ? 'agent' : 'user_or_page');
     tab.url = targetUrl;
     tab.isBlank = targetUrl === 'about:blank';
     tab.isLoading = !tab.isBlank;
     tab.title = tab.isBlank ? '新标签页' : displayHostForUrl(targetUrl);
-    if (!tab.ephemeralBackground) {
+    const shouldActivate = input.activate !== false && !tab.ephemeralBackground;
+    if (shouldActivate) {
       this.activeTabId = tab.id;
       this.popover = null;
       this.popoverAnchor = null;
@@ -2115,6 +2394,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.activeAnnotationId = null;
       this.persistSessionTabsSoon();
       this.syncZOrderAndVisibility();
+      this.emitState();
+    } else if (!tab.ephemeralBackground) {
+      this.persistSessionTabsSoon();
       this.emitState();
     }
     const wc = this.getLiveWebContents(tab.view);
@@ -3144,6 +3426,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     tabId?: string;
     callerPluginId?: string;
     silentBackground?: boolean;
+    onLoginRequired?: 'handover' | 'fail';
+    keepTabOpen?: boolean;
+    tabTtlMs?: number;
     healStep?: PlaybookExecutionDriver['healStep'];
   }): Promise<BrowserPlaybookRunResult> {
     let playbook: BrowserPlaybook;
@@ -3164,6 +3449,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
 
     const silentBackground = input.silentBackground === true;
+    const keepTabOpen = input.keepTabOpen === true;
     const isExternalPluginCaller =
       Boolean(input.callerPluginId) &&
       input.callerPluginId !== 'builtin.browser' &&
@@ -3173,12 +3459,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     const runId = `pb_run_${randomUUID().slice(0, 8)}`;
     this.activeCapabilityOps += 1;
     let ephemeralTabId: string | undefined;
+    let keepLeasedTab = false;
     if (silentBackground && !input.tabId) {
       const bgTab = this.createTabInternal(undefined, false, {
         skipPersist: true,
         ephemeralBackground: true,
       });
       ephemeralTabId = bgTab.id;
+      this.ensureTabReadyForAutomation(bgTab, { requireActiveCompositor: true });
       this.syncBackgroundThrottling();
     } else if (!silentBackground) {
       this.setAgentRunState({
@@ -3198,17 +3486,33 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
     try {
       const driver: PlaybookExecutionDriver = {
-        invokeBrowserTool: (method, args) => this.handleCapabilityInvokeInner(method, args),
+        invokeBrowserTool: (method, args) => this.handleCapabilityInvokeInner(method, args, input.callerPluginId),
         extractStructuredData: (req) => this.extractStructuredDataFromTab(req),
-        listCompletedDownloadsSince: (sinceMs) =>
-          this.downloads
-            .filter((d) => d.state === 'completed' && Date.parse(d.startedAt) >= sinceMs)
-            .map((d): BrowserPlaybookRunDownload => ({
+        listCompletedDownloadsSince: (sinceMs, filter) => {
+          const targetTabId = filter?.tabId?.trim() || effectiveTabId || '';
+          const matched: BrowserPlaybookRunDownload[] = [];
+          for (const d of this.downloads) {
+            if (d.state !== 'completed' || this.claimedPlaybookDownloadIds.has(d.id)) continue;
+            const ts = Date.parse(d.completedAt || d.startedAt);
+            if (!Number.isFinite(ts) || ts < sinceMs) continue;
+            // Strict tab attribution: when a target tabId is known, NEVER pick up downloads from another tab.
+            if (targetTabId && d.tabId && d.tabId !== targetTabId) continue;
+            if (targetTabId && !d.tabId && this.tabs.size > 1) continue;
+            this.claimedPlaybookDownloadIds.add(d.id);
+            if (this.claimedPlaybookDownloadIds.size > 500) {
+              const oldest = this.claimedPlaybookDownloadIds.values().next().value;
+              if (oldest) this.claimedPlaybookDownloadIds.delete(oldest);
+            }
+            matched.push({
               filename: d.filename,
               save_path: d.savePath,
               mime_type: d.mimeType,
               url: d.url,
-            })),
+              ...(d.tabId ? { tab_id: d.tabId } : {}),
+            });
+          }
+          return matched;
+        },
         ...(!silentBackground
           ? {
               onProgress: ({ stepIndex, stepLabel }: { stepIndex: number; stepLabel: string }) => {
@@ -3221,7 +3525,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       const result = await runBrowserPlaybook(playbook, input.params, driver, {
         ...(effectiveTabId ? { tabId: effectiveTabId } : {}),
         ...(silentBackground ? { silentBackground: true } : {}),
+        ...(input.onLoginRequired ? { onLoginRequired: input.onLoginRequired } : {}),
       });
+      if (ephemeralTabId && keepTabOpen && this.tabs.has(ephemeralTabId)) {
+        const leasedTab = this.tabs.get(ephemeralTabId);
+        if (leasedTab) {
+          keepLeasedTab = true;
+          this.setBackgroundLease(leasedTab, input.tabTtlMs ?? DEFAULT_BACKGROUND_TAB_LEASE_MS);
+        }
+      }
       if (result.ok && isPersistedLocal) {
         this.playbookStore.recordRun(playbook.id);
         const locatorFixes = result.healed_steps
@@ -3238,9 +3550,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           this.emitState();
         }
       }
-      return result;
+      const returnedTabId = result.tab_id || (keepLeasedTab || input.tabId ? effectiveTabId : undefined);
+      return {
+        ...result,
+        ...(returnedTabId ? { tab_id: returnedTabId } : {}),
+      };
     } finally {
-      if (ephemeralTabId) {
+      if (ephemeralTabId && !keepLeasedTab) {
         this.disposeEphemeralTab(ephemeralTabId);
       }
       this.activeCapabilityOps = Math.max(0, this.activeCapabilityOps - 1);
@@ -3253,6 +3569,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         });
       } else {
         this.syncBackgroundThrottling();
+      }
+      if (this.activeCapabilityOps === 0) {
+        this.scheduleHiddenRenderIdleRelease();
       }
     }
   }
@@ -3420,30 +3739,63 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   /**
-   * Ensures a tab has a valid non-zero logical viewport and is attached to the host window
+   * Ensures a tab has a valid non-zero logical viewport and an active compositor host
    * even when running invisibly in the background (e.g. triggered from Home or Workbench
-   * before the user has ever opened the Delegate page).
+   * before the user has ever opened the Delegate page, or after switching away from Delegate).
    */
-  private ensureTabReadyForAutomation(tab: ManagedTab): void {
+  private ensureTabReadyForAutomation(
+    tab: ManagedTab,
+    options?: { requireActiveCompositor?: boolean },
+  ): boolean {
     const wc = this.getLiveWebContents(tab.view);
-    if (!wc) return;
-    const win = this.getMainWindow();
-    if (win && !win.isDestroyed()) {
-      if (!win.contentView.children.includes(tab.view)) {
-        win.contentView.addChildView(tab.view, 0);
-        this.appliedViewVisible.delete(tab.view);
+    if (!wc) return false;
+    const effectiveBounds =
+      this.pageBounds.width > 10 && this.pageBounds.height > 10
+        ? this.roundBounds(this.pageBounds)
+        : BACKGROUND_FALLBACK_BOUNDS;
+    const isHidden =
+      !this.hostVisible ||
+      tab.id !== this.activeTabId ||
+      this.modalOccluded ||
+      Boolean(this.modalPanel) ||
+      tab.isBlank ||
+      Boolean(tab.ephemeralBackground);
+    let newlyHostedInHiddenWindow = false;
+
+    if (isHidden && (options?.requireActiveCompositor || tab.ephemeralBackground)) {
+      this.clearHiddenRenderReleaseTimer();
+      newlyHostedInHiddenWindow = this.attachTabToHiddenRenderHost(tab, effectiveBounds);
+      if (!tab.hostedInHiddenRenderWindow) {
+        // Graceful fallback (e.g. headless unit-test mocks without BrowserWindow constructor)
+        const win = this.getMainWindow();
+        if (win && !win.isDestroyed()) {
+          if (!win.contentView.children.includes(tab.view)) {
+            win.contentView.addChildView(tab.view, 0);
+            this.appliedViewVisible.delete(tab.view);
+          }
+          this.applyViewBounds(tab.view, effectiveBounds);
+          this.applyViewVisible(tab.view, false);
+        }
       }
-      const effectiveBounds =
-        this.pageBounds.width > 10 && this.pageBounds.height > 10
-          ? this.roundBounds(this.pageBounds)
-          : BACKGROUND_FALLBACK_BOUNDS;
-      this.applyViewBounds(tab.view, effectiveBounds);
-      const isHidden =
-        !this.hostVisible || tab.id !== this.activeTabId || this.modalOccluded || Boolean(this.modalPanel) || tab.isBlank;
-      if (isHidden) {
-        this.applyViewVisible(tab.view, false);
+    } else {
+      const win = this.getMainWindow();
+      if (win && !win.isDestroyed()) {
+        if (!isHidden && tab.hostedInHiddenRenderWindow) {
+          this.detachTabFromHiddenRenderHost(tab);
+        }
+        if (!tab.hostedInHiddenRenderWindow) {
+          if (!win.contentView.children.includes(tab.view)) {
+            win.contentView.addChildView(tab.view, 0);
+            this.appliedViewVisible.delete(tab.view);
+          }
+          this.applyViewBounds(tab.view, effectiveBounds);
+          if (isHidden) {
+            this.applyViewVisible(tab.view, false);
+          }
+        }
       }
     }
+
     if (tab.pendingLoadUrl) {
       const targetUrl = tab.pendingLoadUrl;
       tab.pendingLoadUrl = undefined;
@@ -3454,6 +3806,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       wc.setBackgroundThrottling(false);
       this.appliedBgThrottling.set(wc, false);
     }
+    return newlyHostedInHiddenWindow;
   }
 
   setAgentPaused(paused: boolean): void {
@@ -3507,8 +3860,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (storages.length > 0) {
       await ses.clearStorageData({ storages });
     }
+    this.sessionDiagnostics.recordStorageCleared({
+      storages,
+      cache: options.cache,
+      cookies: options.cookies,
+      storage: options.storage,
+    });
     if (options.downloads) {
       this.downloads = [];
+      this.claimedPlaybookDownloadIds.clear();
     }
     this.vault.clearStoredData(options);
     this.emitState();
@@ -3651,13 +4011,28 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     });
   }
 
-  private resolveTargetTab(tabId?: string): ManagedTab {
-    let tab = tabId && this.tabs.has(tabId) ? this.tabs.get(tabId)! : this.ensureInitialTab();
+  private resolveTargetTab(
+    tabId?: string,
+    options?: { requireActiveCompositor?: boolean },
+  ): ManagedTab {
+    const explicit = typeof tabId === 'string' && tabId.trim() ? tabId.trim() : '';
+    if (explicit) {
+      const matched = this.tabs.get(explicit);
+      if (!matched || !this.isViewAlive(matched.view)) {
+        if (matched) this.handleUnexpectedTabDestroyed(matched);
+        throw new Error(
+          `TARGET_TAB_CLOSED: 指定的浏览器标签页（${explicit}）不存在或已关闭，已中止操作以防误操作当前标签页。`,
+        );
+      }
+      this.ensureTabReadyForAutomation(matched, options);
+      return matched;
+    }
+    let tab = this.ensureInitialTab();
     if (!this.isViewAlive(tab.view)) {
       this.handleUnexpectedTabDestroyed(tab);
       tab = this.ensureInitialTab();
     }
-    this.ensureTabReadyForAutomation(tab);
+    this.ensureTabReadyForAutomation(tab, options);
     return tab;
   }
 
@@ -3675,6 +4050,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.syncBackgroundThrottling();
       if (this.activeCapabilityOps === 0) {
         this.scheduleIdleDebuggerDetachForAllTabs(500);
+        this.scheduleHiddenRenderIdleRelease();
       }
     }
   }
@@ -3688,12 +4064,17 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
     if (method === 'tabs') {
       const action = String(args.action || 'list');
+      let createdTabId: string | undefined;
       if (action === 'new') {
+        const isBackground = args.background === true;
         const created =
           typeof args.url === 'string' && args.url.trim()
-            ? this.openOrReuseRecentTab(args.url, args.background !== true)
-            : this.createTabInternal(undefined, args.background !== true);
-        this.ensureTabReadyForAutomation(created);
+            ? isBackground
+              ? this.createTabInternal(args.url, false)
+              : this.openOrReuseRecentTab(args.url, true)
+            : this.createTabInternal(undefined, !isBackground);
+        createdTabId = created.id;
+        this.ensureTabReadyForAutomation(created, { requireActiveCompositor: isBackground });
         if (typeof args.url === 'string' && args.url.trim()) {
           await this.waitForLoadSettle(created, 10_000);
         }
@@ -3705,12 +4086,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       const state = this.getState();
       return {
         active_tab_id: state.activeTabId,
+        ...(createdTabId ? { created_tab_id: createdTabId } : {}),
         tabs: state.tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, active: t.active })),
       };
     }
 
     if (method === 'navigate') {
-      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      const explicitTabId = typeof args.tab_id === 'string' && args.tab_id.trim() ? args.tab_id.trim() : undefined;
+      const tab = this.resolveTargetTab(explicitTabId);
       const action = String(args.action || (typeof args.url === 'string' ? 'goto' : 'wait'));
       const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 15_000;
 
@@ -3718,7 +4101,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         if (!tab.ephemeralBackground) {
           this.setAgentRunState({ stepLabel: `打开 ${displayHostForUrl(args.url)}` });
         }
-        await this.navigate({ tabId: tab.id, url: args.url });
+        await this.navigate({
+          tabId: tab.id,
+          url: args.url,
+          activate: !explicitTabId || tab.id === this.activeTabId,
+          initiator: callerPluginId ? 'playbook' : 'agent',
+        });
         await this.waitForLoadSettle(tab, timeoutMs);
         await this.ensureTabViewportReady(tab);
       } else if (action === 'back') {
@@ -3913,14 +4301,40 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
 
     if (method === 'screenshot') {
-      const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
+      const tab = this.resolveTargetTab(
+        typeof args.tab_id === 'string' ? args.tab_id : undefined,
+        { requireActiveCompositor: true },
+      );
       if (tab.isBlank) throw new Error('当前标签页为空白页，无法截图。');
+      await this.ensureTabViewportReady(tab, { waitForPaint: true });
       const shotWc = this.getLiveWebContents(tab.view);
       if (!shotWc) throw new Error('目标浏览器标签页已关闭。');
       let clip: { x: number; y: number; width: number; height: number } | undefined;
       if (typeof args.ref === 'string' && tab.refMap.has(args.ref.trim())) {
         clip = tab.refMap.get(args.ref.trim())?.rect;
+      } else if (typeof args.selector === 'string' && args.selector.trim()) {
+        const selRect = await this.cdp
+          .evaluateJson<{ x: number; y: number; width: number; height: number } | null>(
+            shotWc,
+            `(() => {
+              const el = document.querySelector(${JSON.stringify(args.selector.trim())});
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              const vw = Math.max(1, window.innerWidth || 1280);
+              const vh = Math.max(1, window.innerHeight || 800);
+              const x = Math.max(0, Math.min(vw - 1, Math.floor(r.left)));
+              const y = Math.max(0, Math.min(vh - 1, Math.floor(r.top)));
+              const w = Math.max(0, Math.min(vw, Math.ceil(r.right)) - x);
+              const h = Math.max(0, Math.min(vh, Math.ceil(r.bottom)) - y);
+              return w > 4 && h > 4 ? { x, y, width: w, height: h } : null;
+            })()`,
+          )
+          .catch(() => null);
+        if (selRect) clip = selRect;
       }
+      const format: 'jpeg' | 'png' = args.format === 'png' ? 'png' : 'jpeg';
+      const quality = typeof args.quality === 'number' ? args.quality : 82;
+      const timeoutMs = typeof args.timeout_ms === 'number' ? args.timeout_ms : 12_000;
       const annotate = args.annotate_refs === true && tab.refMap.size > 0;
       if (annotate) {
         await this.overlay.showTempRefBadges(shotWc, tab.refMap, (ev) =>
@@ -3928,7 +4342,36 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         );
       }
       try {
-        const shot = await this.cdp.captureScreenshot(shotWc, clip ? { clip } : undefined);
+        let shot = await this.cdp.captureScreenshot(shotWc, {
+          format,
+          quality,
+          timeoutMs,
+        });
+        if (clip && typeof nativeImage?.createFromBuffer === 'function') {
+          const vp = await this.cdp
+            .evaluateJson<{ width: number; height: number }>(
+              shotWc,
+              `({ width: Math.max(1, window.innerWidth || 1280), height: Math.max(1, window.innerHeight || 800) })`,
+            )
+            .catch(() => null);
+          if (vp && vp.width > 0 && vp.height > 0) {
+            const img = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64'));
+            const size = img.getSize();
+            if (size.width > 0 && size.height > 0) {
+              const cropped = cropBitmapRect(
+                { width: size.width, height: size.height, bitmap: img.toBitmap() },
+                clip,
+                vp,
+              );
+              const outImg = nativeImage.createFromBitmap(cropped.bitmap, {
+                width: cropped.width,
+                height: cropped.height,
+              });
+              const encoded = format === 'png' ? outImg.toPNG() : outImg.toJPEG(quality);
+              shot = { data: encoded.toString('base64'), mimeType: shot.mimeType };
+            }
+          }
+        }
         return {
           tab_id: tab.id,
           url: tab.url,
@@ -3940,11 +4383,113 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
             { type: 'image', data: shot.data, mimeType: shot.mimeType },
           ],
         };
+      } catch (err) {
+        this.sessionDiagnostics.recordLifecycle({
+          kind: 'screenshot_error',
+          tabId: tab.id,
+          url: tab.url,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
       } finally {
         if (annotate) {
           await this.overlay.clearTempRefBadges(shotWc);
         }
       }
+    }
+
+    if (method === 'capture_long_screenshot') {
+      const tab = this.resolveTargetTab(
+        typeof args.tab_id === 'string' ? args.tab_id : undefined,
+        { requireActiveCompositor: true },
+      );
+      if (tab.isBlank) throw new Error('当前标签页为空白页，无法长截图。');
+      await this.ensureTabViewportReady(tab, { waitForPaint: true });
+      const shotWc = this.getLiveWebContents(tab.view);
+      if (!shotWc) throw new Error('目标浏览器标签页已关闭。');
+
+      const longInput: LongScreenshotInput = {
+        ...(typeof args.target === 'string' && args.target.trim() ? { target: args.target.trim() } : {}),
+        ...(typeof args.scroll_container === 'string' && args.scroll_container.trim()
+          ? { scroll_container: args.scroll_container.trim() }
+          : {}),
+        ...(typeof args.max_frames === 'number' ? { max_frames: args.max_frames } : {}),
+        ...(typeof args.max_height === 'number' ? { max_height: args.max_height } : {}),
+        ...(typeof args.step_px === 'number' ? { step_px: args.step_px } : {}),
+        ...(typeof args.wait_ms === 'number' ? { wait_ms: args.wait_ms } : {}),
+        ...(typeof args.timeout_ms === 'number' ? { timeout_ms: args.timeout_ms } : {}),
+        ...(typeof args.frame_timeout_ms === 'number' ? { frame_timeout_ms: args.frame_timeout_ms } : {}),
+        ...(typeof args.end_marker_text === 'string' && args.end_marker_text.trim()
+          ? { end_marker_text: args.end_marker_text.trim() }
+          : {}),
+        ...(typeof args.end_marker_selector === 'string' && args.end_marker_selector.trim()
+          ? { end_marker_selector: args.end_marker_selector.trim() }
+          : {}),
+        ...(args.format === 'png' || args.format === 'jpeg' ? { format: args.format } : {}),
+        ...(typeof args.quality === 'number' ? { quality: args.quality } : {}),
+        ...(args.include_base64 === true ? { include_base64: true } : {}),
+      };
+
+      const capturesDir = join(this.storageBaseRoot, this.partitionScope, 'captures');
+      try {
+        const longResult: LongScreenshotResult = await captureLongScreenshotOnTab(
+          {
+            tabId: tab.id,
+            getTabMeta: () => {
+              this.syncTabMetadata(tab);
+              return { url: tab.url, title: tab.title };
+            },
+            evaluateJson: <T>(expr: string) => {
+              const liveWc = this.getLiveWebContents(tab.view);
+              if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
+              return this.cdp.evaluateJson<T>(liveWc, expr);
+            },
+            captureFrame: async ({ clip, format, quality, timeoutMs }) => {
+              const liveWc = this.getLiveWebContents(tab.view);
+              if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
+              this.ensureTabReadyForAutomation(tab, { requireActiveCompositor: true });
+              return await this.cdp.captureScreenshot(liveWc, {
+                ...(clip ? { clip } : {}),
+                format,
+                quality,
+                timeoutMs,
+              });
+            },
+            dispatchWheel: async (x, y, deltaY) => {
+              const liveWc = this.getLiveWebContents(tab.view);
+              if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
+              await this.cdp.performAction(
+                liveWc,
+                { action: 'scroll', x, y, delta_x: 0, delta_y: deltaY },
+                tab.refMap,
+              );
+            },
+            capturesDir,
+          },
+          longInput,
+        );
+        return longResult;
+      } catch (err) {
+        this.sessionDiagnostics.recordLifecycle({
+          kind: 'screenshot_error',
+          tabId: tab.id,
+          url: tab.url,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+        throw err;
+      }
+    }
+
+    if (method === 'diagnostics') {
+      const domain = typeof args.domain === 'string' ? args.domain : undefined;
+      const tabId = typeof args.tab_id === 'string' ? args.tab_id : undefined;
+      const kind = typeof args.kind === 'string' ? (args.kind as BrowserSessionDiagnosticEvent['kind']) : undefined;
+      const limit = typeof args.limit === 'number' ? args.limit : 80;
+      const events = this.sessionDiagnostics.query({ domain, tabId, kind, limit });
+      return {
+        count: events.length,
+        events,
+      };
     }
 
     if (method === 'read') {
@@ -3997,6 +4542,15 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.resumeHandover('superseded');
       }
 
+      // If handover is triggered from a silent/ephemeral background tab, promote it into the visible
+      // tab bar so the user can directly log in or solve CAPTCHA on the exact live session.
+      if (tab.ephemeralBackground) {
+        tab.ephemeralBackground = false;
+        if (!this.tabOrder.includes(tab.id)) {
+          this.tabOrder.push(tab.id);
+        }
+      }
+
       const handoverId = `ho_${randomUUID().slice(0, 8)}`;
       this.handover = {
         id: handoverId,
@@ -4006,6 +4560,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         url: tab.url,
         createdAt: new Date().toISOString(),
       };
+      this.sessionDiagnostics.recordLifecycle({
+        kind: 'handover',
+        tabId: tab.id,
+        url: tab.url,
+        reason,
+      });
       this.activeTabId = tab.id;
       this.mode = 'waiting_user';
       this.composer.visible = true;
@@ -4049,11 +4609,24 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         args.params && typeof args.params === 'object' && !Array.isArray(args.params)
           ? (args.params as Record<string, unknown>)
           : undefined;
+      const silentBackground = args.background === true || args.silent_background === true;
+      const onLoginRequired =
+        args.on_login_required === 'handover' || args.on_login_required === 'fail'
+          ? args.on_login_required
+          : silentBackground
+            ? 'handover'
+            : undefined;
+      const keepTabOpen = args.keep_tab_open === true;
+      const tabTtlMs = typeof args.tab_ttl_ms === 'number' ? args.tab_ttl_ms : undefined;
       return await this.runPlaybook({
         ...(playbookId ? { playbookId } : {}),
         ...(rawYaml ? { yaml: rawYaml } : {}),
         params,
         ...(typeof args.tab_id === 'string' ? { tabId: args.tab_id } : {}),
+        ...(silentBackground ? { silentBackground: true } : {}),
+        ...(onLoginRequired ? { onLoginRequired } : {}),
+        ...(keepTabOpen ? { keepTabOpen: true } : {}),
+        ...(tabTtlMs !== undefined ? { tabTtlMs } : {}),
         ...(callerPluginId ? { callerPluginId } : {}),
       });
     }
@@ -4111,17 +4684,38 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     throw new Error(`Unsupported builtin.browser method: ${method}`);
   }
 
-  private async ensureTabViewportReady(tab: ManagedTab): Promise<void> {
+  private async ensureTabViewportReady(
+    tab: ManagedTab,
+    options?: { waitForPaint?: boolean },
+  ): Promise<void> {
     const wc = !tab.isBlank ? this.getLiveWebContents(tab.view) : null;
-    if (!wc || tab.deviceEmulationActive) return;
-    const isHidden =
-      !this.hostVisible || tab.id !== this.activeTabId || this.modalOccluded || Boolean(this.modalPanel);
-    if (!isHidden) return;
-    const w = this.pageBounds.width > 10 ? this.pageBounds.width : BACKGROUND_FALLBACK_BOUNDS.width;
-    const h = this.pageBounds.height > 10 ? this.pageBounds.height : BACKGROUND_FALLBACK_BOUNDS.height;
-    const applied = await this.cdp.ensureLogicalViewport(wc, w, h);
-    if (applied) {
-      tab.backgroundViewportEmulated = true;
+    if (!wc) return;
+    if (!tab.deviceEmulationActive) {
+      const isHidden =
+        !this.hostVisible ||
+        tab.id !== this.activeTabId ||
+        this.modalOccluded ||
+        Boolean(this.modalPanel) ||
+        Boolean(tab.ephemeralBackground);
+      if (isHidden) {
+        const w = this.pageBounds.width > 10 ? this.pageBounds.width : BACKGROUND_FALLBACK_BOUNDS.width;
+        const h = this.pageBounds.height > 10 ? this.pageBounds.height : BACKGROUND_FALLBACK_BOUNDS.height;
+        const applied = await this.cdp.ensureLogicalViewport(wc, w, h);
+        if (applied) {
+          tab.backgroundViewportEmulated = true;
+        }
+      }
+    }
+    if (options?.waitForPaint) {
+      await this.cdp
+        .evaluateJson<boolean>(
+          wc,
+          `new Promise((r) => {
+            const t = setTimeout(() => r(true), 120);
+            requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); }));
+          })`,
+        )
+        .catch(() => undefined);
     }
   }
 
@@ -4165,10 +4759,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   private disposeTabsOnly(): void {
     this.clearAllIdleDebuggerDetachTimers();
+    this.clearHiddenRenderReleaseTimer();
     this.pendingGlowWaveTabId = null;
     const win = this.getMainWindow();
     for (const tab of this.tabs.values()) {
       tab.closingByManager = true;
+      this.clearBackgroundLease(tab);
+      this.detachTabFromHiddenRenderHost(tab);
       if (win && !win.isDestroyed() && win.contentView.children.includes(tab.view)) {
         try {
           win.contentView.removeChildView(tab.view);
@@ -4191,6 +4788,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.persistSessionTabsNow();
     this.clearPopoverCloseTimer();
     this.clearPopoverIdlePreSizeTimer();
+    this.clearHiddenRenderReleaseTimer();
     this.clearAllIdleDebuggerDetachTimers();
     this.detachWindowListeners();
     if (this.handoverWaiter) {
@@ -4198,6 +4796,14 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.handoverWaiter = null;
     }
     this.disposeTabsOnly();
+    if (this.hiddenRenderWindow && !this.hiddenRenderWindow.isDestroyed()) {
+      try {
+        this.hiddenRenderWindow.destroy();
+      } catch {
+        // Ignore if already destroyed
+      }
+    }
+    this.hiddenRenderWindow = null;
     const win = this.getMainWindow();
     for (const view of [this.composerView, this.popoverView]) {
       if (!view) continue;

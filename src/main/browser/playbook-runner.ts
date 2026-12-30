@@ -15,7 +15,10 @@ export type PlaybookExecutionDriver = {
     selector?: string;
     mode: 'auto' | 'table' | 'list' | 'text';
   }): Promise<unknown>;
-  listCompletedDownloadsSince(sinceMs: number): BrowserPlaybookRunDownload[];
+  listCompletedDownloadsSince(
+    sinceMs: number,
+    filter?: { tabId?: string },
+  ): BrowserPlaybookRunDownload[];
   onProgress?: (info: { stepIndex: number; totalSteps: number; stepLabel: string }) => void;
   healStep?: (input: {
     tabId?: string;
@@ -107,15 +110,17 @@ export function matchSnapshotElement(
 async function waitForNewDownloads(
   driver: PlaybookExecutionDriver,
   sinceMs: number,
-  timeoutMs = 12_000,
+  options?: { tabId?: string; timeoutMs?: number },
 ): Promise<BrowserPlaybookRunDownload[]> {
+  const timeoutMs = Math.max(1_000, Math.min(120_000, Math.round(options?.timeoutMs ?? 12_000)));
   const deadline = Date.now() + timeoutMs;
+  const filter = options?.tabId ? { tabId: options.tabId } : undefined;
   while (Date.now() < deadline) {
-    const items = driver.listCompletedDownloadsSince(sinceMs);
+    const items = driver.listCompletedDownloadsSince(sinceMs, filter);
     if (items.length > 0) return items;
-    await new Promise((r) => setTimeout(r, 350));
+    await new Promise((r) => setTimeout(r, 300));
   }
-  return driver.listCompletedDownloadsSince(sinceMs);
+  return driver.listCompletedDownloadsSince(sinceMs, filter);
 }
 
 function hasMeaningfulExtractedData(
@@ -173,7 +178,11 @@ export async function runBrowserPlaybook(
   playbook: BrowserPlaybook,
   rawParams: Record<string, unknown> | undefined,
   driver: PlaybookExecutionDriver,
-  options?: { tabId?: string; silentBackground?: boolean },
+  options?: {
+    tabId?: string;
+    silentBackground?: boolean;
+    onLoginRequired?: 'handover' | 'fail';
+  },
 ): Promise<BrowserPlaybookRunResult> {
   const params = resolvePlaybookParams(playbook, rawParams);
   const outputs: Record<string, unknown> = {};
@@ -184,6 +193,13 @@ export async function runBrowserPlaybook(
     reason: string;
     updated_locator?: BrowserPlaybookLocator;
   }> = [];
+
+  const shouldFailOnLogin = (stepPolicy?: 'handover' | 'fail'): boolean => {
+    if (stepPolicy === 'fail') return true;
+    if (options?.onLoginRequired === 'fail') return true;
+    if (options?.onLoginRequired === 'handover') return false;
+    return Boolean(options?.silentBackground);
+  };
 
   let activeTabId = options?.tabId;
   let finalUrl = playbook.start_url;
@@ -226,17 +242,22 @@ export async function runBrowserPlaybook(
             max_elements: 60,
           })) as BrowserPageSnapshotResult;
           if (snap?.is_login_page) {
-            if (options?.silentBackground || step.on_login_required === 'fail') {
+            if (shouldFailOnLogin(step.on_login_required)) {
               throw new Error(
                 `LOGIN_REQUIRED: 运行「${playbook.name}」需要先完成网页登录，请打开「代劳」完成后再试。`,
               );
             }
-            await driver.invokeBrowserTool('handover', {
+            const handoverRes = (await driver.invokeBrowserTool('handover', {
               ...(activeTabId ? { tab_id: activeTabId } : {}),
               reason: 'login',
               message: `运行「${playbook.name}」需要先完成网页登录，登录后将自动继续。`,
               wait_for_url_change: true,
-            });
+            })) as { resumed?: boolean; reason?: string };
+            if (handoverRes && handoverRes.resumed === false) {
+              throw new Error(
+                `HANDOVER_ABORTED: 等待人工登录接管未完成（${handoverRes.reason || 'cancelled'}）。`,
+              );
+            }
           }
         }
       } else if (step.action === 'wait_for') {
@@ -282,18 +303,64 @@ export async function runBrowserPlaybook(
           max_elements: 60,
         })) as BrowserPageSnapshotResult;
         if (snap?.is_login_page) {
-          if (options?.silentBackground) {
+          if (shouldFailOnLogin(step.on_login_required)) {
             throw new Error(
               `LOGIN_REQUIRED: 运行「${playbook.name}」需要先完成网页登录，请打开「代劳」完成后再试。`,
             );
           }
-          await driver.invokeBrowserTool('handover', {
+          const handoverRes = (await driver.invokeBrowserTool('handover', {
             ...(activeTabId ? { tab_id: activeTabId } : {}),
             reason: 'login',
             message: step.intent || `请完成登录，完成后将继续运行「${playbook.name}」。`,
             wait_for_url_change: true,
-          });
+          })) as { resumed?: boolean; reason?: string };
+          if (handoverRes && handoverRes.resumed === false) {
+            throw new Error(
+              `HANDOVER_ABORTED: 等待人工登录接管未完成（${handoverRes.reason || 'cancelled'}）。`,
+            );
+          }
         }
+      } else if (step.action === 'scroll') {
+        const scrollSelector = interpolateTemplate(
+          step.scroll_container || step.target || step.locator?.fallback_css,
+          params,
+        ).trim();
+        const actRes = (await driver.invokeBrowserTool('act', {
+          ...(activeTabId ? { tab_id: activeTabId } : {}),
+          action: 'scroll',
+          ...(scrollSelector ? { selector: scrollSelector } : {}),
+          delta_x: step.delta_x ?? 0,
+          delta_y: step.delta_y ?? 480,
+        })) as { tab_id?: string; url?: string; title?: string };
+        if (actRes?.tab_id) activeTabId = actRes.tab_id;
+        if (actRes?.url) finalUrl = actRes.url;
+        if (actRes?.title) finalTitle = actRes.title;
+        if (step.wait_ms && step.wait_ms > 0) {
+          await new Promise((r) => setTimeout(r, Math.min(10_000, step.wait_ms!)));
+        }
+      } else if (step.action === 'capture_long_screenshot') {
+        const resolvedTarget = interpolateTemplate(step.target || step.locator?.fallback_css, params).trim();
+        const resolvedContainer = interpolateTemplate(step.scroll_container, params).trim();
+        const resolvedEndText = interpolateTemplate(step.end_marker_text, params).trim();
+        const resolvedEndSel = interpolateTemplate(step.end_marker_selector, params).trim();
+        const shotRes = (await driver.invokeBrowserTool('capture_long_screenshot', {
+          ...(activeTabId ? { tab_id: activeTabId } : {}),
+          ...(resolvedTarget ? { target: resolvedTarget } : {}),
+          ...(resolvedContainer ? { scroll_container: resolvedContainer } : {}),
+          ...(step.max_frames !== undefined ? { max_frames: step.max_frames } : {}),
+          ...(step.max_height !== undefined ? { max_height: step.max_height } : {}),
+          ...(step.step_px !== undefined ? { step_px: step.step_px } : {}),
+          ...(step.wait_ms !== undefined ? { wait_ms: step.wait_ms } : {}),
+          ...(step.timeout_ms !== undefined ? { timeout_ms: step.timeout_ms } : {}),
+          ...(resolvedEndText ? { end_marker_text: resolvedEndText } : {}),
+          ...(resolvedEndSel ? { end_marker_selector: resolvedEndSel } : {}),
+          ...(step.format ? { format: step.format } : {}),
+          ...(step.quality !== undefined ? { quality: step.quality } : {}),
+        })) as { tab_id?: string; url?: string; title?: string };
+        if (shotRes?.tab_id) activeTabId = shotRes.tab_id;
+        if (shotRes?.url) finalUrl = shotRes.url;
+        if (shotRes?.title) finalTitle = shotRes.title;
+        outputs[step.output_key || step.extract_key || 'long_screenshot'] = shotRes;
       } else if (step.action === 'extract') {
         const extractMode = step.extract_mode || 'table';
         const extractDeadline = Date.now() + (step.timeout_ms ?? 3_500);
@@ -311,12 +378,17 @@ export async function runBrowserPlaybook(
         }
         outputs[step.extract_key || 'extracted_data'] = extracted;
       } else if (step.action === 'wait_download') {
-        const found = await waitForNewDownloads(driver, stepStartMs - 1_500);
-        if (found.length > 0) {
-          downloads.push(...found);
-          outputs[step.expect_download || 'downloaded_file'] =
-            found.length === 1 ? found[0] : found;
+        const dlTimeoutMs = step.timeout_ms ?? 15_000;
+        const found = await waitForNewDownloads(driver, stepStartMs - 1_500, {
+          tabId: activeTabId,
+          timeoutMs: dlTimeoutMs,
+        });
+        if (found.length === 0) {
+          throw new Error(`DOWNLOAD_TIMEOUT: 在指定标签页等待下载完成超时（${dlTimeoutMs}ms），未检测到新下载文件。`);
         }
+        downloads.push(...found);
+        outputs[step.expect_download || step.output_key || 'downloaded_file'] =
+          found.length === 1 ? found[0] : found;
       } else if (
         step.action === 'click' ||
         step.action === 'fill' ||
@@ -362,11 +434,16 @@ export async function runBrowserPlaybook(
         if (actRes?.title) finalTitle = actRes.title;
 
         if (step.expect_download) {
-          const found = await waitForNewDownloads(driver, stepStartMs - 500);
-          if (found.length > 0) {
-            downloads.push(...found);
-            outputs[step.expect_download] = found.length === 1 ? found[0] : found;
+          const dlTimeoutMs = step.timeout_ms ?? 15_000;
+          const found = await waitForNewDownloads(driver, stepStartMs - 500, {
+            tabId: activeTabId,
+            timeoutMs: dlTimeoutMs,
+          });
+          if (found.length === 0) {
+            throw new Error(`DOWNLOAD_TIMEOUT: 触发下载后在指定标签页超时（${dlTimeoutMs}ms），未检测到新下载文件。`);
           }
+          downloads.push(...found);
+          outputs[step.expect_download] = found.length === 1 ? found[0] : found;
         }
       }
 
@@ -409,6 +486,7 @@ export async function runBrowserPlaybook(
         },
         outputs,
         downloads,
+        ...(activeTabId ? { tab_id: activeTabId } : {}),
         final_url: finalUrl,
         final_title: finalTitle,
         error: `第 ${i + 1} 步「${stepLabel}」执行失败：${failureReason}`,
@@ -460,6 +538,7 @@ export async function runBrowserPlaybook(
     healed_steps: healedSteps,
     outputs,
     downloads,
+    ...(activeTabId ? { tab_id: activeTabId } : {}),
     final_url: finalUrl,
     final_title: finalTitle,
   };

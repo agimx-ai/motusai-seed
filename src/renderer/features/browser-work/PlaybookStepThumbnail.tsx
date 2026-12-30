@@ -1,4 +1,6 @@
 import {
+  ArrowDownUp,
+  Camera,
   Clock3,
   Download,
   Globe,
@@ -50,8 +52,12 @@ export function getStepActionLabel(action: BrowserPlaybookStep['action']): strin
       return '选择';
     case 'press_key':
       return '按键';
+    case 'scroll':
+      return '滚动';
     case 'extract':
       return '取数';
+    case 'capture_long_screenshot':
+      return '长截图';
     case 'wait_for':
       return '等待';
     case 'wait_download':
@@ -74,6 +80,10 @@ function ActionFallbackIcon({ action, size }: { action: BrowserPlaybookStep['act
       return <ListFilter size={size} strokeWidth={1.7} />;
     case 'extract':
       return <Table2 size={size} strokeWidth={1.7} />;
+    case 'scroll':
+      return <ArrowDownUp size={size} strokeWidth={1.7} />;
+    case 'capture_long_screenshot':
+      return <Camera size={size} strokeWidth={1.7} />;
     case 'wait_for':
       return <Clock3 size={size} strokeWidth={1.7} />;
     case 'wait_download':

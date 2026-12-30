@@ -262,9 +262,28 @@ export class CdpEngine {
     webContents: WebContents,
     method: string,
     params?: Record<string, unknown>,
+    timeoutMs?: number,
   ): Promise<T> {
     await this.ensureAttached(webContents);
-    return (await webContents.debugger.sendCommand(method, params)) as T;
+    const pending = webContents.debugger.sendCommand(method, params) as Promise<T>;
+    if (!timeoutMs || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      return await pending;
+    }
+    return await new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`CDP_TIMEOUT: 浏览器命令 ${method} 超时（${Math.round(timeoutMs)}ms）。`));
+      }, Math.round(timeoutMs));
+      pending.then(
+        (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
   }
 
   /**
@@ -760,8 +779,15 @@ export class CdpEngine {
     if (input.action === 'scroll') {
       const dx = typeof input.delta_x === 'number' ? input.delta_x : 0;
       const dy = typeof input.delta_y === 'number' ? input.delta_y : 480;
-      if (input.ref || input.selector) {
-        const pt = await this.resolveTargetPoint(webContents, input, refMap);
+      if (
+        input.ref ||
+        input.selector ||
+        (typeof input.x === 'number' && typeof input.y === 'number')
+      ) {
+        const pt =
+          input.ref || input.selector
+            ? await this.resolveTargetPoint(webContents, input, refMap)
+            : { x: Math.round(input.x!), y: Math.round(input.y!) };
         await waitCursorGlide(pt.x, pt.y, 'scroll');
         await this.sendCommand(webContents, 'Input.dispatchMouseEvent', {
           type: 'mouseWheel',
@@ -1025,12 +1051,20 @@ export class CdpEngine {
 
   async captureScreenshot(
     webContents: WebContents,
-    options?: { clip?: { x: number; y: number; width: number; height: number } },
-  ): Promise<{ data: string; mimeType: 'image/jpeg' }> {
+    options?: {
+      clip?: { x: number; y: number; width: number; height: number };
+      format?: 'jpeg' | 'png';
+      quality?: number;
+      timeoutMs?: number;
+    },
+  ): Promise<{ data: string; mimeType: 'image/jpeg' | 'image/png' }> {
     await this.ensureAttached(webContents);
+    const format: 'jpeg' | 'png' = options?.format === 'png' ? 'png' : 'jpeg';
+    const quality = Math.max(40, Math.min(100, Math.round(options?.quality ?? 82)));
+    const timeoutMs = Math.max(1_500, Math.min(30_000, Math.round(options?.timeoutMs ?? 12_000)));
     const params: Record<string, unknown> = {
-      format: 'jpeg',
-      quality: 82,
+      format,
+      ...(format === 'jpeg' ? { quality } : {}),
     };
     if (options?.clip && options.clip.width > 0 && options.clip.height > 0) {
       params.clip = {
@@ -1041,8 +1075,26 @@ export class CdpEngine {
         scale: 1,
       };
     }
-    const res = await this.sendCommand<{ data: string }>(webContents, 'Page.captureScreenshot', params);
-    return { data: res.data, mimeType: 'image/jpeg' };
+    try {
+      const res = await this.sendCommand<{ data: string }>(
+        webContents,
+        'Page.captureScreenshot',
+        params,
+        timeoutMs,
+      );
+      if (!res || typeof res.data !== 'string' || res.data.length === 0) {
+        throw new Error('SCREENSHOT_EMPTY: 截图返回空帧。');
+      }
+      return { data: res.data, mimeType: format === 'png' ? 'image/png' : 'image/jpeg' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith('CDP_TIMEOUT:')) {
+        throw new Error(
+          `SCREENSHOT_TIMEOUT: 网页截图超时（${timeoutMs}ms），当前后台渲染可能被系统暂停或页面无响应。`,
+        );
+      }
+      throw err;
+    }
   }
 
   async readPageContent(

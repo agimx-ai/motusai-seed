@@ -37,6 +37,7 @@ export const builtinBrowserCapability: CapabilityDefinition = {
         type: 'object',
         properties: {
           active_tab_id: { type: ['string', 'null'] },
+          created_tab_id: { type: 'string' },
           tabs: { type: 'array', items: { type: 'object', additionalProperties: true } },
         },
         additionalProperties: true,
@@ -160,11 +161,96 @@ export const builtinBrowserCapability: CapabilityDefinition = {
           ref: { type: 'string' },
           selector: { type: 'string' },
           annotate_refs: { type: 'boolean' },
+          format: { type: 'string', enum: ['jpeg', 'png'] },
+          quality: { type: 'integer', minimum: 40, maximum: 100 },
+          timeout_ms: { type: 'integer', minimum: 1500, maximum: 30000 },
         },
         additionalProperties: false,
       },
       outputSchema: {
         type: 'object',
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'capture_long_screenshot',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.capture_long_screenshot.display_name',
+      descriptionKey: 'capabilities.browser.methods.capture_long_screenshot.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: { type: 'string' },
+          target: { type: 'string' },
+          scroll_container: { type: 'string' },
+          max_frames: { type: 'integer', minimum: 1, maximum: 60 },
+          max_height: { type: 'integer', minimum: 400, maximum: 40000 },
+          step_px: { type: 'integer', minimum: 40, maximum: 2400 },
+          wait_ms: { type: 'integer', minimum: 0, maximum: 5000 },
+          timeout_ms: { type: 'integer', minimum: 3000, maximum: 180000 },
+          frame_timeout_ms: { type: 'integer', minimum: 2000, maximum: 30000 },
+          end_marker_text: { type: 'string' },
+          end_marker_selector: { type: 'string' },
+          format: { type: 'string', enum: ['jpeg', 'png'] },
+          quality: { type: 'integer', minimum: 40, maximum: 100 },
+          include_base64: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          tab_id: { type: 'string' },
+          save_path: { type: 'string' },
+          mime_type: { type: 'string' },
+          width: { type: 'integer' },
+          height: { type: 'integer' },
+          frames_captured: { type: 'integer' },
+          reached_end: { type: 'boolean' },
+          stop_reason: { type: 'string' },
+          displacements: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
+      name: 'diagnostics',
+      annotations: { 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.diagnostics.display_name',
+      descriptionKey: 'capabilities.browser.methods.diagnostics.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          domain: { type: 'string' },
+          tab_id: { type: 'string' },
+          kind: {
+            type: 'string',
+            enum: [
+              'cookie_change',
+              'navigation',
+              'redirect',
+              'storage_cleared',
+              'handover',
+              'tab_closed',
+              'render_process_gone',
+              'screenshot_error',
+            ],
+          },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          count: { type: 'integer' },
+          events: { type: 'array', items: { type: 'object', additionalProperties: true } },
+        },
         additionalProperties: true,
       },
     },
@@ -296,6 +382,32 @@ export const builtinBrowserCapability: CapabilityDefinition = {
           },
           params: { type: 'object', additionalProperties: true },
           tab_id: { type: 'string' },
+          background: {
+            type: 'boolean',
+            description:
+              'Run inside a dedicated silent background tab without stealing focus or hijacking the user active tab.',
+          },
+          silent_background: {
+            type: 'boolean',
+            description: 'Alias for background.',
+          },
+          on_login_required: {
+            type: 'string',
+            enum: ['handover', 'fail'],
+            description:
+              'Policy when a login page is encountered in background mode (defaults to handover for interactive calls).',
+          },
+          keep_tab_open: {
+            type: 'boolean',
+            description:
+              'Keep the dedicated background tab open under a bounded lease after the playbook finishes and return tab_id so the caller can continue operating on it.',
+          },
+          tab_ttl_ms: {
+            type: 'integer',
+            minimum: 10000,
+            maximum: 1800000,
+            description: 'Lease duration in milliseconds when keep_tab_open is true (default 600000, max 1800000).',
+          },
         },
         additionalProperties: false,
       },
@@ -310,6 +422,7 @@ export const builtinBrowserCapability: CapabilityDefinition = {
           steps_executed: { type: 'integer' },
           outputs: { type: 'object', additionalProperties: true },
           downloads: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          tab_id: { type: 'string' },
           final_url: { type: 'string' },
           final_title: { type: 'string' },
           error: { type: 'string' },
@@ -404,6 +517,16 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
             display_name: 'Capture browser screenshot',
             description: 'Capture viewport or element screenshot when visual verification is needed.',
           },
+          capture_long_screenshot: {
+            display_name: 'Capture full scrolling screenshot',
+            description:
+              'Scroll and stitch a full page, inner scroll container, or Canvas-redrawn viewport into a single high-integrity image.',
+          },
+          diagnostics: {
+            display_name: 'Read sanitized session diagnostics',
+            description:
+              'Query redacted navigation, redirect, storage-clear, and auth-cookie cause events (never exposes cookie values or page secrets).',
+          },
           read: {
             display_name: 'Read page content or diagnostics',
             description: 'Extract readable page text/markdown, console errors, or failed network requests.',
@@ -462,6 +585,14 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
           screenshot: {
             display_name: '截取网页画面',
             description: '按需截取当前视口或指定元素画面用于视觉核验。',
+          },
+          capture_long_screenshot: {
+            display_name: '截取滚动完整长图',
+            description: '对整页、内嵌滚动容器或随滚动重绘的 Canvas 逐帧滚动并自动拼接完整长图，返回文件路径与位移完整性结果。',
+          },
+          diagnostics: {
+            display_name: '查询脱敏登录态诊断日志',
+            description: '查询脱敏后的导航、重定向、存储清理与认证 Cookie 变化原因事件（绝不暴露 Cookie 内容、请求头或页面正文）。',
           },
           read: {
             display_name: '读取网页正文或日志',

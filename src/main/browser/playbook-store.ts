@@ -31,8 +31,10 @@ const ALLOWED_PLAYBOOK_ACTIONS = new Set<BrowserPlaybookStep['action']>([
   'fill',
   'select',
   'press_key',
+  'scroll',
   'wait_for',
   'extract',
+  'capture_long_screenshot',
   'wait_download',
   'handover_login',
 ]);
@@ -528,7 +530,53 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
           : undefined;
       const timeoutMs =
         typeof item.timeout_ms === 'number' && Number.isFinite(item.timeout_ms) && item.timeout_ms > 0
-          ? Math.min(60_000, Math.max(500, Math.round(item.timeout_ms)))
+          ? Math.min(180_000, Math.max(500, Math.round(item.timeout_ms)))
+          : undefined;
+      const target =
+        typeof item.target === 'string' && item.target.trim()
+          ? item.target.trim()
+          : undefined;
+      const scrollContainer =
+        typeof item.scroll_container === 'string' && item.scroll_container.trim()
+          ? item.scroll_container.trim()
+          : undefined;
+      const deltaX =
+        typeof item.delta_x === 'number' && Number.isFinite(item.delta_x)
+          ? Math.max(-4_000, Math.min(4_000, Math.round(item.delta_x)))
+          : undefined;
+      const deltaY =
+        typeof item.delta_y === 'number' && Number.isFinite(item.delta_y)
+          ? Math.max(-8_000, Math.min(8_000, Math.round(item.delta_y)))
+          : undefined;
+      const maxFrames =
+        typeof item.max_frames === 'number' && Number.isFinite(item.max_frames) && item.max_frames > 0
+          ? Math.max(1, Math.min(60, Math.round(item.max_frames)))
+          : undefined;
+      const maxHeight =
+        typeof item.max_height === 'number' && Number.isFinite(item.max_height) && item.max_height > 0
+          ? Math.max(400, Math.min(40_000, Math.round(item.max_height)))
+          : undefined;
+      const stepPx =
+        typeof item.step_px === 'number' && Number.isFinite(item.step_px) && item.step_px >= 40
+          ? Math.max(40, Math.min(2_400, Math.round(item.step_px)))
+          : undefined;
+      const endMarkerText =
+        typeof item.end_marker_text === 'string' && item.end_marker_text.trim()
+          ? item.end_marker_text.trim()
+          : undefined;
+      const endMarkerSelector =
+        typeof item.end_marker_selector === 'string' && item.end_marker_selector.trim()
+          ? item.end_marker_selector.trim()
+          : undefined;
+      const outputKey =
+        typeof item.output_key === 'string' && item.output_key.trim()
+          ? item.output_key.trim()
+          : undefined;
+      const format =
+        item.format === 'png' || item.format === 'jpeg' ? item.format : undefined;
+      const quality =
+        typeof item.quality === 'number' && Number.isFinite(item.quality)
+          ? Math.max(40, Math.min(100, Math.round(item.quality)))
           : undefined;
       return {
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `s${idx + 1}`,
@@ -547,6 +595,18 @@ export function parsePlaybookYaml(rawYaml: string, fallbackId?: string): Browser
           : {}),
         ...(stepValue !== undefined ? { value: stepValue } : {}),
         ...(typeof item.key === 'string' ? { key: item.key } : {}),
+        ...(target ? { target } : {}),
+        ...(scrollContainer ? { scroll_container: scrollContainer } : {}),
+        ...(deltaX !== undefined ? { delta_x: deltaX } : {}),
+        ...(deltaY !== undefined ? { delta_y: deltaY } : {}),
+        ...(maxFrames !== undefined ? { max_frames: maxFrames } : {}),
+        ...(maxHeight !== undefined ? { max_height: maxHeight } : {}),
+        ...(stepPx !== undefined ? { step_px: stepPx } : {}),
+        ...(endMarkerText ? { end_marker_text: endMarkerText } : {}),
+        ...(endMarkerSelector ? { end_marker_selector: endMarkerSelector } : {}),
+        ...(outputKey ? { output_key: outputKey } : {}),
+        ...(format ? { format } : {}),
+        ...(quality !== undefined ? { quality } : {}),
         ...(waitForSelector ? { wait_for_selector: waitForSelector } : {}),
         ...(waitForText ? { wait_for_text: waitForText } : {}),
         ...(waitMs !== undefined ? { wait_ms: waitMs } : {}),

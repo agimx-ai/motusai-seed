@@ -170,6 +170,40 @@ export type BrowserDownloadItem = {
   totalBytes: number;
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
   startedAt: string;
+  completedAt?: string;
+  tabId?: string;
+  webContentsId?: number;
+};
+
+export type BrowserSessionPageKind = 'login' | 'captcha' | 'home' | 'app' | 'unknown';
+
+/** Sanitized session/login diagnostic event; never stores cookie values, query strings, headers, or page text. */
+export type BrowserSessionDiagnosticEvent = {
+  at: string;
+  partition_hash: string;
+  kind:
+    | 'cookie_change'
+    | 'navigation'
+    | 'redirect'
+    | 'storage_cleared'
+    | 'handover'
+    | 'tab_closed'
+    | 'render_process_gone'
+    | 'screenshot_error';
+  tab_id?: string;
+  origin?: string;
+  domain?: string;
+  pathname?: string;
+  initiator?: 'agent' | 'playbook' | 'user_or_page';
+  page_kind?: BrowserSessionPageKind;
+  page_transition?: string;
+  cookie_name_hash?: string;
+  auth_related?: boolean;
+  cookie_removed?: boolean;
+  cookie_cause?: string;
+  session_cookie?: boolean;
+  reason?: string;
+  detail?: string;
 };
 
 /** Safe credential metadata exposed to UI and agent; never contains plaintext password. */

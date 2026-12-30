@@ -2532,7 +2532,13 @@ export default class ErpCollectorService extends PluginService {
 }
 ```
 
-> 安全边界与执行特性：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `wait_for` / `extract` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。回放引擎原生支持同源及跨域 `<iframe>` 自动穿透、SPA 异步表格轮询等待（`wait_for` 与 `extract` 自动短轮询），以及同 URL 重复导航安全刷新。
+> 安全边界与执行特性：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `scroll` / `wait_for` / `extract` / `capture_long_screenshot` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。回放引擎原生支持同源及跨域 `<iframe>` 自动穿透、SPA 异步表格轮询等待（`wait_for` 与 `extract` 自动短轮询），以及同 URL 重复导航安全刷新。
+>
+> 后台采集与稳定性增强：
+> - **受控后台静默模式**：`browser.run_playbook` 支持传 `background: true`（在任务专属后台标签中静默执行，不抢焦点、不切换用户活动标签）、`on_login_required: 'handover' | 'fail'`（默认遇登录/验证走客户端统一接管通知并复用原会话续跑）以及 `keep_tab_open: true` + `tab_ttl_ms`（结束后返回 `tab_id` 供插件继续在同标签操作，到期自动回收）；
+> - **严格标签绑定与下载归属**：显式传入 `tab_id` 若已关闭或不存在将直接报错（`TARGET_TAB_CLOSED`），禁止静默回退到用户正在看的标签；`wait_download` / `expect_download` 按来源 `tab_id` 严格归属，并发下载不串档，超时显式失败（`DOWNLOAD_TIMEOUT`）；
+> - **后台持续出帧与通用长截图**：宿主通过独立隐藏渲染宿主保障后台切走工作台甚至主窗口最小化时仍可持续出帧，同时开放 `browser.capture_long_screenshot`（及剧本步骤 `action: capture_long_screenshot`），支持整页、内嵌滚动容器与 Canvas 重绘长图拼接，返回受控 `save_path`、实际位移与完整性字段；
+> - **脱敏登录态诊断**：开放 `browser.diagnostics` 查询按域名/标签过滤的脱敏导航、重定向、存储清理与认证 Cookie 变化原因日志（绝不保存 Cookie 值、请求头、查询参数或页面正文）。
 
 #### 2. 工作台随包代劳剧本（`playbooks/<slug>.yaml`）
 

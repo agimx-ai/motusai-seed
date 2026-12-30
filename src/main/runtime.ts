@@ -13156,6 +13156,7 @@ export class SeedRuntime {
     const runInput: Parameters<BrowserWorkspaceManager['runPlaybook']>[0] = {
       params: config.params,
       silentBackground: true,
+      onLoginRequired: 'fail',
     };
     if (requestedId.startsWith('workbench:')) {
       runInput.yaml = await this.resolveWorkbenchBundledPlaybookYaml(

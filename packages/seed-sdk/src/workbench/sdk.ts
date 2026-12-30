@@ -1407,6 +1407,10 @@ export function useBrowserPlaybook<TRow extends Record<string, unknown> = Record
         ...(resolvedYaml ? { yaml: resolvedYaml } : {}),
         ...(Object.keys(mergedParams).length > 0 ? { params: mergedParams } : {}),
         ...(resolvedTabId ? { tab_id: resolvedTabId } : {}),
+        ...(opts.background === true ? { background: true } : {}),
+        ...(opts.onLoginRequired ? { on_login_required: opts.onLoginRequired } : {}),
+        ...(opts.keepTabOpen === true ? { keep_tab_open: true } : {}),
+        ...(typeof opts.tabTtlMs === 'number' ? { tab_ttl_ms: opts.tabTtlMs } : {}),
       };
 
       const startedAt = Date.now();

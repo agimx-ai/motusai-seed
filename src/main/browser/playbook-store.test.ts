@@ -538,4 +538,140 @@ describe('BrowserPlaybookStore & PlaybookRunner', () => {
       rows: [{ SKU: 'AFU-001', 库存: '120' }],
     });
   });
+
+  it('parses and runs linear scroll and capture_long_screenshot steps and enforces strict tab download timeouts', async () => {
+    const yaml = [
+      'version: 1',
+      'name: 简历长截图采集',
+      'site_origin: https://hr.example.com',
+      'start_url: https://hr.example.com/resume/101',
+      'risk_level: read',
+      'steps:',
+      '  - id: s1',
+      '    action: navigate',
+      '    url: https://hr.example.com/resume/101',
+      '    on_login_required: handover',
+      '    intent: 打开候选人简历页',
+      '  - id: s2',
+      '    action: scroll',
+      '    scroll_container: ".resume-scroll"',
+      '    delta_y: 320',
+      '    wait_ms: 10',
+      '    intent: 预热滚动容器',
+      '  - id: s3',
+      '    action: capture_long_screenshot',
+      '    target: ".resume-detail"',
+      '    scroll_container: ".resume-scroll"',
+      '    max_frames: 25',
+      '    max_height: 20000',
+      '    wait_ms: 200',
+      '    output_key: resume_image',
+      '    intent: 截取完整简历长图',
+    ].join('\n');
+
+    const playbook = parsePlaybookYaml(yaml);
+    expect(playbook.steps[1]).toMatchObject({
+      action: 'scroll',
+      scroll_container: '.resume-scroll',
+      delta_y: 320,
+    });
+    expect(playbook.steps[2]).toMatchObject({
+      action: 'capture_long_screenshot',
+      target: '.resume-detail',
+      scroll_container: '.resume-scroll',
+      max_frames: 25,
+      max_height: 20000,
+      output_key: 'resume_image',
+    });
+
+    const invokeBrowserTool = vi.fn(async (method: string, args: Record<string, unknown>) => {
+      if (method === 'navigate') {
+        return { tab_id: 'tab_bg_1', url: args.url, title: '简历详情' };
+      }
+      if (method === 'snapshot') {
+        return { tab_id: 'tab_bg_1', url: 'https://hr.example.com/login', title: '登录', is_login_page: true, elements: [] };
+      }
+      if (method === 'handover') {
+        return { resumed: true, reason: 'user_confirmed', url: 'https://hr.example.com/resume/101', title: '简历详情' };
+      }
+      if (method === 'act') {
+        return { ok: true, tab_id: 'tab_bg_1', url: 'https://hr.example.com/resume/101', title: '简历详情' };
+      }
+      if (method === 'capture_long_screenshot') {
+        return {
+          ok: true,
+          tab_id: 'tab_bg_1',
+          save_path: '/tmp/resume-long.jpg',
+          mime_type: 'image/jpeg',
+          frames_captured: 4,
+          reached_end: true,
+          stop_reason: 'reached_bottom',
+        };
+      }
+      return { ok: true };
+    });
+
+    // Background mode with onLoginRequired: 'handover' pauses for login takeover and continues on the same tab!
+    const res = await runBrowserPlaybook(
+      playbook,
+      {},
+      {
+        invokeBrowserTool,
+        extractStructuredData: vi.fn(async () => ({})),
+        listCompletedDownloadsSince: () => [],
+      },
+      { tabId: 'tab_bg_1', silentBackground: true, onLoginRequired: 'handover' },
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.tab_id).toBe('tab_bg_1');
+    expect(invokeBrowserTool).toHaveBeenCalledWith(
+      'handover',
+      expect.objectContaining({ tab_id: 'tab_bg_1', reason: 'login' }),
+    );
+    expect(invokeBrowserTool).toHaveBeenCalledWith(
+      'capture_long_screenshot',
+      expect.objectContaining({
+        tab_id: 'tab_bg_1',
+        target: '.resume-detail',
+        scroll_container: '.resume-scroll',
+        max_frames: 25,
+      }),
+    );
+    expect(res.outputs.resume_image).toMatchObject({
+      save_path: '/tmp/resume-long.jpg',
+      frames_captured: 4,
+      reached_end: true,
+    });
+
+    // wait_download must explicitly fail with DOWNLOAD_TIMEOUT when no download arrives on the target tab
+    const dlPlaybook = parsePlaybookYaml(
+      [
+        'version: 1',
+        'name: 等待下载超时测试',
+        'site_origin: https://hr.example.com',
+        'start_url: https://hr.example.com/resume/101',
+        'steps:',
+        '  - id: d1',
+        '    action: wait_download',
+        '    timeout_ms: 1000',
+        '    expect_download: resume_pdf',
+        '    intent: 等待简历 PDF 下载',
+      ].join('\n'),
+    );
+    const listDownloads = vi.fn(() => []);
+    const dlRes = await runBrowserPlaybook(
+      dlPlaybook,
+      {},
+      {
+        invokeBrowserTool: vi.fn(async () => ({ ok: true })),
+        extractStructuredData: vi.fn(async () => ({})),
+        listCompletedDownloadsSince: listDownloads,
+      },
+      { tabId: 'tab_bg_1' },
+    );
+    expect(dlRes.ok).toBe(false);
+    expect(dlRes.error).toContain('DOWNLOAD_TIMEOUT');
+    expect(listDownloads).toHaveBeenCalledWith(expect.any(Number), { tabId: 'tab_bg_1' });
+  });
 });
