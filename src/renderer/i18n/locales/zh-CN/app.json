@@ -950,16 +950,6 @@
     },
     "emptyTitle": "还没有个人工作台微应用",
     "emptyDescription": "选择一个经过校验的模板快速起步，或导入外部生成的 .seedapp 应用包，也可以直接让内置 AI 为你构建。",
-    "templates": {
-      "data-dashboard": "数据看板",
-      "data-dashboardDesc": "指标卡 + 柱状图 + 数据明细表，适合日报与监控面板",
-      "crud-table": "台账管理",
-      "crud-tableDesc": "托管业务记录，支持筛选、新建和行内更新",
-      "split-workspace": "分栏工作区",
-      "split-workspaceDesc": "左侧列表 + 右侧详情/编辑区，适合工单与笔记处理",
-      "blank": "空白画布",
-      "blankDesc": "最简 React + @workbench/ui 起点，自由定制"
-    },
     "createModal": {
       "title": "新建微应用",
       "idLabel": "应用标识（英文小写与连字符）",
@@ -1484,6 +1474,14 @@
       "templates": "模板"
     },
     "templates": {
+      "data-dashboard": "数据看板",
+      "data-dashboardDesc": "指标卡 + 柱状图 + 数据明细表，适合日报与监控面板",
+      "crud-table": "台账管理",
+      "crud-tableDesc": "托管业务记录，支持筛选、新建和行内更新",
+      "split-workspace": "分栏工作区",
+      "split-workspaceDesc": "左侧列表 + 右侧详情/编辑区，适合工单与笔记处理",
+      "blank": "空白画布",
+      "blankDesc": "最简 React + @workbench/ui 起点，自由定制",
       "dialogTitle": "工作台模板",
       "dialogDesc": "浏览官方精选、企业团队与个人工作台模板并快速复用",
       "backToGallery": "返回模板库",

@@ -950,16 +950,6 @@
     },
     "emptyTitle": "No workbench micro-apps yet",
     "emptyDescription": "Start from a verified template, import a .seedapp package, or ask the built-in AI to build one for you.",
-    "templates": {
-      "data-dashboard": "Data Dashboard",
-      "data-dashboardDesc": "KPI cards, bar chart, and detail table for daily reports and monitoring",
-      "crud-table": "CRUD Ledger",
-      "crud-tableDesc": "Managed records with filtering, creation, and inline updates",
-      "split-workspace": "Split Workspace",
-      "split-workspaceDesc": "Master-detail split pane for tickets, records, and structured notes",
-      "blank": "Blank Canvas",
-      "blankDesc": "Minimal React + @workbench/ui starter for custom layouts"
-    },
     "createModal": {
       "title": "Create micro-app",
       "idLabel": "App ID (lowercase kebab-case)",
@@ -1484,6 +1474,14 @@
       "templates": "Templates"
     },
     "templates": {
+      "data-dashboard": "Data Dashboard",
+      "data-dashboardDesc": "KPI cards, bar chart, and detail table for daily reports and monitoring",
+      "crud-table": "CRUD Ledger",
+      "crud-tableDesc": "Managed records with filtering, creation, and inline updates",
+      "split-workspace": "Split Workspace",
+      "split-workspaceDesc": "Master-detail split pane for tickets, records, and structured notes",
+      "blank": "Blank Canvas",
+      "blankDesc": "Minimal React + @workbench/ui starter for custom layouts",
       "dialogTitle": "Workbench Templates",
       "dialogDesc": "Browse official, enterprise team, and personal workbench templates to start faster",
       "backToGallery": "Back to templates",
