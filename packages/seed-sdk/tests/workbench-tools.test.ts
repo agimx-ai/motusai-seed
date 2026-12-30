@@ -1210,6 +1210,7 @@ export default function App() {
         slug: 'purchase_orders',
         displayName: '采购订单主表',
         fieldCount: 2,
+        storage: 'edge_collection',
       },
     ]);
   });

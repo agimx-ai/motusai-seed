@@ -34,7 +34,7 @@ describe('BuiltinAgentSessionEngine model self-healing and error differentiation
   afterEach(async () => {
     while (dirs.length) {
       const dir = dirs.pop()!;
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
