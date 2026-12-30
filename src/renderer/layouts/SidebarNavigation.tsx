@@ -126,7 +126,24 @@ export function SidebarNavigation({
   const [fileDropActive, setFileDropActive] = useState(false);
   const [workmateBadgeCount, setWorkmateBadgeCount] = useState(0);
   const [browserWorkStatus, setBrowserWorkStatus] = useState<'idle' | 'running' | 'handover' | 'recording'>('idle');
+  const [isScrolled, setIsScrolled] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const syncScrollState = useCallback(() => {
+    const el = scrollContainerRef.current;
+    setIsScrolled(Boolean(el && el.scrollTop > 0));
+  }, []);
+
+  useEffect(() => {
+    syncScrollState();
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncScrollState);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [syncScrollState, workbenchState.scopeKey, searchQuery, workbenchState.apps.length, workbenchState.folders.length]);
 
   useEffect(() => {
     setBrowserWorkStatus('idle');
@@ -478,6 +495,7 @@ export function SidebarNavigation({
   };
 
   const newWorkbenchActive = view === 'workbench' && workbenchState.creatingNew;
+  const hasPinnedPrimaryNav = xiaoheiEnabled || meetingEnabled || workmateEnabled || delegateEnabled;
   const hasVisibleTreeContent =
     workbenchTree.pinnedApps.length > 0 ||
     workbenchTree.rootFolders.length > 0 ||
@@ -486,168 +504,195 @@ export function SidebarNavigation({
 
   return (
     <nav
-      className="-mx-2 flex min-h-0 flex-1 flex-col overflow-hidden px-0.5 [&_svg.lucide-message-circle]:scale-95"
+      className="-ml-3 -mr-2.5 flex min-h-0 flex-1 flex-col overflow-hidden [&_svg.lucide-message-circle]:scale-95"
       aria-label={t('nav.mainNavigation')}
     >
-      {/* Primary Built-in Nav: Today, Workmate, Meeting, Plugins & Tips */}
-      <ul className="m-0 grid shrink-0 gap-0.5 p-0">
-        {xiaoheiEnabled && (
-          <li className="min-w-0 list-none">
-            <button
-              type="button"
-              onClick={() => onNavigate('home')}
-              aria-current={view === 'home' ? 'page' : undefined}
-              className={cx(
-                'group/home flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-                view === 'home'
-                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-              )}
-            >
-              <span
-                className={cx(
-                  'inline-flex shrink-0 items-center transition-colors',
-                  view === 'home'
-                    ? 'text-foreground/88 dark:text-foreground/90'
-                    : 'text-foreground/55 group-hover/home:text-foreground/80',
-                )}
-              >
-                <SidebarPrimaryNavIcon kind="home" active={view === 'home'} />
-              </span>
-              <span className="truncate">{t('nav.home')}</span>
-            </button>
-          </li>
-        )}
-        {meetingEnabled && (
-          <li className="min-w-0 list-none">
-            <button
-              type="button"
-              onClick={() => onNavigate('meeting')}
-              aria-current={view === 'meeting' ? 'page' : undefined}
-              className={cx(
-                'group/meeting flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-                view === 'meeting'
-                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-              )}
-            >
-              <span
-                className={cx(
-                  'inline-flex shrink-0 items-center transition-colors',
-                  meetingLive
-                    ? 'text-blue-600 dark:text-blue-400'
-                    : view === 'meeting'
-                      ? 'text-foreground/88 dark:text-foreground/90'
-                      : 'text-foreground/55 group-hover/meeting:text-foreground/80',
-                )}
-              >
-                <SidebarPrimaryNavIcon kind="meeting" active={view === 'meeting'} />
-              </span>
-              <span className="flex-1 truncate">{t('nav.meeting')}</span>
-              {meetingLive && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-blue-600 dark:bg-blue-400/15 dark:text-blue-400">
+      {/* Partial Sticky Header: Core AI Spaces (Xiaohei, Meeting, Workmate, Delegate) stay pinned on scroll */}
+      {hasPinnedPrimaryNav && (
+        <div
+          data-slot="sidebar-pinned-nav"
+          data-scrolled={isScrolled ? 'true' : 'false'}
+          className="relative shrink-0 pb-0.5 pl-1.5 pr-1"
+        >
+          <ul className="m-0 grid gap-0.5 p-0">
+            {xiaoheiEnabled && (
+              <li className="min-w-0 list-none">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('home')}
+                  aria-current={view === 'home' ? 'page' : undefined}
+                  className={cx(
+                    'group/home flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                    view === 'home'
+                      ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                      : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                  )}
+                >
                   <span
                     className={cx(
-                      'h-1.5 w-1.5 rounded-full bg-blue-500',
-                      meetingLive.status === 'recording' && 'animate-pulse',
+                      'inline-flex shrink-0 items-center transition-colors',
+                      view === 'home'
+                        ? 'text-foreground/88 dark:text-foreground/90'
+                        : 'text-foreground/55 group-hover/home:text-foreground/80',
                     )}
-                  />
-                  {`${String(Math.floor(meetingLive.durationMs / 60_000)).padStart(2, '0')}:${String(Math.floor((meetingLive.durationMs % 60_000) / 1000)).padStart(2, '0')}`}
-                </span>
-              )}
-            </button>
-          </li>
-        )}
-        {workmateEnabled && (
-          <li className="min-w-0 list-none">
-            <button
-              type="button"
-              onClick={() => onNavigate('workmate')}
-              aria-current={view === 'workmate' ? 'page' : undefined}
-              className={cx(
-                'group/workmate flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-                view === 'workmate'
-                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-              )}
-            >
-              <span
-                className={cx(
-                  'inline-flex shrink-0 items-center transition-colors',
-                  view === 'workmate'
-                    ? 'text-foreground/88 dark:text-foreground/90'
-                    : 'text-foreground/55 group-hover/workmate:text-foreground/80',
-                )}
-              >
-                <SidebarPrimaryNavIcon kind="workmate" active={view === 'workmate'} />
-              </span>
-              <span className="flex-1 truncate">{t('nav.workmate')}</span>
-              {workmateBadgeCount > 0 && (
-                <span className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-                  {workmateBadgeCount > 99 ? '99+' : workmateBadgeCount}
-                </span>
-              )}
-            </button>
-          </li>
-        )}
-        {delegateEnabled && (
-          <li className="min-w-0 list-none">
-            <button
-              type="button"
-              onClick={() => onNavigate('browser-work')}
-              aria-current={view === 'browser-work' ? 'page' : undefined}
-              className={cx(
-                'group/browser flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
-                view === 'browser-work'
-                  ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
-                  : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
-              )}
-            >
-              <span
-                className={cx(
-                  'inline-flex shrink-0 items-center transition-colors',
-                  view === 'browser-work'
-                    ? 'text-foreground/88 dark:text-foreground/90'
-                    : 'text-foreground/55 group-hover/browser:text-foreground/80',
-                )}
-              >
-                <SidebarPrimaryNavIcon kind="browser-work" active={view === 'browser-work'} />
-              </span>
-              <span className="flex-1 truncate">{t('nav.browserWork')}</span>
-              {browserWorkStatus === 'handover' && (
-                <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-                  待接管
-                </span>
-              )}
-              {browserWorkStatus === 'recording' && (
-                <span
-                  title="正在录制「带我做一遍」"
-                  className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"
-                />
-              )}
-              {browserWorkStatus === 'running' && view !== 'browser-work' && (
-                <span
-                  title="后台运行中"
-                  className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]"
-                />
-              )}
-            </button>
-          </li>
-        )}
-        {builtin('plugins', <SidebarPrimaryNavIcon kind="plugins" active={view === 'plugins'} />)}
-        {builtin('experience-tips', <SidebarPrimaryNavIcon kind="experience-tips" active={view === 'experience-tips'} />)}
-        {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
-      </ul>
+                  >
+                    <SidebarPrimaryNavIcon kind="home" active={view === 'home'} />
+                  </span>
+                  <span className="truncate">{t('nav.home')}</span>
+                </button>
+              </li>
+            )}
+            {meetingEnabled && (
+              <li className="min-w-0 list-none">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('meeting')}
+                  aria-current={view === 'meeting' ? 'page' : undefined}
+                  className={cx(
+                    'group/meeting flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                    view === 'meeting'
+                      ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                      : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                  )}
+                >
+                  <span
+                    className={cx(
+                      'inline-flex shrink-0 items-center transition-colors',
+                      meetingLive
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : view === 'meeting'
+                          ? 'text-foreground/88 dark:text-foreground/90'
+                          : 'text-foreground/55 group-hover/meeting:text-foreground/80',
+                    )}
+                  >
+                    <SidebarPrimaryNavIcon kind="meeting" active={view === 'meeting'} />
+                  </span>
+                  <span className="flex-1 truncate">{t('nav.meeting')}</span>
+                  {meetingLive && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-500/12 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-blue-600 dark:bg-blue-400/15 dark:text-blue-400">
+                      <span
+                        className={cx(
+                          'h-1.5 w-1.5 rounded-full bg-blue-500',
+                          meetingLive.status === 'recording' && 'animate-pulse',
+                        )}
+                      />
+                      {`${String(Math.floor(meetingLive.durationMs / 60_000)).padStart(2, '0')}:${String(Math.floor((meetingLive.durationMs % 60_000) / 1000)).padStart(2, '0')}`}
+                    </span>
+                  )}
+                </button>
+              </li>
+            )}
+            {workmateEnabled && (
+              <li className="min-w-0 list-none">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('workmate')}
+                  aria-current={view === 'workmate' ? 'page' : undefined}
+                  className={cx(
+                    'group/workmate flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                    view === 'workmate'
+                      ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                      : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                  )}
+                >
+                  <span
+                    className={cx(
+                      'inline-flex shrink-0 items-center transition-colors',
+                      view === 'workmate'
+                        ? 'text-foreground/88 dark:text-foreground/90'
+                        : 'text-foreground/55 group-hover/workmate:text-foreground/80',
+                    )}
+                  >
+                    <SidebarPrimaryNavIcon kind="workmate" active={view === 'workmate'} />
+                  </span>
+                  <span className="flex-1 truncate">{t('nav.workmate')}</span>
+                  {workmateBadgeCount > 0 && (
+                    <span className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
+                      {workmateBadgeCount > 99 ? '99+' : workmateBadgeCount}
+                    </span>
+                  )}
+                </button>
+              </li>
+            )}
+            {delegateEnabled && (
+              <li className="min-w-0 list-none">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('browser-work')}
+                  aria-current={view === 'browser-work' ? 'page' : undefined}
+                  className={cx(
+                    'group/browser flex h-8 w-full min-w-0 items-center gap-2.5 rounded-[10px] px-3 text-left text-[13.5px] transition-colors focus-visible:outline-none',
+                    view === 'browser-work'
+                      ? 'bg-[var(--sidebar-item-active)] font-medium text-foreground'
+                      : 'text-foreground/82 hover:bg-[var(--sidebar-item-active)] hover:text-foreground dark:text-foreground/85',
+                  )}
+                >
+                  <span
+                    className={cx(
+                      'inline-flex shrink-0 items-center transition-colors',
+                      view === 'browser-work'
+                        ? 'text-foreground/88 dark:text-foreground/90'
+                        : 'text-foreground/55 group-hover/browser:text-foreground/80',
+                    )}
+                  >
+                    <SidebarPrimaryNavIcon kind="browser-work" active={view === 'browser-work'} />
+                  </span>
+                  <span className="flex-1 truncate">{t('nav.browserWork')}</span>
+                  {browserWorkStatus === 'handover' && (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
+                      待接管
+                    </span>
+                  )}
+                  {browserWorkStatus === 'recording' && (
+                    <span
+                      title="正在录制「带我做一遍」"
+                      className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"
+                    />
+                  )}
+                  {browserWorkStatus === 'running' && view !== 'browser-work' && (
+                    <span
+                      title="后台运行中"
+                      className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]"
+                    />
+                  )}
+                </button>
+              </li>
+            )}
+          </ul>
+          <div
+            aria-hidden="true"
+            data-slot="sidebar-scroll-divider"
+            className={cx(
+              'pointer-events-none absolute right-2.5 bottom-0 left-3 h-px rounded-full bg-[var(--seed-canvas-border)] transition-opacity duration-150',
+              isScrolled ? 'opacity-100' : 'opacity-0',
+            )}
+          />
+        </div>
+      )}
 
-      {/* Workbench Apps Section: Header + Search + Scrollable List (also accepts external .seedapp drops) */}
+      {/* Scrollable Region: Plugins, Tips, Top-Level Plugin Items & Workbench Apps */}
       <div
-        data-slot="workbench-sidebar-dropzone"
-        onDragEnter={handleWorkbenchSectionDragEnter}
-        onDragOver={handleWorkbenchSectionDragOver}
-        onDragLeave={handleWorkbenchSectionDragLeave}
-        onDrop={handleWorkbenchSectionDrop}
-        className="relative mt-5 flex min-h-0 flex-1 flex-col"
+        ref={scrollContainerRef}
+        data-slot="workbench-apps-scroll"
+        onScroll={syncScrollState}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pl-1.5 pr-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
+        <div className="flex min-h-full flex-col">
+          <ul className="m-0 grid shrink-0 gap-0.5 p-0">
+            {builtin('plugins', <SidebarPrimaryNavIcon kind="plugins" active={view === 'plugins'} />)}
+            {builtin('experience-tips', <SidebarPrimaryNavIcon kind="experience-tips" active={view === 'experience-tips'} />)}
+            {topLevelPluginEntries.map((entry) => pluginNode(entry, 0))}
+          </ul>
+
+          {/* Workbench Apps Section: Header + Search + Tree (also accepts external .seedapp drops) */}
+          <div
+            data-slot="workbench-sidebar-dropzone"
+            onDragEnter={handleWorkbenchSectionDragEnter}
+            onDragOver={handleWorkbenchSectionDragOver}
+            onDragLeave={handleWorkbenchSectionDragLeave}
+            onDrop={handleWorkbenchSectionDrop}
+            className="relative mt-3 flex flex-1 flex-col"
+          >
         {fileDropActive && !workbenchLoading && (
           <div
             data-slot="workbench-sidebar-drop-overlay"
@@ -661,142 +706,145 @@ export function SidebarNavigation({
             <p className="m-0 text-[11px] text-muted-foreground">{t('nav.importWorkbenchAppDropHint')}</p>
           </div>
         )}
-        {/* Workbench Apps Section Header: Workspace + Search / Sort / New Folder / Import icons */}
+        {/* Sticky Workbench Section Header + Inline Search */}
         <div
-          onDragOver={(event) => {
-            if (!canDropToRoot) return;
-            event.preventDefault();
-            setRootDropActive(true);
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-              setRootDropActive(false);
-            }
-          }}
-          onDrop={(event) => {
-            if (!dragItem || !canDropToRoot) return;
-            const result = computeWorkbenchDropReorder({
-              folders: workbenchState.folders,
-              apps: workbenchState.apps,
-              dragged: dragItem,
-              target: { kind: 'root' },
-              sortMode,
-              locale: i18n.language,
-            });
-            if (!result) return;
-            event.preventDefault();
-            handleReorderTree(result);
-            setRootDropActive(false);
-            setDragItem(null);
-          }}
-          className={cx(
-            'mb-1.5 flex shrink-0 items-center justify-between rounded-lg px-3 transition-colors',
-            canDropToRoot && rootDropActive && 'bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]',
-          )}
+          data-slot="workbench-section-sticky-header"
+          className="sticky top-0 z-[15] shrink-0 bg-[var(--seed-shell-bg)] pt-2 pb-1.5"
         >
-          <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip content={t('nav.newWorkbench')}>
-              <button
-                type="button"
-                disabled={workbenchLoading}
-                aria-label={t('nav.newWorkbench')}
-                aria-current={newWorkbenchActive ? 'page' : undefined}
-                onClick={handleNewWorkbench}
-                className={cx(
-                  'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
-                  newWorkbenchActive
-                    ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                    : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
-                )}
-              >
-                <CirclePlus size={14} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </Tooltip>
-            <Tooltip content={t('nav.searchWorkbenchApps')}>
-              <button
-                type="button"
-                disabled={workbenchLoading}
-                aria-label={t('nav.searchWorkbenchApps')}
-                aria-pressed={searchOpen}
-                onClick={() => {
-                  setSearchOpen((prev) => {
-                    if (prev) setSearchQuery('');
-                    return !prev;
-                  });
-                }}
-                className={cx(
-                  'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
-                  searchOpen
-                    ? 'bg-[var(--sidebar-item-active)] text-foreground'
-                    : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
-                )}
-              >
-                <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </Tooltip>
-            <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
-              <button
-                type="button"
-                disabled={workbenchLoading}
-                aria-label={t('nav.newWorkbenchFolder', '新建文件夹')}
-                onClick={() => setNewFolderDraft({ parentId: null })}
-                className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-              >
-                <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </Tooltip>
-            <Tooltip content={t('nav.importWorkbenchApp')}>
-              <button
-                type="button"
-                disabled={workbenchLoading}
-                aria-label={t('nav.importWorkbenchApp')}
-                onClick={handleImportWorkbench}
-                className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-              >
-                <Import size={14} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </Tooltip>
-          </div>
-        </div>
-
-        {/* Inline Search Input */}
-        {searchOpen && !workbenchLoading && (
-          <div className="mb-2 shrink-0 px-1">
-            <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2 py-1">
-              <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setSearchQuery('');
-                    setSearchOpen(false);
-                  }
-                }}
-                placeholder={t('nav.searchWorkbenchApps')}
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-              />
-              {searchQuery && (
+          {/* Workbench Apps Section Header: Workspace + New / Search / New Folder / Import icons */}
+          <div
+            onDragOver={(event) => {
+              if (!canDropToRoot) return;
+              event.preventDefault();
+              setRootDropActive(true);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setRootDropActive(false);
+              }
+            }}
+            onDrop={(event) => {
+              if (!dragItem || !canDropToRoot) return;
+              const result = computeWorkbenchDropReorder({
+                folders: workbenchState.folders,
+                apps: workbenchState.apps,
+                dragged: dragItem,
+                target: { kind: 'root' },
+                sortMode,
+                locale: i18n.language,
+              });
+              if (!result) return;
+              event.preventDefault();
+              handleReorderTree(result);
+              setRootDropActive(false);
+              setDragItem(null);
+            }}
+            className={cx(
+              'flex shrink-0 items-center justify-between rounded-lg px-3 transition-colors',
+              canDropToRoot && rootDropActive && 'bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]',
+            )}
+          >
+            <span className="truncate text-[12px] font-medium text-muted-foreground">{t('nav.workbench')}</span>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Tooltip content={t('nav.newWorkbench')}>
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="text-muted-foreground hover:text-foreground"
-                  aria-label="Clear"
+                  disabled={workbenchLoading}
+                  aria-label={t('nav.newWorkbench')}
+                  aria-current={newWorkbenchActive ? 'page' : undefined}
+                  onClick={handleNewWorkbench}
+                  className={cx(
+                    'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                    newWorkbenchActive
+                      ? 'bg-[var(--sidebar-item-active)] text-foreground'
+                      : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                  )}
                 >
-                  <X size={12} />
+                  <CirclePlus size={14} strokeWidth={1.75} aria-hidden="true" />
                 </button>
-              )}
+              </Tooltip>
+              <Tooltip content={t('nav.searchWorkbenchApps')}>
+                <button
+                  type="button"
+                  disabled={workbenchLoading}
+                  aria-label={t('nav.searchWorkbenchApps')}
+                  aria-pressed={searchOpen}
+                  onClick={() => {
+                    setSearchOpen((prev) => {
+                      if (prev) setSearchQuery('');
+                      return !prev;
+                    });
+                  }}
+                  className={cx(
+                    'grid h-6 w-6 place-items-center rounded-md transition-colors focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+                    searchOpen
+                      ? 'bg-[var(--sidebar-item-active)] text-foreground'
+                      : 'text-muted-foreground/75 hover:bg-[var(--sidebar-item-active)] hover:text-foreground',
+                  )}
+                >
+                  <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('nav.newWorkbenchFolder', '新建文件夹')}>
+                <button
+                  type="button"
+                  disabled={workbenchLoading}
+                  aria-label={t('nav.newWorkbenchFolder', '新建文件夹')}
+                  onClick={() => setNewFolderDraft({ parentId: null })}
+                  className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('nav.importWorkbenchApp')}>
+                <button
+                  type="button"
+                  disabled={workbenchLoading}
+                  aria-label={t('nav.importWorkbenchApp')}
+                  onClick={handleImportWorkbench}
+                  className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground/75 transition-colors hover:bg-[var(--sidebar-item-active)] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Import size={14} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </Tooltip>
             </div>
           </div>
-        )}
 
-        {/* Workbench Micro-Apps List (independently scrollable below fixed nav & header) */}
-        <div
-          data-slot="workbench-apps-scroll"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
-        >
+          {/* Inline Search Input */}
+          {searchOpen && !workbenchLoading && (
+            <div className="mt-2 shrink-0 px-1">
+              <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2 py-1">
+                <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }
+                  }}
+                  placeholder={t('nav.searchWorkbenchApps')}
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-muted-foreground hover:text-foreground"
+                    aria-label="Clear"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Workbench Micro-Apps List */}
+        <div className="flex-1">
           {workbenchLoading || (!workbenchState.loaded && workbenchState.apps.length === 0) ? (
             <div
               role="status"
@@ -875,6 +923,8 @@ export function SidebarNavigation({
               {searchQuery.trim() ? t('nav.noMatchingWorkbenchApps') : t('nav.emptyWorkbenchApps')}
             </div>
           )}
+        </div>
+          </div>
         </div>
       </div>
     </nav>

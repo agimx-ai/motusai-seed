@@ -921,4 +921,58 @@ describe('host-rendered plugin and workbench navigation', () => {
       vi.useRealTimers();
     }
   });
+
+  it('keeps Xiaohei, Meeting, Workmate, and Delegate pinned while scrolling Plugins, Tips, and Workbenches with a scroll-triggered divider', () => {
+    const i18n = i18next.createInstance();
+    void i18n.init({ lng: 'zh-CN', defaultNS: 'app', resources: seedI18nResources, initAsync: false });
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <SidebarNavigation view="home" onNavigate={vi.fn()} onOpenPlugin={vi.fn()} />
+      </I18nextProvider>,
+    );
+
+    const pinned = container.querySelector('[data-slot="sidebar-pinned-nav"]') as HTMLElement;
+    const scrollRegion = container.querySelector('[data-slot="workbench-apps-scroll"]') as HTMLElement;
+    const divider = container.querySelector('[data-slot="sidebar-scroll-divider"]') as HTMLElement;
+    expect(pinned).toBeTruthy();
+    expect(scrollRegion).toBeTruthy();
+    expect(divider).toBeTruthy();
+
+    // Pinned group owns 小黑, 面聊, 搭子, 代劳
+    expect(pinned.contains(screen.getByRole('button', { name: '小黑' }))).toBe(true);
+    expect(pinned.contains(screen.getByRole('button', { name: '面聊' }))).toBe(true);
+    expect(pinned.contains(screen.getByRole('button', { name: '搭子' }))).toBe(true);
+    expect(pinned.contains(screen.getByRole('button', { name: '代劳' }))).toBe(true);
+
+    // Secondary nav (插件, 技巧) and sticky 工作台 section header sit inside the scrollable region
+    expect(scrollRegion.contains(screen.getByRole('button', { name: '插件' }))).toBe(true);
+    expect(scrollRegion.contains(screen.getByRole('button', { name: '技巧' }))).toBe(true);
+    const workbenchStickyHeader = scrollRegion.querySelector(
+      '[data-slot="workbench-section-sticky-header"]',
+    ) as HTMLElement;
+    expect(workbenchStickyHeader).toBeTruthy();
+    expect(workbenchStickyHeader.className).toContain('sticky');
+    expect(workbenchStickyHeader.className).toContain('top-0');
+    expect(workbenchStickyHeader.className).toContain('bg-[var(--seed-shell-bg)]');
+    expect(workbenchStickyHeader.contains(screen.getByText('工作台'))).toBe(true);
+    expect(workbenchStickyHeader.contains(screen.getByRole('button', { name: '新工作台' }))).toBe(true);
+
+    // Expanding inline search keeps the search input inside the sticky 工作台 header
+    fireEvent.click(screen.getByRole('button', { name: '搜索工作台应用' }));
+    expect(workbenchStickyHeader.contains(screen.getByPlaceholderText('搜索工作台应用'))).toBe(true);
+
+    // Divider stays hidden at scrollTop === 0, fades in on scroll, and hides again at top
+    expect(pinned.getAttribute('data-scrolled')).toBe('false');
+    expect(divider.className).toContain('opacity-0');
+
+    Object.defineProperty(scrollRegion, 'scrollTop', { value: 32, configurable: true });
+    fireEvent.scroll(scrollRegion);
+    expect(pinned.getAttribute('data-scrolled')).toBe('true');
+    expect(divider.className).toContain('opacity-100');
+
+    Object.defineProperty(scrollRegion, 'scrollTop', { value: 0, configurable: true });
+    fireEvent.scroll(scrollRegion);
+    expect(pinned.getAttribute('data-scrolled')).toBe('false');
+    expect(divider.className).toContain('opacity-0');
+  });
 });
