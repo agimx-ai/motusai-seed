@@ -191,6 +191,8 @@ import {
   setupAntigravityWorkbenchIntegration,
   setupCodexWorkbenchIntegration,
   setupWorkbuddyWorkbenchIntegration,
+  syncInstalledExternalWorkbenchAgents,
+  type ExternalAgentId,
 } from './workbench/external-agent-setup';
 import type { WorkbenchPublishedBundle, WorkbenchSnapshot, WorkbenchRuntimeOperation } from '../shared/workbench';
 import {
@@ -422,6 +424,7 @@ export class SeedRuntime {
   private entitlementsRefreshSequence = 0;
   private entitlementsLoadedScopeKey: string | null = null;
   private startupCloudStateInFlight: Promise<void> | null = null;
+  private externalWorkbenchSyncInFlight: Promise<void> | null = null;
   private legacyOrgMigrationsInFlight = new Map<string, Promise<{ migrated: boolean }>>();
   private legacyWorkbenchMigrationInFlight: Promise<{ migrated: boolean }> | null = null;
   private installedPlugins: SeedInstalledPlugin[] = [];
@@ -2153,6 +2156,9 @@ export class SeedRuntime {
         .then((snapshot) => this.cacheWorkbenchAppNames(snapshot))
         .catch(() => undefined);
     }
+    if (this.store.workbenchMcpEnabled()) {
+      void this.syncExternalWorkbenchAgents('startup');
+    }
   }
 
   private async refreshStartupCloudState(
@@ -2995,10 +3001,66 @@ export class SeedRuntime {
     return this.store.agentApprovalMode();
   }
 
+  private syncExternalWorkbenchAgents(trigger: 'startup' | 'enabled'): Promise<void> {
+    if (this.stopping || !this.store.workbenchMcpEnabled()) return Promise.resolve();
+    if (this.externalWorkbenchSyncInFlight) return this.externalWorkbenchSyncInFlight;
+    const labels: Record<ExternalAgentId, string> = {
+      codex: 'Codex',
+      antigravity: 'Antigravity',
+      workbuddy: 'WorkBuddy',
+    };
+    const task = (async () => {
+      try {
+        const result = await syncInstalledExternalWorkbenchAgents({
+          enabled: this.store.workbenchMcpEnabled(),
+        });
+        if (result.synced.length > 0 && !this.stopping) {
+          const names = result.synced.map((agent) => labels[agent]).join('、');
+          await this.store.auditSystem(
+            'workbench.external_agents_auto_sync',
+            'allowed',
+            `已自动配置或更新本机编程工具（${names}）的工作台 MCP 与开发规范 Skill。`,
+          );
+        }
+        if (result.errors.length > 0 && !this.stopping) {
+          this.diagnostics.record({
+            level: 'warn',
+            source: 'main',
+            event: 'workbench.external_agents_auto_sync.partial_error',
+            message: result.errors.map((entry) => `${labels[entry.agent]}: ${entry.message}`).join('; '),
+            details: {
+              trigger,
+              failed_agents: result.errors.map((entry) => entry.agent).join(','),
+              failed_count: result.errors.length,
+            },
+          });
+        }
+      } catch (error) {
+        if (!this.stopping) {
+          this.diagnostics.record({
+            level: 'warn',
+            source: 'main',
+            event: 'workbench.external_agents_auto_sync.failed',
+            details: { trigger },
+            ...errorDetails(error),
+          });
+        }
+      }
+    })().finally(() => {
+      if (this.externalWorkbenchSyncInFlight === task) {
+        this.externalWorkbenchSyncInFlight = null;
+      }
+    });
+    this.externalWorkbenchSyncInFlight = task;
+    return task;
+  }
+
   async setWorkbenchMcpEnabled(enabled: boolean) {
     await this.store.setWorkbenchMcpEnabled(enabled);
     this.connector.send({ type: 'workbench.mcp.configure', enabled });
-    if (!enabled) {
+    if (enabled) {
+      await this.syncExternalWorkbenchAgents('enabled');
+    } else {
       await this.workbenchRuntime.call({ type: 'dev.close_workspace' }).catch(() => undefined);
     }
     await this.store.auditSystem(

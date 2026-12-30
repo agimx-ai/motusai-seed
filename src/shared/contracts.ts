@@ -1421,6 +1421,7 @@ export type SeedApi = {
 export type ExternalWorkbenchAgentStatus = {
   enabled: boolean;
   mcpUrl: string;
+  codexDetected?: boolean;
   codexConfigured: boolean;
   skillInstalled: boolean;
   skillVersion: string | null;
@@ -1428,12 +1429,14 @@ export type ExternalWorkbenchAgentStatus = {
   skillUpdateAvailable: boolean;
   codexConfigPath: string;
   skillInstallPaths: string[];
+  antigravityDetected?: boolean;
   antigravityConfigured: boolean;
   antigravitySkillInstalled: boolean;
   antigravitySkillVersion: string | null;
   antigravitySkillUpdateAvailable: boolean;
   antigravityConfigPath: string;
   antigravitySkillInstallPaths: string[];
+  workbuddyDetected?: boolean;
   workbuddyConfigured: boolean;
   workbuddySkillInstalled: boolean;
   workbuddySkillVersion: string | null;

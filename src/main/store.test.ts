@@ -1108,4 +1108,24 @@ describe('SeedStore SQLite persistence', () => {
       await reopened.close();
     }
   });
+
+  it('defaults workbenchMcpEnabled to true and persists explicit disable across restart', async () => {
+    const directory = await temporaryDirectory();
+    const store = new SeedStore(directory, 'MotusAI Seed');
+    await store.load();
+    expect(store.workbenchMcpEnabled()).toBe(true);
+    await store.setWorkbenchMcpEnabled(false);
+    expect(store.workbenchMcpEnabled()).toBe(false);
+    await store.close();
+
+    const reopened = new SeedStore(directory, 'MotusAI Seed');
+    await reopened.load();
+    try {
+      expect(reopened.workbenchMcpEnabled()).toBe(false);
+      await reopened.setWorkbenchMcpEnabled(true);
+      expect(reopened.workbenchMcpEnabled()).toBe(true);
+    } finally {
+      await reopened.close();
+    }
+  });
 });

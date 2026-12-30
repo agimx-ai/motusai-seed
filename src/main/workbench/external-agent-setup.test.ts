@@ -6,6 +6,7 @@ import {
   CODEX_MCP_SERVER_KEY,
   WORKBENCH_SKILL_NAME,
   WORKBENCH_SKILL_VERSION,
+  detectInstalledExternalAgents,
   getExternalAgentIntegrationStatus,
   isAntigravityConfigConfigured,
   isCodexConfigConfigured,
@@ -17,6 +18,7 @@ import {
   setupAntigravityWorkbenchIntegration,
   setupCodexWorkbenchIntegration,
   setupWorkbuddyWorkbenchIntegration,
+  syncInstalledExternalWorkbenchAgents,
 } from './external-agent-setup';
 
 const REPO_SKILL_DIR = path.resolve(
@@ -369,5 +371,148 @@ describe('external-agent-setup', () => {
     });
     expect(staleStatus.workbuddySkillInstalled).toBe(true);
     expect(staleStatus.workbuddySkillUpdateAvailable).toBe(true);
+  });
+
+  it('detects installed tools across macOS and Windows without false positives on bare ~/.gemini', async () => {
+    const homeDir = await makeHomeDir();
+    const appDir = await makeHomeDir();
+    const binDir = await makeHomeDir();
+
+    // Empty environment detects nothing
+    expect(
+      detectInstalledExternalAgents({
+        homeDir,
+        platform: 'darwin',
+        env: { PATH: binDir },
+        appRoots: [appDir],
+      }),
+    ).toEqual({ codex: false, antigravity: false, workbuddy: false });
+
+    // Bare ~/.gemini (e.g. Gemini CLI only) must NOT trigger Antigravity detection
+    await fs.mkdir(path.join(homeDir, '.gemini'), { recursive: true });
+    expect(
+      detectInstalledExternalAgents({
+        homeDir,
+        platform: 'darwin',
+        env: { PATH: binDir },
+        appRoots: [appDir],
+      }).antigravity,
+    ).toBe(false);
+
+    // macOS .app bundle + PATH CLI detection
+    await fs.mkdir(path.join(appDir, 'Antigravity.app'), { recursive: true });
+    await fs.writeFile(path.join(binDir, 'codex'), '#!/bin/sh\n', 'utf8');
+    expect(
+      detectInstalledExternalAgents({
+        homeDir,
+        platform: 'darwin',
+        env: { PATH: binDir },
+        appRoots: [appDir],
+      }),
+    ).toEqual({ codex: true, antigravity: true, workbuddy: false });
+
+    // Windows install folder + .cmd CLI detection
+    const winHome = await makeHomeDir();
+    const winLocalAppData = await makeHomeDir();
+    const winBin = await makeHomeDir();
+    await fs.mkdir(path.join(winLocalAppData, 'Programs', 'WorkBuddy'), { recursive: true });
+    await fs.writeFile(path.join(winBin, 'agy.cmd'), '@echo off\n', 'utf8');
+    expect(
+      detectInstalledExternalAgents({
+        homeDir: winHome,
+        platform: 'win32',
+        env: { PATH: winBin, LOCALAPPDATA: winLocalAppData },
+      }),
+    ).toEqual({ codex: false, antigravity: true, workbuddy: true });
+  });
+
+  it('auto-syncs only installed tools when enabled, auto-updates changed skill contents, skips disabled mode, and isolates broken JSON', async () => {
+    const homeDir = await makeHomeDir();
+    const appDir = await makeHomeDir();
+    const emptyBin = await makeHomeDir();
+    const detectionEnv = { PATH: emptyBin };
+
+    // Simulate Codex (~/.codex) and Antigravity (Antigravity.app) installed; WorkBuddy NOT installed
+    await fs.mkdir(path.join(homeDir, '.codex'), { recursive: true });
+    await fs.mkdir(path.join(appDir, 'Antigravity.app'), { recursive: true });
+
+    // When disabled, touches nothing
+    const disabledRes = await syncInstalledExternalWorkbenchAgents({
+      enabled: false,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+      platform: 'darwin',
+      env: detectionEnv,
+      appRoots: [appDir],
+    });
+    expect(disabledRes.synced).toEqual([]);
+    expect(disabledRes.errors).toEqual([]);
+    expect(disabledRes.status.codexConfigured).toBe(false);
+    expect(disabledRes.status.antigravityConfigured).toBe(false);
+
+    // When enabled, configures Codex & Antigravity and leaves WorkBuddy directory untouched
+    const firstSync = await syncInstalledExternalWorkbenchAgents({
+      enabled: true,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+      platform: 'darwin',
+      env: detectionEnv,
+      appRoots: [appDir],
+    });
+    expect(firstSync.synced).toEqual(['codex', 'antigravity']);
+    expect(firstSync.errors).toEqual([]);
+    expect(firstSync.status.codexConfigured).toBe(true);
+    expect(firstSync.status.skillInstalled).toBe(true);
+    expect(firstSync.status.skillUpdateAvailable).toBe(false);
+    expect(firstSync.status.antigravityConfigured).toBe(true);
+    expect(firstSync.status.antigravitySkillInstalled).toBe(true);
+    expect(firstSync.status.antigravitySkillUpdateAvailable).toBe(false);
+    expect(firstSync.status.workbuddyConfigured).toBe(false);
+    await expect(fs.access(path.join(homeDir, '.workbuddy'))).rejects.toThrow();
+
+    // Second run is a pure no-op when everything is already up to date
+    const secondSync = await syncInstalledExternalWorkbenchAgents({
+      enabled: true,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+      platform: 'darwin',
+      env: detectionEnv,
+      appRoots: [appDir],
+    });
+    expect(secondSync.synced).toEqual([]);
+    expect(secondSync.errors).toEqual([]);
+
+    // Content change inside references/ (even without version bump) triggers automatic skill update
+    const refPath = path.join(homeDir, '.agents', 'skills', WORKBENCH_SKILL_NAME, 'references', 'sdk-api.md');
+    await fs.writeFile(refPath, '# stale reference content\n', 'utf8');
+    const updatedSync = await syncInstalledExternalWorkbenchAgents({
+      enabled: true,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+      platform: 'darwin',
+      env: detectionEnv,
+      appRoots: [appDir],
+    });
+    expect(updatedSync.synced).toContain('codex');
+    expect(updatedSync.status.skillUpdateAvailable).toBe(false);
+    expect(updatedSync.status.antigravitySkillUpdateAvailable).toBe(false);
+    expect(await fs.readFile(refPath, 'utf8')).toContain('useItems');
+
+    // Malformed WorkBuddy mcp.json is isolated and does not block Codex/Antigravity
+    await fs.mkdir(path.join(homeDir, '.workbuddy'), { recursive: true });
+    await fs.writeFile(path.join(homeDir, '.workbuddy', 'mcp.json'), '{invalid-json', 'utf8');
+    await fs.rm(path.join(homeDir, '.codex', 'config.toml'));
+    const partialRes = await syncInstalledExternalWorkbenchAgents({
+      enabled: true,
+      homeDir,
+      bundledSkillDir: REPO_SKILL_DIR,
+      platform: 'darwin',
+      env: detectionEnv,
+      appRoots: [appDir],
+    });
+    expect(partialRes.synced).toEqual(['codex']);
+    expect(partialRes.errors).toHaveLength(1);
+    expect(partialRes.errors[0]?.agent).toBe('workbuddy');
+    expect(partialRes.status.codexConfigured).toBe(true);
   });
 });

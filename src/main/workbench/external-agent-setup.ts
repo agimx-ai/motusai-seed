@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ExternalWorkbenchAgentStatus } from '../../shared/contracts';
@@ -8,6 +9,24 @@ import { seedLocalWorkbenchMcpUrl } from '../../shared/local-api';
 export const WORKBENCH_SKILL_NAME = 'seed-workbench-dev';
 export const WORKBENCH_SKILL_VERSION = '1.3.0';
 export const CODEX_MCP_SERVER_KEY = 'motusai_seed_workbench';
+
+export type ExternalAgentId = 'codex' | 'antigravity' | 'workbuddy';
+
+export type ExternalAgentDetection = Record<ExternalAgentId, boolean>;
+
+export type ExternalAgentDetectionOptions = {
+  homeDir?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  /** Optional override for OS application install roots (defaults to OS standard locations; pass `[]` in isolated tests). */
+  appRoots?: string[];
+};
+
+export type ExternalAgentSyncResult = {
+  status: ExternalWorkbenchAgentStatus;
+  synced: ExternalAgentId[];
+  errors: Array<{ agent: ExternalAgentId; message: string }>;
+};
 
 /**
  * Resolves the bundled `seed-workbench-dev` skill directory across dev, built electron,
@@ -256,6 +275,113 @@ export function mergeWorkbuddyMcpConfig(existingJson: string, mcpUrl = seedLocal
   return `${JSON.stringify(root, null, 2)}\n`;
 }
 
+async function computeDirectoryDigest(rootDir: string): Promise<string | null> {
+  if (!fs.existsSync(rootDir)) return null;
+  const hash = createHash('sha256');
+  const walk = async (currentDir: string, relPrefix: string): Promise<void> => {
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === '.DS_Store') continue;
+      const fullPath = join(currentDir, entry.name);
+      const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(fullPath, relPath);
+      } else if (entry.isFile()) {
+        hash.update(`file:${relPath}\0`);
+        hash.update(await readFile(fullPath));
+        hash.update('\0');
+      }
+    }
+  };
+  try {
+    await walk(rootDir, '');
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function hasCommandInPath(
+  commands: readonly string[],
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const rawPath = env.PATH ?? env.Path ?? '';
+  if (!rawPath) return false;
+  const delimiter = platform === 'win32' ? ';' : ':';
+  const extensions = platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : [''];
+  const dirs = rawPath
+    .split(delimiter)
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
+  for (const dir of dirs) {
+    for (const cmd of commands) {
+      for (const ext of extensions) {
+        if (fs.existsSync(join(dir, `${cmd}${ext}`))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function anyPathExists(paths: readonly string[]): boolean {
+  return paths.some((candidate) => Boolean(candidate) && fs.existsSync(candidate));
+}
+
+/**
+ * Detects whether Codex, Antigravity, or WorkBuddy are installed on this machine
+ * using fast local directory, app-bundle, and PATH checks (never spawns subprocesses).
+ */
+export function detectInstalledExternalAgents(
+  options: ExternalAgentDetectionOptions = {},
+): ExternalAgentDetection {
+  const homeDir = options.homeDir || os.homedir();
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const defaultAppRoots =
+    platform === 'darwin'
+      ? ['/Applications', join(homeDir, 'Applications')]
+      : platform === 'win32'
+        ? [
+            ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, 'Programs'), env.LOCALAPPDATA] : []),
+            ...(env.ProgramFiles ? [env.ProgramFiles] : []),
+            ...(env.APPDATA ? [env.APPDATA] : []),
+          ]
+        : [];
+  const appRoots = options.appRoots ?? defaultAppRoots;
+
+  const appBundlePaths = (appName: string) =>
+    platform === 'darwin'
+      ? appRoots.map((root) => join(root, `${appName}.app`))
+      : platform === 'win32'
+        ? appRoots.map((root) => join(root, appName))
+        : [];
+
+  const codexDetected =
+    anyPathExists([join(homeDir, '.codex'), ...appBundlePaths('Codex')]) ||
+    hasCommandInPath(['codex'], platform, env);
+
+  const antigravityDetected =
+    anyPathExists([
+      join(homeDir, '.gemini', 'antigravity'),
+      join(homeDir, '.gemini', 'config', 'mcp_config.json'),
+      ...appBundlePaths('Antigravity'),
+    ]) || hasCommandInPath(['antigravity', 'agy'], platform, env);
+
+  const workbuddyDetected =
+    anyPathExists([join(homeDir, '.workbuddy'), ...appBundlePaths('WorkBuddy')]) ||
+    hasCommandInPath(['workbuddy'], platform, env);
+
+  return {
+    codex: codexDetected,
+    antigravity: antigravityDetected,
+    workbuddy: workbuddyDetected,
+  };
+}
+
 async function installSkillToPaths(bundledDir: string, installPaths: string[]): Promise<void> {
   if (!fs.existsSync(join(bundledDir, 'SKILL.md'))) {
     throw new Error(`未找到内置工作台开发 Skill 源文件：${bundledDir}`);
@@ -272,6 +398,9 @@ export async function getExternalAgentIntegrationStatus(options: {
   homeDir?: string;
   bundledSkillDir?: string;
   mcpUrl?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  appRoots?: string[];
 }): Promise<ExternalWorkbenchAgentStatus> {
   const homeDir = options.homeDir || os.homedir();
   const mcpUrl = options.mcpUrl || seedLocalWorkbenchMcpUrl;
@@ -282,38 +411,67 @@ export async function getExternalAgentIntegrationStatus(options: {
   const antigravityInstallPaths = antigravitySkillTargetPaths(homeDir);
   const workbuddyInstallPaths = workbuddySkillTargetPaths(homeDir);
   const bundledDir = resolveBundledWorkbenchSkillDir(options.bundledSkillDir);
+  const detected = detectInstalledExternalAgents({
+    homeDir,
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.appRoots ? { appRoots: options.appRoots } : {}),
+  });
 
-  const [codexToml, antigravityJson, workbuddyJson, workbuddySkillMd, bundledSkillMd, ...installedSkillMds] =
-    await Promise.all([
-      readFile(codexConfigPath, 'utf8').catch(() => ''),
-      readFile(antigravityConfigPath, 'utf8').catch(() => ''),
-      readFile(workbuddyConfigPath, 'utf8').catch(() => ''),
-      readFile(join(workbuddyInstallPaths[0]!, 'SKILL.md'), 'utf8').catch(() => ''),
-      readFile(join(bundledDir, 'SKILL.md'), 'utf8').catch(() => ''),
-      ...installPaths.map((dir) => readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => '')),
-    ]);
+  const [
+    codexToml,
+    antigravityJson,
+    workbuddyJson,
+    workbuddySkillMd,
+    bundledSkillMd,
+    bundledDigest,
+    workbuddySkillDigest,
+    ...installedSkillMeta
+  ] = await Promise.all([
+    readFile(codexConfigPath, 'utf8').catch(() => ''),
+    readFile(antigravityConfigPath, 'utf8').catch(() => ''),
+    readFile(workbuddyConfigPath, 'utf8').catch(() => ''),
+    readFile(join(workbuddyInstallPaths[0]!, 'SKILL.md'), 'utf8').catch(() => ''),
+    readFile(join(bundledDir, 'SKILL.md'), 'utf8').catch(() => ''),
+    computeDirectoryDigest(bundledDir),
+    computeDirectoryDigest(workbuddyInstallPaths[0]!),
+    ...installPaths.map(async (dir) => ({
+      md: await readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => ''),
+      digest: await computeDirectoryDigest(dir),
+    })),
+  ]);
 
   const bundledSkillVersion = parseSkillVersion(bundledSkillMd) || WORKBENCH_SKILL_VERSION;
-  const installedVersions = installedSkillMds.map((md) => parseSkillVersion(md));
-  const skillInstalled = installedSkillMds.every((md) => Boolean(md.trim()));
+  const installedVersions = installedSkillMeta.map((entry) => parseSkillVersion(entry.md));
+  const skillInstalled = installedSkillMeta.every((entry) => Boolean(entry.md.trim()));
   const skillVersion = skillInstalled ? installedVersions[0] ?? null : null;
   const skillUpdateAvailable =
-    skillInstalled && installedVersions.some((ver) => ver !== bundledSkillVersion);
+    skillInstalled &&
+    installedSkillMeta.some(
+      (entry, index) =>
+        installedVersions[index] !== bundledSkillVersion ||
+        (Boolean(bundledDigest) && entry.digest !== bundledDigest),
+    );
 
-  const sharedAgentsSkillMd = installedSkillMds[0] ?? '';
-  const antigravitySkillInstalled = Boolean(sharedAgentsSkillMd.trim());
+  const sharedEntry = installedSkillMeta[0];
+  const antigravitySkillInstalled = Boolean(sharedEntry?.md.trim());
   const antigravitySkillVersion = antigravitySkillInstalled ? installedVersions[0] ?? null : null;
   const antigravitySkillUpdateAvailable =
-    antigravitySkillInstalled && antigravitySkillVersion !== bundledSkillVersion;
+    antigravitySkillInstalled &&
+    (antigravitySkillVersion !== bundledSkillVersion ||
+      (Boolean(bundledDigest) && sharedEntry?.digest !== bundledDigest));
 
   const workbuddySkillInstalled = Boolean(workbuddySkillMd.trim());
   const workbuddySkillVersion = workbuddySkillInstalled ? parseSkillVersion(workbuddySkillMd) : null;
   const workbuddySkillUpdateAvailable =
-    workbuddySkillInstalled && workbuddySkillVersion !== bundledSkillVersion;
+    workbuddySkillInstalled &&
+    (workbuddySkillVersion !== bundledSkillVersion ||
+      (Boolean(bundledDigest) && workbuddySkillDigest !== bundledDigest));
 
   return {
     enabled: options.enabled,
     mcpUrl,
+    codexDetected: detected.codex,
     codexConfigured: isCodexConfigConfigured(codexToml, mcpUrl),
     skillInstalled,
     skillVersion,
@@ -321,12 +479,14 @@ export async function getExternalAgentIntegrationStatus(options: {
     skillUpdateAvailable,
     codexConfigPath,
     skillInstallPaths: installPaths,
+    antigravityDetected: detected.antigravity,
     antigravityConfigured: isAntigravityConfigConfigured(antigravityJson, mcpUrl),
     antigravitySkillInstalled,
     antigravitySkillVersion,
     antigravitySkillUpdateAvailable,
     antigravityConfigPath,
     antigravitySkillInstallPaths: antigravityInstallPaths,
+    workbuddyDetected: detected.workbuddy,
     workbuddyConfigured: isWorkbuddyConfigConfigured(workbuddyJson, mcpUrl),
     workbuddySkillInstalled,
     workbuddySkillVersion,
@@ -445,4 +605,97 @@ export async function setupWorkbuddyWorkbenchIntegration(options?: {
     bundledSkillDir: bundledDir,
     mcpUrl,
   });
+}
+
+/**
+ * Automatically discovers installed external coding tools (Codex, Antigravity, WorkBuddy)
+ * and idempotently configures their MCP entry + updates the bundled `seed-workbench-dev` skill
+ * when workbench MCP integration is enabled.
+ *
+ * Uninstalled tools are left untouched (no empty directories created), and a malformed config
+ * in one tool is isolated so it never blocks the remaining tools or Seed startup.
+ */
+export async function syncInstalledExternalWorkbenchAgents(options: {
+  enabled: boolean;
+  homeDir?: string;
+  bundledSkillDir?: string;
+  mcpUrl?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  appRoots?: string[];
+}): Promise<ExternalAgentSyncResult> {
+  const statusOptions = {
+    enabled: options.enabled,
+    ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+    ...(options.bundledSkillDir ? { bundledSkillDir: options.bundledSkillDir } : {}),
+    ...(options.mcpUrl ? { mcpUrl: options.mcpUrl } : {}),
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.appRoots ? { appRoots: options.appRoots } : {}),
+  };
+  const initialStatus = await getExternalAgentIntegrationStatus(statusOptions);
+  if (!options.enabled) {
+    return { status: initialStatus, synced: [], errors: [] };
+  }
+
+  const setupOptions = {
+    ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+    ...(options.bundledSkillDir ? { bundledSkillDir: options.bundledSkillDir } : {}),
+    ...(options.mcpUrl ? { mcpUrl: options.mcpUrl } : {}),
+  };
+
+  const synced: ExternalAgentId[] = [];
+  const errors: Array<{ agent: ExternalAgentId; message: string }> = [];
+
+  if (
+    initialStatus.codexDetected &&
+    (!initialStatus.codexConfigured || !initialStatus.skillInstalled || initialStatus.skillUpdateAvailable)
+  ) {
+    try {
+      await setupCodexWorkbenchIntegration(setupOptions);
+      synced.push('codex');
+    } catch (error) {
+      errors.push({
+        agent: 'codex',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (
+    initialStatus.antigravityDetected &&
+    (!initialStatus.antigravityConfigured ||
+      !initialStatus.antigravitySkillInstalled ||
+      initialStatus.antigravitySkillUpdateAvailable)
+  ) {
+    try {
+      await setupAntigravityWorkbenchIntegration(setupOptions);
+      synced.push('antigravity');
+    } catch (error) {
+      errors.push({
+        agent: 'antigravity',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (
+    initialStatus.workbuddyDetected &&
+    (!initialStatus.workbuddyConfigured ||
+      !initialStatus.workbuddySkillInstalled ||
+      initialStatus.workbuddySkillUpdateAvailable)
+  ) {
+    try {
+      await setupWorkbuddyWorkbenchIntegration(setupOptions);
+      synced.push('workbuddy');
+    } catch (error) {
+      errors.push({
+        agent: 'workbuddy',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  const finalStatus = synced.length > 0 ? await getExternalAgentIntegrationStatus(statusOptions) : initialStatus;
+  return { status: finalStatus, synced, errors };
 }
