@@ -1899,7 +1899,7 @@ export function WorkbenchCloudModal({
 
   const templateLibraryCardNode =
     activeApp && isOwner ? (
-      <>
+      <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5 text-[11px] text-muted-foreground">
           <span>{t('workbench.templates.sectionHeader', '模板库')}</span>
           {anyTemplateHasUpdate && (
@@ -1953,7 +1953,7 @@ export function WorkbenchCloudModal({
             })()}
           </button>
         </LiquidGlassSection>
-      </>
+      </div>
     ) : null;
 
   return (
@@ -2274,29 +2274,36 @@ export function WorkbenchCloudModal({
                 )}
               </div>
             ) : !isPublishedCloudWorkbench(activeApp.cloud) ? (
-              /* Unpublished State — Direct Floating Layout on Liquid Glass */
-              <div className="space-y-3 px-0.5 py-0.5">
-                <div className="flex items-start gap-2.5">
-                  <Globe size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] font-semibold text-foreground">{activeApp.name}</div>
-                    <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                      {t(
-                        'workbench.cloud.unpublishedDesc',
-                        '发布到企业云端后，即可分享给同事使用或复制，并支持多人实时协作数据',
-                      )}
-                    </p>
+              /* Unpublished State — Compact Setting Card Matching Published State */
+              <div className="space-y-2.5">
+                <LiquidGlassSection padded={false} className="px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 text-[12px] leading-4 font-medium text-foreground">
+                        <Cloud size={14} className="shrink-0 text-muted-foreground" />
+                        <span className="truncate">{t('workbench.cloud.publishToCloud', '发布到企业云端')}</span>
+                      </div>
+                      <p className="m-0 pl-[22px] text-[11px] leading-4 text-muted-foreground">
+                        {t('workbench.cloud.unpublishedDesc', '分享给同事使用、复制或多人实时协作')}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={publishing}
+                      aria-label={t('workbench.cloud.publishToCloud', '发布到企业云端')}
+                      onClick={() => void handlePublishOrPush()}
+                      className="h-7 shrink-0 px-3"
+                    >
+                      {publishing ? <Loader2 size={12} className="animate-spin" /> : null}
+                      <span>
+                        {publishing
+                          ? t('workbench.cloud.publishing', '发布中…')
+                          : t('workbench.cloud.publish', '发布')}
+                      </span>
+                    </Button>
                   </div>
-                </div>
-                <Button
-                  size="default"
-                  disabled={publishing}
-                  onClick={() => void handlePublishOrPush()}
-                  className="w-full"
-                >
-                  {publishing ? <Loader2 size={14} className="animate-spin" /> : <CloudUpload size={14} />}
-                  <span>{t('workbench.cloud.publishToCloud', '发布到企业云端')}</span>
-                </Button>
+                </LiquidGlassSection>
                 {templateLibraryCardNode}
               </div>
             ) : cloudMissing ? (

@@ -1304,7 +1304,7 @@
       "sharedPreviewTitleBy": "Using {{owner}}’s shared workbench",
       "sharedPreviewDesc": "Data stays synced in real time. To customize the interface for yourself, make a copy you own — deleting the original won’t affect yours",
       "copyAsMine": "Copy as my workbench",
-      "unpublishedDesc": "Publish to enterprise cloud to share with teammates or let them make copies with live collaborative data",
+      "unpublishedDesc": "Share with teammates for viewing, copying, or live collaboration",
       "publishToCloud": "Publish to enterprise cloud",
       "missingRemoteTitle": "Cloud workbench no longer exists",
       "missingRemoteDesc": "The remote record may have been deleted, or you signed into a different account or node. Your local workbench code and data are intact—re-publish or unlink the old connection.",
