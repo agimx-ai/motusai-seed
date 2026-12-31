@@ -2036,11 +2036,11 @@ npx seed-workbench pack my-app ./dist/my-app.seedapp
 2. 初始化后会自动生成工作区根文档 `AGENTS.md` 与 `_runtime/` 目录（包含 `workbench-react.d.ts`、`workbench-sdk.d.ts`、`workbench-ui.d.ts`、`ui-catalog.md`、`data-catalog.md`）。**请先完整阅读 `AGENTS.md` 和 `_runtime/` 契约再修改代码**。
 3. **沙箱导入约束**：
    - 前端微应用代码（`apps/<appId>/*.tsx`、`components/*.tsx`）运行在受控浏览器沙箱中，应从预置模块导入：
-     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useVoiceInput`、`useAudioTranscription`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`quoteToCopilot`、`clearCopilotQuotes`、`openWorkbenchCopilot`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
-     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`MemberPicker`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview`、`CopilotQuoteButton` 等）
+     - 统一数据与运行能力：`@workbench/sdk`（`useItems`、`useItemMutation`、`useFunction`、`useFileUpload`、`useAsset`、`previewAsset`、`useCurrentUser`、`getCurrentUser`、`useOrgDirectory`、`getOrgDirectory`、`useModels`、`listModels`、`useWorkbenchAI`、`useVoiceInput`、`useAudioTranscription`、`useBrowserPlaybook`、`useSeedCapability`、`useLocalPref`、`edge`、`useWorkbenchCopilot`、`useWorkbenchContext`、`useWorkbenchAction`、`quoteToCopilot`、`clearCopilotQuotes`、`openWorkbenchCopilot`、`navigateApp`、`openAssistant`、`useWorkbenchBadge`、`setWorkbenchBadge`、`clearWorkbenchBadge`、`toast`、`getLocale`、`onLocaleChange`、`useLocale`）
+     - 界面组件与图表：`@workbench/ui`（`WorkbenchPage`、`PageHeader`、`Button`、`Input`、`Select`、`Checkbox`、`Combobox`、`ModelPicker`、`MemberPicker`、`DatePicker`、`DataTable`、`Pagination`、`Dialog`、`AlertDialog`、`BarChart`、`LineChart`、`PieChart`、`StatusBadge`、`AssetPreview`、`CopilotQuoteButton` 等）
      - 其他预置库：`react`、`react-dom`、`lucide-react`、`zod`、`i18next`、`react-i18next`
      - **禁止**在前端使用已废弃的旧钩子（`useTableQuery`、`useTableMutation`、`useDatasetQuery`、`useCloudCollection`、`useKvState`），也禁止直接 `import` `functions/` 下文件、导入 `@motus-ai/seed-sdk`、`node:*` 或 Node 原生包。
-   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、侧边栏角标推送（`ctx.badge`）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
+   - **服务端云函数（按需存在）**：`apps/<appId>/functions/<slug>/`（含 `index.ts`、子模块与可选 `function.json`）使用 `defineEdgeExtension`（导入自 `@motus-ai/edge-function-sdk`，在 Edge Worker+VM 隔离沙箱内执行 `endpoints` / `hooks` / `schedules`）；会被 `verifyWorkbenchApp` 统一做 TypeScript 严格检查，但**排除出**浏览器前端 Bundle 与 Tailwind CSS 扫描，前端统一通过 `useFunction(functionKey, action?)` 或 `edge.functions.invoke(...)` 调用。平台默认授予弹性算力（`300s` 超时 / `512 MB` 堆内存 / `10,000` 次数据调用）与默认开放的企业通知（`ctx.notify`）、组织通讯录（`ctx.directory`）、侧边栏角标推送（`ctx.badge`）；在 Edge 管理台为云函数开启「允许调用组织 AI（`ctx.ai`）」权限后，还可直接调用 `ctx.ai.embed` / `ctx.ai.rerank` / `ctx.ai.generateText` / `ctx.ai.generateObject`（无需配置模型 API Key 或出网白名单，按调用人统一记入组织 AI 用量）；外部 HTTP 请求（`ctx.http.fetch`）统一受 Edge 管理台「云函数 → 出网白名单」企业全局域名白名单管控（支持精确域名、`host:port` 与 `*.domain.com`，自动拦截云元数据地址）。
 4. 每次改动后运行 `npx seed-workbench verify <appId>`，确认退出码为 `0` 后再运行 `npx seed-workbench pack <appId>`（`packWorkbenchApp` 支持通过 `extraFiles` 合并云端水合的 `functions/<slug>/` 云函数及 `collections/<slug>.json` 私有表结构且本地文件优先，支持通过 `overrideFiles` 在不改写磁盘的情况下覆盖归档文件例如导出时同步 `meta.json` 中的 `theme` 主题绑定，并支持通过 `prebuiltBundle` 附带绑定 `sourceTreeHash` 的 `.seedapp-bundle.json` 供离线零外网复用）。生成 `.seedapp` 后直接在 Seed 客户端「工作台 → 导入 `.seedapp`」或拖入侧边栏即可加载：`inspectSeedAppArchive` 支持透传系统代理 `fetchImpl` 并提取 `bundledCollections`，客户端导入弹窗会自动预检企业数据集可用性（`datasetStatuses`）与同组织冲突（默认另存为新副本，支持覆盖更新自有工作台，禁止覆盖他人分享的只读工作台），并在联网时自动建表/增量同步私有表结构、将硬编码的源工作台 `wb_<short8>.<slug>` 重写为可移植短名、清洗跨组织失效的 `datasetProviders`、还原 `meta.json.theme`（未安装对应主题插件时静默回退跟随客户端默认主题）以及同步 `functions/<slug>/` 到 Edge；云端发布/分享与 Fork 同样通过 `meta.json.theme` 同步主题绑定。
 
 ### 工作台侧边栏图标角标（前端 `@workbench/sdk` + 服务端 `ctx.badge`）
@@ -2512,6 +2512,107 @@ export default defineEdgeExtension({
 });
 ```
 
+### 模型列表、多模态推理与向量化/重排（`useModels` / `<ModelPicker />` / `useWorkbenchAI`）
+
+工作台微应用无需保存任何大模型 API Key 或配置外网出网白名单，即可复用当前账号（个人空间走 Seed Cloud 积分）或企业组织（企业空间走 Seed Edge 组织模型并按人民币计费，且绝不静默回退到公有云积分）统一授权的模型目录。
+
+#### 1. 模型选择器与文本 / 看图推理（`<ModelPicker />` + `generateText` / `generateObject`）
+
+```tsx
+import { useState } from 'react';
+import { useWorkbenchAI, type WorkbenchAIThinkingLevel } from '@workbench/sdk';
+import { ModelPicker } from '@workbench/ui';
+
+export function VisionExtractor({ file }: { file: File | null }) {
+  const [modelId, setModelId] = useState('');
+  const [thinking, setThinking] = useState('');
+  const { generateText, generateObject, busy } = useWorkbenchAI();
+
+  async function analyze() {
+    if (!file) return;
+    // 图片必须通过 images 数组传入（支持 File/Blob、Data URL 或 { mimeType, data }），严禁把 Base64 拼进 prompt
+    const textRes = await generateText({
+      prompt: '检查这张产品照片是否存在划痕或标签歪斜',
+      images: [file],
+      model: modelId || undefined,
+      thinking: (thinking as WorkbenchAIThinkingLevel | '') || undefined,
+    });
+    const objRes = await generateObject<{ passed: boolean; defect: string }>({
+      prompt: '按 Schema 输出外观质检结论',
+      images: [file],
+      jsonSchema: {
+        type: 'object',
+        required: ['passed', 'defect'],
+        properties: { passed: { type: 'boolean' }, defect: { type: 'string' } },
+      },
+      model: modelId || undefined,
+    });
+    return { text: textRes.text, structured: objRes.object };
+  }
+
+  return (
+    <ModelPicker
+      requireVision
+      value={modelId}
+      thinkingValue={thinking}
+      onSelectionChange={(id, level) => {
+        setModelId(id);
+        setThinking(level);
+      }}
+    />
+  );
+}
+```
+
+#### 2. 多模态向量化、以图搜图与跨模态重排（`listRetrievalModels` / `embed` / `rerank`）
+
+`useWorkbenchAI()` 原生提供平台级向量化与重排原语，同时支持纯文本语义检索（如 `text-embedding-v4`、`BAAI/bge-m3`）与视觉/图文融合检索（如阿里云百炼 `qwen3-vl-embedding`、`qwen3-vl-rerank`）：
+
+- **`listRetrievalModels()`**：返回 `{ embedding: { enabled, configured, default_model_id, supports_multimodal, models }, rerank: { ... } }`，可用于展示可用检索模型下拉或判断当前是否具备多模态能力；
+- **`embed({ inputs, model?, dimensions?, instruct? })`**：单次支持最多 `32` 条输入；每条输入可为纯字符串，或 `{ text?, image?, fileId? }` 对象，其中 `image` 原生支持 `File` / `Blob`、`data:image/...;base64,...` Data URL 或公网 `https://` 图片地址，`fileId` 在企业 Edge 模式下直接由服务端按当前工作台权限读取托管图片（免 Base64 往返；个人模式禁止传 `fileId`）；省略 `model` 时自动根据是否含图路由到默认多模态或纯文本向量模型；
+- **`rerank({ query, documents, model?, topN?, instruct? })`**：单次支持最多 `100` 条候选文档（`query` 与 `documents[]` 均支持纯文本或 `{ text?, image?, fileId? }`），返回按 `relevance_score` 降序排列的 `{ results: Array<{ index, relevance_score }>, model_id, usage }`。
+
+```tsx
+import { useWorkbenchAI } from '@workbench/sdk';
+
+export function useVisualCatalogSearch() {
+  const { listRetrievalModels, embed, rerank, busy } = useWorkbenchAI();
+
+  async function searchByPhoto(queryPhoto: File, candidates: Array<{ id: string; desc: string; fileId: string }>) {
+    // 1. 可选：查看当前账号/组织已配置的向量化与重排模型目录
+    const catalog = await listRetrievalModels();
+    if (!catalog.embedding.enabled) {
+      throw new Error('当前空间尚未配置向量化模型');
+    }
+
+    // 2. 对待查照片做纯图向量化（省略 model 自动路由至默认多模态模型）
+    const qVec = await embed({
+      inputs: [{ image: queryPhoto }],
+      dimensions: 1024,
+    });
+
+    // 3. 对召回的 Top-K 候选做跨模态精细重排（企业 Edge 模式可直接传 fileId）
+    const ranked = await rerank({
+      query: { image: queryPhoto, text: '匹配外观与口径最接近的同款型号' },
+      documents: candidates.map((item) => ({ text: item.desc, fileId: item.fileId })),
+      topN: 5,
+    });
+
+    return {
+      queryEmbedding: qVec.embeddings[0]?.values ?? [],
+      topMatches: ranked.results.map((hit) => ({
+        ...candidates[hit.index]!,
+        score: hit.relevance_score,
+      })),
+    };
+  }
+
+  return { searchByPhoto, busy };
+}
+```
+
+> 批量建库建议：几十条以内的实时比对可在前端直接调用 `useWorkbenchAI().embed()` / `rerank()`；涉及数百上千条历史样本的后台定时索引、入库自动向量化或复杂多步检索流水线，推荐放入 Edge 云函数调用 `ctx.ai.embed` / `ctx.ai.rerank`（见下方服务端云函数示例）。
+
 ### 录音与语音转写（`useVoiceInput` / `useAudioTranscription` / `recording` 能力）
 
 Seed 已将录音转写内置为 `builtin.recording`（能力 ID：`recording`），不再依赖独立的录音转写插件。个人账号自动走 Cloud 积分，企业账号自动走 Edge 并按人民币计费。
@@ -2945,6 +3046,30 @@ export default defineEdgeExtension({
         });
         ctx.progress(100, '同步完成');
         return { synced: rows.length };
+      },
+    },
+    // 服务端组织 AI 能力（需管理员在 Edge 管理台为该函数开启「允许调用组织 AI（ctx.ai）」开关，免 API Key 与出网白名单）
+    index_and_match: {
+      executionMode: 'sync',
+      handler: async (ctx, input: { queryFileId: string; candidates: Array<{ id: string; desc: string; fileId: string }> }) => {
+        const emb = await ctx.ai.embed({
+          inputs: [{ fileId: input.queryFileId }],
+          dimensions: 1024,
+        });
+        const ranked = await ctx.ai.rerank({
+          query: { fileId: input.queryFileId },
+          documents: input.candidates.map((c) => ({ text: c.desc, fileId: c.fileId })),
+          topN: 5,
+        });
+        const summary = await ctx.ai.generateObject<{ caliber_mm: number; material: string }>({
+          prompt: `从描述中提取口径与材质：${input.candidates[ranked.results[0]?.index ?? 0]?.desc ?? ''}`,
+          jsonSchema: {
+            type: 'object',
+            required: ['caliber_mm', 'material'],
+            properties: { caliber_mm: { type: 'number' }, material: { type: 'string' } },
+          },
+        });
+        return { dims: emb.dimensions, top: ranked.results, parsed: summary.object };
       },
     },
   },

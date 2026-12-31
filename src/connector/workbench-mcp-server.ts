@@ -353,7 +353,7 @@ function buildWorkbenchMcpToolDefs(invokeWorkbench: WorkbenchMcpInvoker): McpToo
       name: 'seed_workbench_sync_function',
       title: 'Deploy Workbench Cloud Function',
       description:
-        'Compile and deploy a TypeScript Cloud Function extension bundle (`defineEdgeExtension` from `@motus-ai/edge-function-sdk`) for this workbench, and mirror deployed `.ts` files + `function.json` into `.staging/<appId>/functions/<slug>/` (automatically typechecked by `seed_workbench_verify`, ignored by browser bundle, and tracked by Git/`.seedapp`/Fork). Pass `source_files` OR write multi-file `.ts` modules under `.staging/<appId>/functions/<slug>/` and pass `source_dir` (defaults to `functions/<slug>`; `function.json` provides defaults and is excluded from `source_files`).',
+        'Compile and deploy a TypeScript Cloud Function extension bundle (`defineEdgeExtension` from `@motus-ai/edge-function-sdk`) for this workbench, and mirror deployed `.ts` files + `function.json` into `.staging/<appId>/functions/<slug>/` (automatically typechecked by `seed_workbench_verify`, ignored by browser bundle, and tracked by Git/`.seedapp`/Fork). Supports `ctx.items`, `ctx.datasets`, `ctx.excel`, `ctx.files`, `ctx.cache`, `ctx.http`, `ctx.directory`, `ctx.badge`, `ctx.notify` (recipients required via `userIds` or `touser`/`userid_list`), and `ctx.ai` (`embed`, `rerank`, `generateText`, `generateObject` via org models when Edge admin enables the function `ai` permission). Pass `source_files` OR write multi-file `.ts` modules under `.staging/<appId>/functions/<slug>/` and pass `source_dir` (defaults to `functions/<slug>`; `function.json` provides defaults and is excluded from `source_files`).',
       inputSchema: {
         type: 'object',
         required: ['appId', 'key', 'name'],
@@ -663,8 +663,10 @@ function buildWorkbenchMcpToolDefs(invokeWorkbench: WorkbenchMcpInvoker): McpToo
 
 const WORKBENCH_MCP_INSTRUCTIONS = [
   'MotusAI Seed Workbench MCP server for developing, previewing, verifying, and locally publishing Seed Workbench micro-apps.',
-  'Always treat local stagingDir and runtimeDir files (workbench-sdk.d.ts, workbench-ui.d.ts, data-catalog.md) as the source of truth for exact APIs and schemas.',
-  'For architecture guides, plugins, workbench patterns, and Seed Edge documentation, read https://motusseed.com/llms.txt (or https://motusseed.com/llms-workbench.txt and https://motusseed.com/llms-edge.txt).',
+  'Follow a strict 3-tier documentation discipline — NEVER guess undocumented APIs or improvise workarounds:',
+  '1) Treat local stagingDir and runtimeDir files (workbench-sdk.d.ts, workbench-ui.d.ts, data-catalog.md) and bundled seed-workbench-dev references as the primary source of truth.',
+  '2) When a detail, pattern, or limit is not covered locally, consult the official developer manual at https://motusseed.com/docs/workbench and https://motusseed.com/docs/edge (AI-friendly Markdown indices: https://motusseed.com/llms-workbench.txt, https://motusseed.com/llms-edge.txt, https://motusseed.com/llms.txt; append .md or send Accept: text/markdown on any doc page).',
+  '3) When a detail is not found in either local types or official docs: STOP and ask for explicit developer authorization if it involves missing platform/Edge capabilities, external API keys/allowlists, sandbox/security boundaries, or architectural trade-offs; for ordinary frontend UI/logic or when local .d.ts already defines the exact signature, you may proceed without inventing platform APIs and explicitly flag the unverified part to the developer.',
 ].join('\n');
 
 /**

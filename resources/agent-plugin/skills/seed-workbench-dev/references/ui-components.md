@@ -9,16 +9,49 @@
 - Seed 顶部标题栏已展示当前工作台名称时，页面内部不要重复堆砌超大 Hero 标题栏；直接从紧凑 KPI、筛选工具栏与主数据视图开始，首屏即呈现内容。
 - 颜色请统一使用 Tailwind 语义 OKLCH 令牌（`bg-background`、`bg-card`、`bg-muted`、`text-foreground`、`text-muted-foreground`、`border-border` 等），保证浅色与深色模式均可清晰阅读。
 
-## 二、高频组件注意事项
+## 二、高频组件与静态护栏
 
+- **严禁手写裸 `<table>` 或原生 `<select>`**（会被 `seed_workbench_verify` 静态护栏直接拦截）：列表请用 `<DataTable />`，下拉选择请用 `<Select />` 或 `<Combobox />`。
 - **`SearchInput` 与 `FilterChipGroup`**：值变更回调属性名是 `onChange`（**不是** `onValueChange`）。
-- **`DataTable` / `Pagination`**：展示企业数据集或长列表时必须接入分页，避免直接写原生 `<table>` 或一次性渲染上千行数据。
+- **`DataTable` / `Pagination`**：展示企业数据集或长列表时必须接入分页（且从 `useItems` 解构 `total` 时必须传 `include_total: true`）。`<DataTable />` 自带外框与横向滚动容器，勿再多套一层 `<Card><CardContent className="p-0">`。
 - **图表（`BarChart`、`LineChart`、`PieChart`）**：使用 `@workbench/ui` 内置图表或通过 `seed_workbench_install_packages` 安装 `echarts`；不要手搓 `<div>` 柱状图。画完后请调用 `seed_workbench_inspect_page({ mode: "visual" })` 核验图表容器宽高非零且渲染正常。
 - **弹窗与二次确认**：使用 `@workbench/ui` 的 `Dialog` / `AlertDialog`，严禁调用 `window.alert()`、`window.confirm()` 或 `window.prompt()`。
 - **工具栏对齐**：同一行工具栏内的按钮、输入框、下拉框请保持一致尺寸档位（统一 `xs` `h-7`、`sm` `h-8` 或 `default` `h-9`）。
 - **图标规范**：仅从 `lucide-react` 导入真实存在的图标名（不确定时可查阅 `<runtimeDir>/workbench-react.d.ts`）。
 
-## 三、统一附件内嵌预览（`<AssetPreview />`）
+## 三、平台同源业务复合组件
+
+- **`<ModelPicker />`（模型与思考等级选择器）**：需要让用户在工作台内选择推理模型或思考深度时直接使用，内部自动调用 `useModels()`，自带搜索、组织分组、视觉/思考徽标与亮暗适配；支持 `requireVision`、`value`、`thinkingValue`、`onSelectionChange(modelId, thinkingLevel)`，可配合 `resolvePreferredThinkingLevel`。
+- **`<MemberPicker />`（组织成员选择器）**：用于任务指派、审批人/抄送人多选及 `user_ref` 字段回显，内部自动复用 `useOrgDirectory()`，支持单选 / `multiple` 多选、`department` 子部门过滤与历史离职 ID 兜底。
+- **`<CopilotQuoteButton />`（一键引用到业务助手）**：放在表格操作列、异常卡片或详情头，点击即可把结构化业务对象（`reference={{ id, kind, label, summary, data }}`）送入宿主业务助手的统一引用托盘并聚焦输入框（自带图标、Tooltip 与 `stopPropagation`）。
+
+```tsx
+import { CopilotQuoteButton, MemberPicker, ModelPicker } from '@workbench/ui';
+
+<ModelPicker
+  requireVision
+  value={modelId}
+  thinkingValue={thinking}
+  onSelectionChange={(id, level) => {
+    setModelId(id);
+    setThinking(level);
+  }}
+/>
+
+<MemberPicker multiple department="制造中心" value={ccIds} onValueChange={setCcIds} />
+
+<CopilotQuoteButton
+  reference={{
+    id: `order:${row.order_no}`,
+    kind: '工单',
+    label: row.order_no,
+    summary: `交期 ${row.due_date} · 缺口 ${row.shortage}`,
+    data: row,
+  }}
+/>
+```
+
+## 四、统一附件内嵌预览（`<AssetPreview />`）
 
 工作台沙箱内禁止用 `<iframe src={blobUrl} />` 预览 PDF（浏览器内置 PDF 查看器会被隔离沙箱拦截白屏）。若要在页面双栏右侧或表单详情内常驻预览附件，请直接使用 `@workbench/ui` 的 `<AssetPreview />`：
 

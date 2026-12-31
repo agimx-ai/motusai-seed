@@ -7,7 +7,7 @@ import type { ExternalWorkbenchAgentStatus } from '../../shared/contracts';
 import { seedLocalWorkbenchMcpUrl } from '../../shared/local-api';
 
 export const WORKBENCH_SKILL_NAME = 'seed-workbench-dev';
-export const WORKBENCH_SKILL_VERSION = '1.3.0';
+export const WORKBENCH_SKILL_VERSION = '1.4.0';
 export const CODEX_MCP_SERVER_KEY = 'motusai_seed_workbench';
 
 export type ExternalAgentId = 'codex' | 'antigravity' | 'workbuddy';

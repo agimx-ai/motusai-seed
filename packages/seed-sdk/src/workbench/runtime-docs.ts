@@ -22,6 +22,13 @@ node_modules/
 
 export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开发规范
 
+## 文档溯源与防自行发挥红线（强制）
+
+开发工作台必须严格遵守本机契约与官方开发手册，**禁止凭记忆猜 API、私自编造参数或绕过规范自行发挥**：
+1. 先查阅 \`_runtime/workbench-sdk.d.ts\`、\`_runtime/workbench-ui.d.ts\`、\`_runtime/ui-catalog.md\` 与 \`_runtime/data-catalog.md\`；
+2. 本地说明未覆盖的细则或完整范例，优先查阅官方开发手册（支持纯 Markdown 索引或任意页面加 \`.md\`）：工作台手册 \`https://motusseed.com/docs/workbench\`（\`https://motusseed.com/llms-workbench.txt\`）、Edge 后端与云函数手册 \`https://motusseed.com/docs/edge\`（\`https://motusseed.com/llms-edge.txt\`）、全站索引 \`https://motusseed.com/llms.txt\`；
+3. 若本机契约与官网手册均未找到对应定义：**触及平台能力缺失、安全/沙箱边界、外网密钥或技术路线取舍时，必须立即停步并列出备选方案等待开发者授权**；属于纯前端常规逻辑或本机 \`.d.ts\` 已有精确签名（仅官网暂不可达/缺范例）时，可在不编造平台 API 的前提下继续实现，并在交付时显式提示开发者复核。
+
 ## 目录结构
 
 - \`_runtime/\`：平台托管契约（**严格只读**），包含 React / SDK / \`@workbench/ui\` 类型声明、UI 组件清单、已授权插件能力与企业数据集目录（\`data-catalog.md\`）。
@@ -39,7 +46,7 @@ export const WORKBENCH_AGENTS_MD = `# MotusAI Seed 个人工作台微应用开�
 1. **增量写入暂存区**：仅在全局未绑定应用且需新建微应用时可调用 \`workbench_create_app\`；在具体工作台内构建或编辑时直接向当前应用的 \`.staging/<appId>/\` 增量写入（跨应用越界操作会在工具层被拦截）。
 2. **先建表再写页面（连入 Edge 时）**：若微应用需要持久化业务数据，先调用 \`workbench_sync_collection\` 在 Edge 声明或演进托管业务表，再通过 \`useItems\` / \`useItemMutation\` 读写；**当前工作台自建的私有业务表在代码中优先使用短名**（如 \`'orders'\`、\`'team_tasks'\`），避免硬编码当前工作台的 \`wb_<short8>.\` 前缀，以保证 Fork、\`.seedapp\` 副本导入与跨组织迁移天然零串表；未连接 Edge 时工作台处于无持久化存储模式，仅能做纯前端页面看板或端侧实时工具。
 2. **分阶段渐进构建（2～3 步）**：禁止把整页逻辑堆进单个 \`App.tsx\`：
-   - **第 1 阶段（首屏骨架）**：写入 \`meta.json\`、\`schema.ts\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需紧凑 \`PageHeader\`）及第 1 个核心业务模块（如 \`components/OverviewSection.tsx\`），其余 \`components/*.tsx\` 先放语义化占位（各模块均带 \`data-section\` 与中文 \`data-section-title\`），确保首屏秒级渲染。
+   - **第 1 阶段（首屏骨架）**：写入 \`meta.json\`、轻量 \`App.tsx\`（\`WorkbenchPage\` + 按需紧凑 \`PageHeader\`）及第 1 个核心业务模块（如 \`components/OverviewSection.tsx\`），其余 \`components/*.tsx\` 先放语义化占位（各模块均带 \`data-section\` 与中文 \`data-section-title\`），确保首屏秒级渲染。
    - **第 2～3 阶段（逐块替换）**：每次替换 1～2 个 \`components/*.tsx\` 为完整交互实现，保持 \`data-section\` 与 \`data-section-title\` 不变。
    - **修改已有应用**：仅改动受影响的文件，不重写无关模块。
 3. **校验闭环**：每次定稿前必须通过 \`workbench_verify\` 再执行 \`workbench_publish\`；遇到类型或合规报错按精确行号修复。
@@ -222,6 +229,16 @@ const { generateText, busy } = useWorkbenchAI();
   onSelectionChange={(id, level) => { setModelId(id); setThinking(level); }}
 />;
 const res = await generateText({ prompt: '分析这张质检图', images: [file], model: modelId, thinking: thinking as never });
+
+// 以图搜图 / 多模态向量化与重排（免 API Key，自动按空间路由 Edge 或 Cloud）
+const { listRetrievalModels, embed, rerank } = useWorkbenchAI();
+const catalog = await listRetrievalModels();
+const vec = await embed({ inputs: [{ image: file }], dimensions: 1024 });
+const top = await rerank({
+  query: { image: file, text: '找同款型号' },
+  documents: candidates.map((c) => ({ text: c.desc, fileId: c.fileId })),
+  topN: 5,
+});
 \`\`\`
 - **端侧能力与代劳剧本采数（\`useBrowserPlaybook\` / \`useSeedCapability\`）**：
   - **首选官方 Hook \`useBrowserPlaybook(playbookId, options)\`（3 行完成 0-Token RPA 取数 + 表头映射 + Edge 落库，自动防吞错）**：只需传入随包剧本 ID（\`'workbench:<slug>'\`）或个人剧本 ID，即可自动按严格入参执行 \`browser.run_playbook\`、检查 \`res.ok\` 并向上抛错（绝不吞错伪造成功）、提取 \`res.outputs[outputKey]?.rows\`、按 \`columnMap\`/\`mapRow\` 映射字段，并可选通过 \`syncToCollection\` + \`upsertOn\` 直接写入 Edge 托管表并自动刷新 \`useItems\`（需在 \`meta.json\` \`capabilities\` 声明 \`"browser"\`）：
@@ -239,9 +256,11 @@ const syncOrders = useBrowserPlaybook('workbench:sync-erp-orders', {
 \`\`\`
   - **底层通用调用 \`useSeedCapability\`**：仅用于本机自动化/本地文件采集，调用内置 \`browser\` 能力时必须严格遵守 \`_runtime/seed-capabilities.d.ts\` 强类型契约：
     - \`list_playbooks\`：入参为空对象 \`{}\`，返回 \`{ playbooks }\`；
-    - \`run_playbook\`：入参**仅允许** \`{ playbook_id?, yaml?, params?, tab_id? }\`（严禁传未声明的额外字段如 \`trigger_source\`）；返回值表格位于 \`res.outputs[outputKey]?.rows\`（不是 \`res.rows\`），且必须检查 \`res.ok\`；
+    - \`run_playbook\`：入参**仅允许** \`{ playbook_id?, yaml?, params?, tab_id?, background?, on_login_required?, keep_tab_open?, tab_ttl_ms? }\`（严禁传未声明的额外字段如 \`trigger_source\`）；返回值表格位于 \`res.outputs[outputKey]?.rows\`（不是 \`res.rows\`），且必须检查 \`res.ok\`；
     - \`save_playbook\`：入参 \`{ yaml, id? }\`，保存通过白名单校验的标准 YAML 到本机个人代劳剧本库；
-    - \`navigate\`：支持 \`{ action?: 'goto' | 'reload' | 'wait', url?, tab_id?, wait_for_selector?, wait_for_text?, timeout_ms?, required? }\`（同源与跨域 \`<iframe>\` 自动穿透，同 URL 重复导航安全刷新）。
+    - \`open\` / \`handover\`：用户主动点「去登录」时，显式将客户端切换到「代劳」对应标签页并开放人工输入；
+    - \`navigate\`：支持 \`{ action?: 'goto' | 'reload' | 'wait', url?, tab_id?, wait_for_selector?, wait_for_text?, timeout_ms?, required? }\`（同源与跨域 \`<iframe>\` 自动穿透，同 URL 重复导航安全刷新）；
+    - \`read\` / \`save_media\` / \`capture_long_screenshot\` / \`diagnostics\`：探测当前页音视频并同会话安全下载、通用长截图拼接与脱敏会话诊断。
 - **静态护栏提醒（\`workbench_verify\` 强制检查）**：
   1. 严禁在前端 TSX 中手写裸 \`<select>\` 或 \`<table>\`，统一使用 \`@workbench/ui\` 的 \`<Select>\` / \`<Combobox>\` 与 \`<DataTable>\`；
   2. 本工作台私有表统一使用短名（如 \`'orders'\`），严禁未引用他人工作台却硬编码他人 \`wb_<other8>.*\` 集合键；
