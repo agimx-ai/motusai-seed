@@ -185,6 +185,7 @@ import { MeetingCloudService, type MeetingEdgeProviderRef } from './meeting/meet
 import { MeetingManager, type MeetingLifecycleEventData } from './meeting/meeting-manager';
 import { ConnectorManager } from './system/connector-manager';
 import { AgentRuntimeManager } from './system/agent-runtime-manager';
+import { SystemLocationService } from './system/location-service';
 import { WorkbenchRuntimeManager } from './workbench/workbench-runtime-manager';
 import { WorkbenchLocalFileReader } from './workbench/workbench-attachments';
 import {
@@ -283,6 +284,7 @@ const BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES: Record<string, SeedLocalizedText
   update_goal_progress: { en_US: 'Update Goal Progress', zh_Hans: '更新目标进度' },
   request_work_mode: { en_US: 'Request Work Mode', zh_Hans: '申请工作模式' },
   get_current_time: { en_US: 'Read Current Time', zh_Hans: '获取当前时间' },
+  get_current_location: { en_US: 'Read Current Location', zh_Hans: '获取当前位置' },
   attachment_read: { en_US: 'Read Temporary Attachment', zh_Hans: '读取临时附件' },
   read_skill_resource: { en_US: 'Read Skill Resource', zh_Hans: '读取 Skill 资源' },
   skills_list: { en_US: 'List Skills', zh_Hans: '列出 Skills' },
@@ -298,6 +300,7 @@ const BUILTIN_RUNTIME_AGENT_TOOL_DISPLAY_NAMES: Record<string, SeedLocalizedText
 
 const BUILTIN_RUNTIME_AGENT_TOOL_ICONS: Record<string, string> = {
   get_current_time: 'compass',
+  get_current_location: 'compass',
   attachment_read: 'file-text',
   read_skill_resource: 'book-open',
   skills_list: 'book-open',
@@ -384,6 +387,7 @@ export class SeedRuntime {
   readonly store: SeedStore;
   readonly connector: ConnectorManager;
   readonly agentRuntime: AgentRuntimeManager;
+  readonly locationService = new SystemLocationService();
   private readonly obsidianBridge: ObsidianAgentBridge;
   private readonly seedCloudUrl = serverUrlSchema.parse(buildConfig.seedCloudUrl);
   private readonly obsidianPlugin = new ObsidianPluginInstaller(
@@ -2702,6 +2706,7 @@ export class SeedRuntime {
   }
 
   handleSystemResume() {
+    this.locationService.clearCache();
     this.resumeNetworkConnections();
     if (!this.stopping) {
       void this.personalScheduler.reconcileSchedules().catch(() => undefined);
@@ -7250,6 +7255,14 @@ export class SeedRuntime {
       }
       const proxy = await session.defaultSession.resolveProxy(url.origin);
       return { proxy };
+    }
+    if (service === 'seed.system.location.current') {
+      const locale = z.string().max(64).optional().parse(argumentsValue.locale);
+      const forceRefresh = argumentsValue.force_refresh === true;
+      return await this.locationService.getCurrentLocation({
+        ...(locale ? { locale } : {}),
+        ...(forceRefresh ? { forceRefresh: true } : {}),
+      });
     }
     if (service === 'seed.cloud.models') {
       const enterpriseMode = this.isEnterpriseCloudMode();

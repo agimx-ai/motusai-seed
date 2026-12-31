@@ -65,6 +65,18 @@ function syncLocalizedNames(projectRoot, resources, plist) {
   if (developmentRegion !== 'en') {
     execFileSync('plutil', ['-replace', 'CFBundleDevelopmentRegion', '-string', 'en', plist])
   }
+  const locationDescription = `${appName} uses your approximate location only when you ask for local information such as weather, travel, or nearby services.`
+  for (const key of ['NSLocationWhenInUseUsageDescription', 'NSLocationUsageDescription']) {
+    let existing
+    try {
+      existing = plistValue(plist, key)
+    } catch {
+      // Development bundles created before location support lack this key.
+    }
+    if (existing !== locationDescription) {
+      execFileSync('plutil', ['-replace', key, '-string', locationDescription, plist])
+    }
+  }
 }
 
 async function prepareAndRegisterDevelopmentApp(projectRoot, appPath) {

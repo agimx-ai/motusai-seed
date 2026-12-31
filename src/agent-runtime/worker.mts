@@ -12,6 +12,7 @@ import {
   type BuiltinAgentRuntimeStartConfig,
   type BuiltinAgentSettingsSnapshot,
 } from '../shared/agent-runtime.js';
+import type { SystemLocationResult } from '../shared/location.js';
 import { BuiltinMemoryStore } from './memory-store.mjs';
 import { installSystemProxyTransport } from './http-transport.mjs';
 import {
@@ -294,6 +295,10 @@ async function startRuntime(config: BuiltinAgentRuntimeStartConfig): Promise<voi
       return await invokeHost('seed.personal.invoke', { action, args });
     },
     () => hostedModelsState,
+    async () =>
+      (await invokeHost('seed.system.location.current', {
+        ...(startConfig?.locale ? { locale: startConfig.locale } : {}),
+      })) as SystemLocationResult,
   );
   await sessionEngine.initialize();
   emit({ type: 'ready', piVersion: PI_CODING_AGENT_VERSION });

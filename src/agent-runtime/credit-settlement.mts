@@ -7,6 +7,7 @@ export const BUILTIN_UNBILLED_TOOL_NAMES: ReadonlySet<string> = new Set([
   'ask_user',
   'request_work_mode',
   'get_current_time',
+  'get_current_location',
   'search_memories',
   'save_memory',
   'delete_memory',

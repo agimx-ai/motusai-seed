@@ -77,6 +77,11 @@ import {
   type ConversationTitleEntry,
 } from './conversation-title-extension.mjs';
 import { createCurrentTimeTool, currentTimePrompt } from './current-time.mjs';
+import {
+  createCurrentLocationTool,
+  currentLocationPrompt,
+  type CurrentLocationResolver,
+} from './current-location.mjs';
 import { TurnCreditSettlement } from './credit-settlement.mjs';
 import {
   DeferredCapabilityTools,
@@ -1262,6 +1267,7 @@ export class BuiltinAgentSessionEngine {
     private readonly onSkillsChanged?: () => void,
     private readonly invokePersonal?: PersonalHostInvoker,
     private readonly getModelCatalogState?: () => BuiltinAgentModelCatalogState | undefined,
+    private readonly resolveCurrentLocation?: CurrentLocationResolver,
   ) {
     this.statePath = join(dataPath, 'builtin-sessions-state.json');
     this.sessionsRoot = join(dataPath, 'sessions');
@@ -3270,11 +3276,22 @@ export class BuiltinAgentSessionEngine {
         }
       }
     }
+    if (input.profile !== 'workbench-run' && effectiveToolPolicy !== 'none') {
+      const timeTool = createCurrentTimeTool();
+      const locationTool = createCurrentLocationTool({
+        resolveLocation: this.resolveCurrentLocation,
+      });
+      customTools.push(timeTool, locationTool);
+      if (isInteractiveChatUpgrade) {
+        chatAllowedToolNames ??= new Set();
+        chatAllowedToolNames.add(timeTool.name);
+        chatAllowedToolNames.add(locationTool.name);
+      }
+    }
     if (
       (input.profile === 'general' || input.profile === 'personal' || input.profile === 'plugin-channel') &&
       effectiveToolPolicy !== 'none'
     ) {
-      const timeTool = createCurrentTimeTool();
       const readSkillTool = createSkillResourceTool(this.skillRegistry, bundledSkillPaths);
       const canWriteSkills =
         input.profile === 'general' &&
@@ -3308,7 +3325,7 @@ export class BuiltinAgentSessionEngine {
           : undefined,
       );
       const listSkillsTool = skillTools.find((tool) => tool.name === 'skills_list')!;
-      customTools.push(timeTool, readSkillTool, ...skillTools);
+      customTools.push(readSkillTool, ...skillTools);
       if (authId && input.profile === 'general') {
         const attTool = createAttachmentTool(this.attachmentStore, () => authId);
         customTools.push(attTool);
@@ -3319,7 +3336,6 @@ export class BuiltinAgentSessionEngine {
       }
       if (isInteractiveChatUpgrade) {
         chatAllowedToolNames ??= new Set();
-        chatAllowedToolNames.add(timeTool.name);
         chatAllowedToolNames.add(readSkillTool.name);
         chatAllowedToolNames.add(listSkillsTool.name);
       }
@@ -3355,11 +3371,14 @@ export class BuiltinAgentSessionEngine {
     if (selectedFromPaths.length) {
       appendPrompts.push(selectedFromPaths.map((skill) => `## Skill: ${skill.name}\n${skill.content}`).join('\n\n'));
     }
+    if (input.profile !== 'workbench-run' && effectiveToolPolicy !== 'none') {
+      appendPrompts.push(currentTimePrompt);
+      appendPrompts.push(currentLocationPrompt);
+    }
     if (
       (input.profile === 'general' || input.profile === 'personal' || input.profile === 'plugin-channel') &&
       effectiveToolPolicy !== 'none'
     ) {
-      appendPrompts.push(currentTimePrompt);
       appendPrompts.push(skillManagementPrompt);
       const catalogPrompt = skillCatalogForSeed(
         [this.skillRegistry.rootPath(), ...bundledSkillPaths],

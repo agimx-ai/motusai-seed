@@ -1098,6 +1098,8 @@
       "browserTask": "操作网页",
       "browserListPlaybooks": "查看代劳剧本",
       "browserRunPlaybook": "运行代劳剧本",
+      "getCurrentTime": "获取当前时间",
+      "getCurrentLocation": "获取当前位置",
       "summary": {
         "issuesToFix": "{{count}} 个待修复",
         "verifyFailed": "未通过",

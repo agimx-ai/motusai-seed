@@ -64,6 +64,9 @@ export function describeHomeToolStep(
   if (lower === 'get_current_time') {
     return { label: '校准当前时间' };
   }
+  if (lower === 'get_current_location') {
+    return { label: '获取当前位置' };
+  }
   if (lower === 'search_memories' || lower === 'personal_recall_history') {
     return { label: '检索相关记忆', detail: trimDetail(input.query, 26) };
   }

@@ -81,6 +81,8 @@ describe('native development application icon', () => {
     expect(JSON.parse(readFileSync(join(appPath, 'Contents/Info.plist'), 'utf8'))).toMatchObject({
       CFBundleIconName: 'Icon', CFBundleIconFile: 'motusai-seed.icns', CFBundleIdentifier: 'com.motusai.seed.dev',
       CFBundleDevelopmentRegion: 'en',
+      NSLocationWhenInUseUsageDescription: 'MotusAI Seed Dev uses your approximate location only when you ask for local information such as weather, travel, or nearby services.',
+      NSLocationUsageDescription: 'MotusAI Seed Dev uses your approximate location only when you ask for local information such as weather, travel, or nearby services.',
     })
     for (const locale of ['en', 'zh_CN', 'zh_TW']) {
       const strings = `${locale}.lproj/InfoPlist.strings`

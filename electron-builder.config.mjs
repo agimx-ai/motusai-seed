@@ -69,6 +69,7 @@ export default {
       ? [
           { from: 'node_modules/audiotee/bin/audiotee', to: 'audio/audiotee' },
           { from: 'node_modules/audiotee/README.md', to: 'audio/audiotee-README.md' },
+          { from: 'dist/native/macos/seed-location.node', to: 'native/seed-location.node' },
         ]
       : []),
   ],
@@ -109,6 +110,8 @@ export default {
       ],
       NSMicrophoneUsageDescription: `${productName} uses the microphone only when you start a recording from your connected MotusAI workspace.`,
       NSAudioCaptureUsageDescription: `${productName} captures system audio only when you explicitly select system audio or mixed audio for a recording.`,
+      NSLocationWhenInUseUsageDescription: `${productName} uses your approximate location only when you ask for local information such as weather, travel, or nearby services.`,
+      NSLocationUsageDescription: `${productName} uses your approximate location only when you ask for local information such as weather, travel, or nearby services.`,
       NSDesktopFolderUsageDescription: `${productName} needs access to your Desktop folder to read or process local files you attach or select.`,
       NSDocumentsFolderUsageDescription: `${productName} needs access to your Documents folder to read or process local files you attach or select.`,
       NSDownloadsFolderUsageDescription: `${productName} needs access to your Downloads folder to read or process local files you attach or select.`,

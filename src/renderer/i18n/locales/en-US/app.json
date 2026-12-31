@@ -1098,6 +1098,8 @@
       "browserTask": "Operate webpage",
       "browserListPlaybooks": "List browser playbooks",
       "browserRunPlaybook": "Run browser playbook",
+      "getCurrentTime": "Read current time",
+      "getCurrentLocation": "Read current location",
       "summary": {
         "issuesToFix": "{{count}} issue(s)",
         "verifyFailed": "Failed",

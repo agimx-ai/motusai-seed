@@ -3,6 +3,7 @@ import {
   Archive,
   BookOpen,
   Camera,
+  Clock,
   CloudUpload,
   Compass,
   Database,
@@ -22,6 +23,7 @@ import {
   Layers,
   ListChecks,
   Mail,
+  MapPin,
   MousePointerClick,
   Package,
   Rocket,
@@ -200,6 +202,8 @@ const WORKBENCH_TOOL_TABLE: Record<string, ToolEntry> = {
   browser_task: { labelKey: 'workbench.tools.browserTask', iconKey: 'icon:globe', icon: () => <Globe size={12} /> },
   browser_list_playbooks: { labelKey: 'workbench.tools.browserListPlaybooks', iconKey: 'icon:scroll-text', icon: () => <ScrollText size={12} /> },
   browser_run_playbook: { labelKey: 'workbench.tools.browserRunPlaybook', iconKey: 'icon:scroll-text', icon: () => <ScrollText size={12} /> },
+  get_current_time: { labelKey: 'workbench.tools.getCurrentTime', iconKey: 'icon:clock', icon: () => <Clock size={12} /> },
+  get_current_location: { labelKey: 'workbench.tools.getCurrentLocation', iconKey: 'icon:map-pin', icon: () => <MapPin size={12} /> },
 };
 
 function renderPluginBrandIcon(icons?: { light?: string; dark?: string }): ReactNode {
@@ -648,6 +652,22 @@ export function summarizeWorkbenchToolOutcome(
     const stepsExecuted = typeof out?.steps_executed === 'number' ? out.steps_executed : 0;
     const badge = stepsExecuted > 0 ? String(t('workbench.tools.summary.stepsCount', { count: stepsExecuted })) : '';
     return makeOutcome(pbName, badge);
+  }
+
+  if (toolName === 'get_current_location') {
+    const status = typeof out?.status === 'string' ? out.status : '';
+    if (status === 'ok') {
+      const city = typeof out?.city === 'string' ? out.city.trim() : '';
+      const district = typeof out?.district === 'string' ? out.district.trim() : '';
+      const region = typeof out?.region === 'string' ? out.region.trim() : '';
+      const country = typeof out?.country === 'string' ? out.country.trim() : '';
+      const label = [city || region || country, district && district !== city ? district : ''].filter(Boolean).join(' ');
+      return makeOutcome(label, '');
+    }
+    if (status === 'permission_denied' || status === 'service_disabled') {
+      return makeOutcome('', String(t('workbench.tools.summary.osPermissionDenied')));
+    }
+    return makeOutcome('', '');
   }
 
   if (toolName === 'browser_task') {

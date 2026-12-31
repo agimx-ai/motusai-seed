@@ -4,3 +4,5 @@
 "NSDocumentsFolderUsageDescription" = "MotusAI 小黑需要访问“文稿”文件夹，以便读取和处理你上传或指定的本地文件。";
 "NSDownloadsFolderUsageDescription" = "MotusAI 小黑需要访问“下载”文件夹，以便读取和处理你上传或指定的本地文件。";
 "NSRemovableVolumesUsageDescription" = "MotusAI 小黑需要访问外置存储设备，以便读取和处理你上传或指定的本地文件。";
+"NSLocationWhenInUseUsageDescription" = "MotusAI 小黑仅在你查询天气、出行或本地信息时使用你的大致位置。";
+"NSLocationUsageDescription" = "MotusAI 小黑仅在你查询天气、出行或本地信息时使用你的大致位置。";

@@ -2358,6 +2358,138 @@ describe('builtin agent session-engine multimodal behavior', () => {
     }
   });
 
+  it('provides get_current_location and get_current_time in browser-work runs using host location resolver', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-browser-location-'));
+    try {
+      const config = normalizeBrainConfig(
+        {
+          default_profile_id: 'oai-4o',
+          profiles: [{ id: 'oai-4o', provider: 'openai', model: 'gpt-4o', api_key: 'sk-1' }],
+        },
+        [],
+      );
+      const memory = new BuiltinMemoryStore(join(dataPath, 'memory', 'state.json'));
+      await memory.initialize('manual');
+      const skills = new BuiltinSkillRegistry(dataPath);
+      await skills.initialize();
+      const modelRuntime = await createBuiltinModelRuntime({ config, dataPath, cloudModels: [] });
+      const resolveCurrentLocation = vi.fn(async () => ({
+        status: 'ok' as const,
+        source: 'macos_core_location' as const,
+        country: '中国',
+        country_code: 'CN',
+        region: '广东省',
+        city: '深圳市',
+        district: '南山区',
+        formatted_address: '中国广东省深圳市南山区',
+        time_zone: 'Asia/Shanghai',
+        accuracy_level: 'city' as const,
+        cached: false,
+        retrieved_at: '2026-12-31T07:20:00.000Z',
+      }));
+
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => config,
+        async () => modelRuntime,
+        memory,
+        skills,
+        vi.fn(),
+        async () => [],
+        async () => ({ ok: true }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        resolveCurrentLocation,
+      );
+      await engine.initialize();
+      const opened = await engine.openSession({
+        owner_id: 'builtin.browser-work',
+        profile: 'browser-work',
+        context_id: 'browser-work-weather',
+        cwd: dataPath,
+      });
+
+      const titleSpy = vi.spyOn(modelRuntime, 'completeSimple').mockResolvedValue({
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"title":"查询天气"}' }],
+        api: 'openai-completions',
+        provider: 'openai',
+        model: 'gpt-4o',
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      });
+      let turn = 0;
+      const observedToolNames: string[][] = [];
+      const observedPayloads: string[] = [];
+      const streamSpy = vi.spyOn(modelRuntime, 'streamSimple').mockImplementation((model, context) => {
+        turn += 1;
+        const declared = new Set<string>();
+        for (const msg of context.messages) {
+          if (!msg || typeof msg !== 'object') continue;
+          const rec = msg as {
+            role?: unknown;
+            toolsAdded?: Array<{ name?: unknown }>;
+            toolsRemoved?: Array<{ name?: unknown }>;
+          };
+          if (rec.role !== 'system') continue;
+          for (const added of rec.toolsAdded ?? []) {
+            if (typeof added?.name === 'string') declared.add(added.name);
+          }
+          for (const removed of rec.toolsRemoved ?? []) {
+            if (typeof removed?.name === 'string') declared.delete(removed.name);
+          }
+        }
+        observedToolNames.push([...declared]);
+        if (turn === 2) observedPayloads.push(JSON.stringify(context.messages));
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          const finalMsg = {
+            role: 'assistant' as const,
+            content:
+              turn === 1
+                ? [{ type: 'toolCall' as const, id: 'tc-loc', name: 'get_current_location', arguments: {} }]
+                : [{ type: 'text' as const, text: '正在为你查询深圳今天的天气。' }],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: { input: 5, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: turn === 1 ? ('toolUse' as const) : ('stop' as const),
+            timestamp: Date.now(),
+          };
+          stream.push({ type: 'start', partial: finalMsg as never });
+          stream.push({ type: 'done', reason: turn === 1 ? 'toolUse' : 'stop', message: finalMsg as never });
+          stream.end();
+        });
+        return stream;
+      });
+
+      const run = await engine.submitMessage({
+        owner_id: 'builtin.browser-work',
+        profile: 'browser-work',
+        context_id: 'browser-work-weather',
+        session_id: opened.session_id,
+        text: '找下今天天气',
+        cwd: dataPath,
+      });
+      await engine.waitForRun('builtin.browser-work', run.run_id, 5_000);
+      expect(observedToolNames[0]).toContain('get_current_location');
+      expect(observedToolNames[0]).toContain('get_current_time');
+      expect(resolveCurrentLocation).toHaveBeenCalledTimes(1);
+      expect(observedPayloads[0]).toContain('深圳市');
+      expect(observedPayloads[0]).not.toContain('latitude');
+      streamSpy.mockRestore();
+      titleSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
   it('lists owner contexts, switches sessions via session_control=agent, and recovers dangling work_mode requests', async () => {
     const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-ctrl-'));
     try {
