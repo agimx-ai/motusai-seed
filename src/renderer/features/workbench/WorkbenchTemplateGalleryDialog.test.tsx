@@ -369,4 +369,36 @@ describe('WorkbenchTemplateGalleryDialog', () => {
       });
     });
   });
+
+  it('centers borderless empty state vertically inside the gallery scroll container while keeping scrollbar gutter', async () => {
+    workbenchTemplateCall.mockImplementation(async (op: { kind: string }) => {
+      if (op.kind === 'list') {
+        return {
+          cloudConnected: true,
+          edgeConnected: true,
+          templates: [],
+        };
+      }
+      return {};
+    });
+
+    render(
+      <WorkbenchTemplateGalleryDialog
+        open
+        onClose={vi.fn()}
+        onInstantiated={vi.fn()}
+      />,
+    );
+
+    const emptyHeading = await screen.findByText('暂无模板');
+    const emptyRoot = emptyHeading.parentElement!;
+    const scrollContainer = emptyRoot.parentElement!;
+
+    expect(emptyRoot.className).toContain('flex-1');
+    expect(emptyRoot.className).toContain('border-0');
+    expect(emptyRoot.className).toContain('bg-transparent');
+    expect(emptyRoot.querySelector('svg')).toBeNull();
+    expect(scrollContainer.className).toContain('flex-col');
+    expect(scrollContainer.className).toContain('overflow-y-scroll');
+  });
 });

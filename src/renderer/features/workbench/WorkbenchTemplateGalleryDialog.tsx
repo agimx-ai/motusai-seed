@@ -10,7 +10,6 @@ import {
   FolderKanban,
   Images,
   LayoutGrid,
-  LayoutTemplate,
   Loader2,
   Lock,
   Palette,
@@ -720,7 +719,7 @@ export function WorkbenchTemplateGalleryDialog({
       : query.trim()
         ? t('workbench.templates.searchEmptyTitle', '未找到匹配的模板')
         : scope === 'all'
-          ? t('workbench.templates.emptyTitle', '模板库暂时为空')
+          ? t('workbench.templates.emptyTitle', '暂无模板')
           : t('workbench.templates.emptyTabTitle', '该分组暂无模板');
   const emptyDescription =
     scope === 'team' && listData && !listData.edgeConnected
@@ -730,12 +729,25 @@ export function WorkbenchTemplateGalleryDialog({
         : scope === 'mine'
           ? t(
               'workbench.templates.emptyMineDesc',
-              '在任意已有工作台右上角点「发布 → 模板库 → 发布为模板」，即可沉淀为你的个人复用模板。',
+              '在工作台右上角点「发布 → 发布为模板」，即可保存到我的模板',
             )
-          : t(
-              'workbench.templates.emptyDesc',
-              '当你做好一个满意的工作台后，可以在右上角「发布 → 模板库」将其发布为模板，方便自己或团队随时一键复用。',
-            );
+          : scope === 'team'
+            ? t(
+                'workbench.templates.emptyTeamDesc',
+                '团队成员发布到企业团队的模板会显示在这里',
+              )
+            : scope === 'official'
+              ? t(
+                  'workbench.templates.emptyOfficialDesc',
+                  '官方精选模板正在陆续上架',
+                )
+              : t(
+                  'workbench.templates.emptyDesc',
+                  '在工作台右上角点「发布 → 发布为模板」，即可保存供自己或团队复用',
+                );
+  const isShowingEmptyState =
+    !(loading && !listData) &&
+    (Boolean(loadError) || (scope === 'all' ? templates.length === 0 : activeList.length === 0));
 
   return (
     <>
@@ -1194,7 +1206,12 @@ export function WorkbenchTemplateGalleryDialog({
             </div>
 
             {/* Template Grid (reserved 12px scrollbar track + pr-3 = exact 24px right inset matching toolbar & detail) */}
-            <div className="min-h-0 flex-1 space-y-6 overflow-y-scroll pt-1 pr-3 pb-6 pl-6">
+            <div
+              className={cn(
+                'min-h-0 flex-1 overflow-y-scroll pt-1 pr-3 pb-6 pl-6',
+                isShowingEmptyState ? 'flex flex-col' : 'space-y-6',
+              )}
+            >
               {loading && !listData ? (
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                   {Array.from({ length: 6 }, (_, idx) => (
@@ -1206,7 +1223,8 @@ export function WorkbenchTemplateGalleryDialog({
                 </div>
               ) : loadError ? (
                 <EmptyState
-                  icon={<LayoutTemplate size={20} />}
+                  role="alert"
+                  className="flex-1 border-0 bg-transparent pb-16"
                   title={loadError}
                   action={
                     <Button type="button" variant="outline" size="xs" onClick={() => void fetchTemplates(query)}>
@@ -1217,7 +1235,7 @@ export function WorkbenchTemplateGalleryDialog({
               ) : scope === 'all' ? (
                 templates.length === 0 ? (
                   <EmptyState
-                    icon={<LayoutTemplate size={20} />}
+                    className="flex-1 border-0 bg-transparent pb-16"
                     title={emptyTitle}
                     description={emptyDescription}
                   />
@@ -1247,7 +1265,7 @@ export function WorkbenchTemplateGalleryDialog({
                 )
               ) : activeList.length === 0 ? (
                 <EmptyState
-                  icon={<LayoutTemplate size={20} />}
+                  className="flex-1 border-0 bg-transparent pb-16"
                   title={emptyTitle}
                   description={emptyDescription}
                 />
