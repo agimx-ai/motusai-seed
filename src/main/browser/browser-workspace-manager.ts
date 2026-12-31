@@ -227,6 +227,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   private hostVisible = false;
   private modalOccluded = false;
+  private modalOcclusionSeq = 0;
   private pageBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 0, height: 0 };
   private pageInsets: BrowserPageInsets | null = null;
   private composerBounds: BrowserOverlayBounds = { x: 0, y: 0, width: 620, height: 76 };
@@ -2199,18 +2200,34 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   async setModalOcclusion(occluded: boolean): Promise<void> {
-    if (this.modalOccluded === occluded) return;
+    const seq = ++this.modalOcclusionSeq;
+    if (this.modalOccluded === occluded) {
+      if (!occluded && !this.modalPanel && this.pagePlaceholderDataUrl !== null) {
+        this.pagePlaceholderDataUrl = null;
+        this.emitState();
+      }
+      return;
+    }
     if (occluded) {
       await this.capturePlaceholderBeforeHide();
+      if (seq !== this.modalOcclusionSeq) {
+        if (!this.modalPanel && !this.modalOccluded && this.pagePlaceholderDataUrl !== null) {
+          this.pagePlaceholderDataUrl = null;
+          this.emitState();
+        }
+        return;
+      }
     } else if (!this.modalPanel) {
       this.pagePlaceholderDataUrl = null;
     }
     this.modalOccluded = occluded;
-    this.popover = null;
-    this.popoverAnchor = null;
-    this.omnibox = null;
-    this.syncZOrderAndVisibility();
+    if (occluded) {
+      this.popover = null;
+      this.popoverAnchor = null;
+      this.omnibox = null;
+    }
     this.emitState();
+    this.syncZOrderAndVisibility();
   }
 
   async setModalPanel(panel: BrowserWorkModalPanel): Promise<void> {

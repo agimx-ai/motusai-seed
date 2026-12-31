@@ -12,6 +12,57 @@ import { BrowserBlankStartPage } from '../features/browser-work/BrowserBlankStar
 import { BrowserTopBar } from '../features/browser-work/BrowserTopBar';
 import { BrowserWorkModals } from '../features/browser-work/BrowserWorkModals';
 
+export const BROWSER_OCCLUDING_OVERLAY_SELECTOR = [
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[data-slot="dialog-content"]',
+  '[data-slot="alert-dialog-content"]',
+  '[data-slot="dropdown-menu-content"]',
+  '[data-slot="popover-content"]',
+  '[data-slot="select-content"]',
+  '[data-slot="liquid-glass-popover-shell"]',
+  '.seed-account-menu',
+  '.seed-dialog-content',
+  '.seed-image-preview',
+].join(', ');
+
+export function hasOccludingFloatingOverlay(
+  canvasEl: HTMLElement | null,
+  hostPageEl: HTMLElement | null,
+): boolean {
+  if (!canvasEl || typeof document === 'undefined') return false;
+  const canvasRect = canvasEl.getBoundingClientRect();
+  if (canvasRect.width <= 0 || canvasRect.height <= 0) return false;
+
+  const candidates = document.querySelectorAll<HTMLElement>(BROWSER_OCCLUDING_OVERLAY_SELECTOR);
+  for (const el of candidates) {
+    if (hostPageEl?.contains(el)) continue;
+    if (el.getAttribute('data-state') === 'closed') continue;
+    if (el.closest('[inert], [aria-hidden="true"], [data-state="hidden"], [hidden]')) continue;
+    const style = window.getComputedStyle(el);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number.parseFloat(style.opacity) === 0
+    ) {
+      continue;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (
+      rect.right > canvasRect.left &&
+      rect.left < canvasRect.right &&
+      rect.bottom > canvasRect.top &&
+      rect.top < canvasRect.bottom
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function BrowserWorkPage({
   active,
   headerContainer,
@@ -24,6 +75,8 @@ export function BrowserWorkPage({
   const { t } = useTranslation();
   const [state, setState] = useState<BrowserWorkStateSnapshot | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [domOverlayOccluded, setDomOverlayOccluded] = useState(false);
+  const pageHostRef = useRef<HTMLDivElement>(null);
   const canvasSlotRef = useRef<HTMLDivElement>(null);
   const lastSentBoundsKeyRef = useRef<string>('');
 
@@ -32,6 +85,8 @@ export function BrowserWorkPage({
     activeTab && !activeTab.isBlank && activeTab.devicePreset !== 'desktop',
   );
   const hasSavePrompt = Boolean(state?.pendingSavePrompt);
+  const hasLiveWebSurface = Boolean(active && activeTab && !activeTab.isBlank);
+  const effectiveModalOccluded = Boolean(modalOccluded || domOverlayOccluded);
   const deviceLayout = useMemo(
     () =>
       isDeviceMode && activeTab
@@ -99,8 +154,40 @@ export function BrowserWorkPage({
   }, [active, headerContainer, isDeviceMode, activeTab?.isBlank, hasSavePrompt, syncBounds]);
 
   useEffect(() => {
-    void window.motusSeed.browserWorkSetModalOcclusion(modalOccluded);
-  }, [modalOccluded]);
+    if (!hasLiveWebSurface || typeof document === 'undefined') {
+      setDomOverlayOccluded(false);
+      return undefined;
+    }
+    let rafId: number | null = null;
+    const evaluate = () => {
+      rafId = null;
+      const next = hasOccludingFloatingOverlay(canvasSlotRef.current, pageHostRef.current);
+      setDomOverlayOccluded((prev) => (prev === next ? prev : next));
+    };
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(evaluate);
+    };
+
+    evaluate();
+    const mo = new MutationObserver(schedule);
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'data-state', 'hidden', 'aria-hidden', 'inert'],
+    });
+    window.addEventListener('resize', schedule);
+    return () => {
+      mo.disconnect();
+      window.removeEventListener('resize', schedule);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [hasLiveWebSurface]);
+
+  useEffect(() => {
+    void window.motusSeed.browserWorkSetModalOcclusion(effectiveModalOccluded);
+  }, [effectiveModalOccluded]);
 
   useEffect(() => {
     const el = canvasSlotRef.current;
@@ -127,6 +214,7 @@ export function BrowserWorkPage({
 
   return (
     <div
+      ref={pageHostRef}
       data-slot="browser-work-page"
       className="relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-background"
     >
@@ -214,7 +302,7 @@ export function BrowserWorkPage({
             className="pointer-events-none absolute overflow-hidden rounded-[6px] bg-white ring-1 ring-black/[0.10] shadow-[0_14px_38px_-10px_rgba(15,23,42,0.22),0_4px_12px_-2px_rgba(15,23,42,0.08)] dark:bg-[#1c1c1e] dark:ring-white/[0.14] dark:shadow-[0_18px_46px_-10px_rgba(0,0,0,0.65)]"
           >
             {state &&
-              (state.modalPanel || modalOccluded) &&
+              (state.modalPanel || effectiveModalOccluded) &&
               state.pagePlaceholderDataUrl && (
                 <img
                   src={state.pagePlaceholderDataUrl}
@@ -228,7 +316,7 @@ export function BrowserWorkPage({
         {state &&
           !activeTab?.isBlank &&
           !isDeviceMode &&
-          (state.modalPanel || modalOccluded) &&
+          (state.modalPanel || effectiveModalOccluded) &&
           state.pagePlaceholderDataUrl && (
             <img
               src={state.pagePlaceholderDataUrl}
