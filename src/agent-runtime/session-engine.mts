@@ -1231,6 +1231,10 @@ export class BuiltinAgentSessionEngine {
   private readonly resumedQuestions = new Map<string, ResumedQuestionRecord>();
   private readonly resumedWorkModeRequests = new Map<string, ResumedWorkModeRecord>();
   private readonly danglingAskCache = new Map<string, { mtimeMs: number; size: number; hasDangling: boolean }>();
+  private readonly sessionMetaCache = new Map<
+    string,
+    { mtimeMs: number; ctimeMs: number; size: number; title: string; messageCount: number; updatedAt: string }
+  >();
   private readonly eventIds = new Map<string, string>();
   private readonly activeTitleControllers = new Set<AbortController>();
   private readonly activeNextPromptControllers = new Map<string, AbortController>();
@@ -1402,6 +1406,8 @@ export class BuiltinAgentSessionEngine {
 
   private async removeSessionFile(filePath?: string): Promise<void> {
     if (!filePath) return;
+    this.sessionMetaCache.delete(filePath);
+    this.danglingAskCache.delete(filePath);
     await rm(filePath, { force: true }).catch(() => undefined);
   }
 
@@ -1469,11 +1475,21 @@ export class BuiltinAgentSessionEngine {
     if (!filePath) return null;
     const isRunning = this.hasRunningRunForSession(record.owner_id, sessionId);
     let fileMtimeIso = '';
+    let fileMtimeMs = 0;
+    let fileCtimeMs = 0;
+    let fileSize = 0;
     try {
       const info = await lstat(filePath);
-      if (!info.isFile()) return null;
+      if (!info.isFile()) {
+        this.sessionMetaCache.delete(filePath);
+        return null;
+      }
       fileMtimeIso = info.mtime.toISOString();
+      fileMtimeMs = info.mtimeMs;
+      fileCtimeMs = info.ctimeMs;
+      fileSize = info.size;
     } catch (error) {
+      this.sessionMetaCache.delete(filePath);
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         return {
           session_id: sessionId,
@@ -1484,6 +1500,16 @@ export class BuiltinAgentSessionEngine {
         };
       }
       return null;
+    }
+    const cached = this.sessionMetaCache.get(filePath);
+    if (cached && cached.mtimeMs === fileMtimeMs && cached.ctimeMs === fileCtimeMs && cached.size === fileSize) {
+      return {
+        session_id: sessionId,
+        title: cached.title,
+        message_count: cached.messageCount,
+        updated_at: cached.updatedAt || fileMtimeIso || record.updated_at,
+        is_running: isRunning,
+      };
     }
     const sessionDir = this.sessionDirFor(record);
     try {
@@ -1504,14 +1530,25 @@ export class BuiltinAgentSessionEngine {
           if (title) firstUserTitle = title;
         }
       }
+      const title = explicitName || firstUserTitle;
+      const resolvedUpdatedAt = updatedAt || fileMtimeIso || record.updated_at;
+      this.sessionMetaCache.set(filePath, {
+        mtimeMs: fileMtimeMs,
+        ctimeMs: fileCtimeMs,
+        size: fileSize,
+        title,
+        messageCount,
+        updatedAt: resolvedUpdatedAt,
+      });
       return {
         session_id: sessionId,
-        title: explicitName || firstUserTitle,
+        title,
         message_count: messageCount,
-        updated_at: updatedAt || fileMtimeIso || record.updated_at,
+        updated_at: resolvedUpdatedAt,
         is_running: isRunning,
       };
     } catch {
+      this.sessionMetaCache.delete(filePath);
       return null;
     }
   }
@@ -1767,8 +1804,10 @@ export class BuiltinAgentSessionEngine {
     const pruned = await this.pruneIdleSessions(record, maxRetained);
     if (pruned) await this.persist();
 
+    const sessionIds = Object.keys(record.session_files);
+    const sessionOrder = new Map(sessionIds.map((id, index) => [id, index]));
     const summaries: BuiltinAgentSessionSummary[] = [];
-    for (const sessionId of Object.keys(record.session_files)) {
+    for (const sessionId of sessionIds) {
       const meta = await this.inspectSessionMeta(record, sessionId);
       if (!meta) continue;
       if (!input.include_empty && meta.message_count === 0 && !meta.is_running) continue;
@@ -1781,7 +1820,11 @@ export class BuiltinAgentSessionEngine {
         ...(meta.is_running ? { is_running: true } : {}),
       });
     }
-    summaries.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+    summaries.sort((a, b) => {
+      const diff = Date.parse(b.updated_at) - Date.parse(a.updated_at);
+      if (diff !== 0) return diff;
+      return (sessionOrder.get(b.session_id) ?? 0) - (sessionOrder.get(a.session_id) ?? 0);
+    });
     const maxItems =
       typeof input.limit === 'number' && input.limit > 0
         ? Math.min(input.limit, 200)
@@ -5150,6 +5193,8 @@ export class BuiltinAgentSessionEngine {
       controller.abort();
     }
     this.activeTitleControllers.clear();
+    this.sessionMetaCache.clear();
+    this.danglingAskCache.clear();
     for (const controller of this.activeNextPromptControllers.values()) {
       controller.abort();
     }

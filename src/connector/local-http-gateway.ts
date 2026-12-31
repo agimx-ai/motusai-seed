@@ -317,10 +317,13 @@ export class SeedLocalHttpGateway {
             : Number(requestedAfter);
         const clientId = url.searchParams.get('client_id') || '';
         const installationId = url.searchParams.get('installation_id') || '';
+        const abort = new AbortController();
+        response.once('close', () => abort.abort());
         return await this.writeResponse(
           request,
           response,
           this.stateEvents.response({
+            signal: abort.signal,
             after: Number.isFinite(after) ? after : this.stateEvents.latestId(),
             filter: (event) =>
               event.type !== 'client.authorization.changed' ||

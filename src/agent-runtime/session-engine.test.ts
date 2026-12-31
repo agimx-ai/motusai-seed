@@ -4872,4 +4872,97 @@ describe('builtin agent session-engine multimodal behavior', () => {
       await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('caches session metadata in listSessions to avoid repeated synchronous SessionManager.open calls', async () => {
+    const dataPath = await mkdtemp(join(tmpdir(), 'seed-session-meta-cache-'));
+    try {
+      const engine = new BuiltinAgentSessionEngine(
+        dataPath,
+        () => ({ model_profiles: [], default_model_profile_id: '' }),
+        async () => {
+          throw new Error('Model runtime not expected in listSessions cache test');
+        },
+        { view: () => ({ entries: [] }), formatForPrompt: () => '' } as never,
+        { summaries: async () => [], formatForPrompt: () => '' } as never,
+        () => undefined,
+      );
+      await engine.initialize();
+
+      const first = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-cache-test',
+        cwd: dataPath,
+      });
+      const second = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-cache-test',
+        create_new: true,
+        cwd: dataPath,
+      });
+      const third = await engine.openSession({
+        owner_id: 'local.obsidian',
+        profile: 'general',
+        context_id: 'vault-cache-test',
+        create_new: true,
+        cwd: dataPath,
+      });
+
+      // Populate non-empty messages in all 3 sessions so pruneIdleSessions keeps them
+      const contexts = Reflect.get(engine, 'contexts') as Map<string, { session_files: Record<string, string> }>;
+      const record = contexts.get('local.obsidian\0vault-cache-test')!;
+      for (const [idx, sid] of [first.session_id, second.session_id, third.session_id].entries()) {
+        const filePath = record.session_files[sid]!;
+        const mgr = SessionManager.open(filePath, dirname(filePath));
+        mgr.appendMessage({
+          role: 'user',
+          content: [{ type: 'text', text: `会话 ${idx + 1}` }],
+          timestamp: Date.now() + idx,
+        });
+      }
+
+      const openSpy = vi.spyOn(SessionManager, 'open');
+
+      // First listSessions: should parse each of the 3 files ONCE (prune pass populates cache, summary pass hits cache)
+      const listed1 = await engine.listSessions({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-cache-test',
+        include_empty: true,
+      });
+      expect(listed1.sessions).toHaveLength(3);
+      expect(openSpy).toHaveBeenCalledTimes(3);
+
+      // Second listSessions with no file changes: ZERO synchronous SessionManager.open calls
+      openSpy.mockClear();
+      const listed2 = await engine.listSessions({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-cache-test',
+        include_empty: true,
+      });
+      expect(listed2.sessions).toHaveLength(3);
+      expect(openSpy).toHaveBeenCalledTimes(0);
+
+      // Renaming 1 session updates only that file -> next listSessions re-parses ONLY 1 file and reflects new title
+      await engine.renameSession({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-cache-test',
+        session_id: second.session_id,
+        title: '已重命名会话',
+      });
+      openSpy.mockClear();
+      const listed3 = await engine.listSessions({
+        owner_id: 'local.obsidian',
+        context_id: 'vault-cache-test',
+        include_empty: true,
+      });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(listed3.sessions.find((s) => s.session_id === second.session_id)?.title).toBe('已重命名会话');
+
+      openSpy.mockRestore();
+      await engine.shutdown();
+    } finally {
+      await rm(dataPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
 });

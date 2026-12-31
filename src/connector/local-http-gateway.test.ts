@@ -595,13 +595,74 @@ describe('SeedLocalHttpGateway', () => {
 
     await expect(nextBlock()).resolves.toEqual({ protocol_version: 2 })
     bridgeApi.publishEvent('ws-1', { type: 'run.started', conversation_id: 'c-1', run_id: 'r-1' })
-    await expect(nextBlock()).resolves.toMatchObject({
+    const firstLive = await nextBlock()
+    expect(firstLive).toMatchObject({
       workspace_id: 'ws-1',
       event: { type: 'run.started', conversation_id: 'c-1', run_id: 'r-1' },
     })
 
     controller.abort()
     await reader.cancel().catch(() => undefined)
+
+    // Reconnecting without an explicit positive `after` must NOT replay historical events.
+    bridgeApi.publishEvent('ws-1', { type: 'tool.completed', conversation_id: 'c-1', run_id: 'r-1' })
+    const freshController = new AbortController()
+    const freshRes = await fetch(`${base}/events?workspace_id=ws-1`, {
+      headers: { Origin: origin, Authorization: 'Bearer obs-token' },
+      signal: freshController.signal,
+    })
+    expect(freshRes.status).toBe(200)
+    const freshReader = freshRes.body!.getReader()
+    let freshBuffer = ''
+    const nextFreshBlock = async () => {
+      while (true) {
+        const idx = freshBuffer.indexOf('\n\n')
+        if (idx >= 0) {
+          const block = freshBuffer.slice(0, idx)
+          freshBuffer = freshBuffer.slice(idx + 2)
+          const dataLine = block.split('\n').find((line) => line.startsWith('data:'))
+          if (dataLine) return JSON.parse(dataLine.slice(5).trimStart()) as Record<string, unknown>
+        }
+        const chunk = await freshReader.read()
+        if (chunk.done) throw new Error('Fresh stream ended unexpectedly')
+        freshBuffer += decoder.decode(chunk.value, { stream: true }).replaceAll('\r\n', '\n')
+      }
+    }
+    // First data block is immediately `ready`, proving earlier buffered events were not replayed.
+    await expect(nextFreshBlock()).resolves.toEqual({ protocol_version: 2 })
+    freshController.abort()
+    await freshReader.cancel().catch(() => undefined)
+
+    // Connecting with an explicit positive `after` cursor resumes strictly after that event id.
+    const resumeController = new AbortController()
+    const resumeRes = await fetch(`${base}/events?workspace_id=ws-1&after=${encodeURIComponent(String(firstLive.id))}`, {
+      headers: { Origin: origin, Authorization: 'Bearer obs-token' },
+      signal: resumeController.signal,
+    })
+    expect(resumeRes.status).toBe(200)
+    const resumeReader = resumeRes.body!.getReader()
+    let resumeBuffer = ''
+    const nextResumeBlock = async () => {
+      while (true) {
+        const idx = resumeBuffer.indexOf('\n\n')
+        if (idx >= 0) {
+          const block = resumeBuffer.slice(0, idx)
+          resumeBuffer = resumeBuffer.slice(idx + 2)
+          const dataLine = block.split('\n').find((line) => line.startsWith('data:'))
+          if (dataLine) return JSON.parse(dataLine.slice(5).trimStart()) as Record<string, unknown>
+        }
+        const chunk = await resumeReader.read()
+        if (chunk.done) throw new Error('Resume stream ended unexpectedly')
+        resumeBuffer += decoder.decode(chunk.value, { stream: true }).replaceAll('\r\n', '\n')
+      }
+    }
+    await expect(nextResumeBlock()).resolves.toMatchObject({
+      workspace_id: 'ws-1',
+      event: { type: 'tool.completed', conversation_id: 'c-1', run_id: 'r-1' },
+    })
+    await expect(nextResumeBlock()).resolves.toEqual({ protocol_version: 2 })
+    resumeController.abort()
+    await resumeReader.cancel().catch(() => undefined)
     bridgeApi.reset()
   })
 

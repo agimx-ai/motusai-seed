@@ -93,11 +93,13 @@ export class ObsidianBridgeLocalApi {
           { status: 404, headers: { 'Cache-Control': 'no-store' } },
         );
       }
-      const requestedAfter = url.searchParams.get('after') || request.headers.get('last-event-id') || '0';
-      const after = Number(requestedAfter);
+      const requestedAfter = url.searchParams.get('after') || request.headers.get('last-event-id');
+      const parsedAfter = requestedAfter === null || requestedAfter === '' ? NaN : Number(requestedAfter);
+      const after =
+        Number.isFinite(parsedAfter) && parsedAfter > 0 ? parsedAfter : this.events.latestId();
       return this.events.response({
         signal: request.signal,
-        after: Number.isFinite(after) ? after : 0,
+        after,
         filter: (envelope) => envelope.workspace_id === workspaceId,
         ready: { protocol_version: protocolVersion },
       });

@@ -360,7 +360,7 @@ export class ObsidianAgentBridge {
 
       if (method === 'GET' && request.path === '/status') {
         const listed = (await this.deps.agentRuntime
-          .call<{ models: BuiltinAgentModelSummary[] }>({ type: 'models.list' })
+          .call<{ models: BuiltinAgentModelSummary[] }>({ type: 'models.list', force: false })
           .catch(() => ({ models: [] }))) ?? { models: [] };
         return {
           status: 200,
@@ -1423,9 +1423,10 @@ export class ObsidianAgentBridge {
     };
   }
 
-  private async listBuiltInModels(): Promise<BuiltinAgentModelSummary[]> {
+  private async listBuiltInModels(force = false): Promise<BuiltinAgentModelSummary[]> {
     const result = await this.deps.agentRuntime.call<{ models: BuiltinAgentModelSummary[] }>({
       type: 'models.list',
+      force,
     });
     return (result.models || []).filter((item) => item.id !== DUAL_MODEL_VIRTUAL_PROFILE_ID);
   }

@@ -1155,4 +1155,39 @@ describe('ObsidianAgentBridge', () => {
       bridge.dispose();
     }
   });
+
+  it('uses cached models.list (force: false) on status, model selection, and message submit hot paths', async () => {
+    const { bridge, vault, calls } = setupHarness();
+    try {
+      await bridge.handleRequest({ kind: 'http', method: 'GET', path: '/status' });
+      await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces',
+        auth_id: 'auth-cache',
+        body: { id: 'vault-cache', path: vault },
+      });
+      await bridge.handleRequest({
+        kind: 'http',
+        method: 'GET',
+        path: '/workspaces/vault-cache/conversations/conv-1/model',
+        auth_id: 'auth-cache',
+      });
+      await bridge.handleRequest({
+        kind: 'http',
+        method: 'POST',
+        path: '/workspaces/vault-cache/conversations/conv-1/messages',
+        auth_id: 'auth-cache',
+        body: { text: 'Hello' },
+      });
+
+      const modelListCalls = calls.filter(
+        (op): op is Extract<BuiltinAgentOperation, { type: 'models.list' }> => op.type === 'models.list',
+      );
+      expect(modelListCalls.length).toBeGreaterThanOrEqual(3);
+      expect(modelListCalls.every((op) => op.force === false)).toBe(true);
+    } finally {
+      bridge.dispose();
+    }
+  });
 });
