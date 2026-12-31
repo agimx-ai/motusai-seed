@@ -1,4 +1,13 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type WheelEvent } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type WheelEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -76,6 +85,19 @@ function TabFavicon({ url, host, isBlank }: { url?: string; host: string; isBlan
   );
 }
 
+export const TAB_MAX_WIDTH = 180;
+export const TAB_MIN_WIDTH = 76;
+export const TAB_INACTIVE_CLOSE_MIN_WIDTH = 96;
+export const TAB_DIVIDER_WIDTH = 5;
+export const TAB_STRIP_RESERVED_WIDTH = 52;
+
+export function computeUniformTabWidth(tabCount: number, availableListWidth: number): number {
+  if (tabCount <= 0 || availableListWidth <= 0) return TAB_MAX_WIDTH;
+  const dividersWidth = Math.max(0, tabCount - 1) * TAB_DIVIDER_WIDTH;
+  const raw = (availableListWidth - dividersWidth) / tabCount;
+  return Math.max(TAB_MIN_WIDTH, Math.min(TAB_MAX_WIDTH, Math.floor(raw)));
+}
+
 export function BrowserTopBar({
   state,
   active = true,
@@ -99,13 +121,19 @@ export function BrowserTopBar({
   const [omniboxCount, setOmniboxCount] = useState(0);
   const [compactBar, setCompactBar] = useState(false);
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
+  const [tabAreaWidth, setTabAreaWidth] = useState(0);
+  const [lockedTabWidth, setLockedTabWidth] = useState<number | null>(null);
+  const [animateTabWidth, setAnimateTabWidth] = useState(false);
   const [tabOverflow, setTabOverflow] = useState<{ left: boolean; right: boolean }>({
     left: false,
     right: false,
   });
   const barRef = useRef<HTMLDivElement>(null);
+  const tabAreaRef = useRef<HTMLDivElement>(null);
   const tabListRef = useRef<HTMLDivElement>(null);
   const activeTabElRef = useRef<HTMLDivElement | null>(null);
+  const prevTabCountRef = useRef(state.tabs.length);
+  const widthAnimTimerRef = useRef<number | null>(null);
   const urlFormRef = useRef<HTMLFormElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const blurCloseTimerRef = useRef<number | null>(null);
@@ -290,6 +318,94 @@ export function BrowserTopBar({
     }
   };
 
+  const maxTabListWidth =
+    tabAreaWidth > 0 ? Math.max(TAB_MIN_WIDTH, tabAreaWidth - TAB_STRIP_RESERVED_WIDTH) : 0;
+  const naturalTabWidth = computeUniformTabWidth(state.tabs.length, maxTabListWidth);
+  const effectiveTabWidth =
+    lockedTabWidth !== null ? Math.min(lockedTabWidth, naturalTabWidth) : naturalTabWidth;
+  const showInactiveClose = effectiveTabWidth >= TAB_INACTIVE_CLOSE_MIN_WIDTH;
+
+  const triggerTabWidthTransition = useCallback(() => {
+    setAnimateTabWidth(true);
+    if (widthAnimTimerRef.current !== null) {
+      window.clearTimeout(widthAnimTimerRef.current);
+    }
+    widthAnimTimerRef.current = window.setTimeout(() => {
+      widthAnimTimerRef.current = null;
+      setAnimateTabWidth(false);
+    }, 180);
+  }, []);
+
+  const releaseTabWidthLock = useCallback(
+    (animate = true) => {
+      setLockedTabWidth((prev) => {
+        if (prev !== null && animate) {
+          triggerTabWidthTransition();
+        }
+        return null;
+      });
+    },
+    [triggerTabWidthTransition],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (widthAnimTimerRef.current !== null) {
+        window.clearTimeout(widthAnimTimerRef.current);
+        widthAnimTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = tabAreaRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const next = Math.floor(el.getBoundingClientRect().width || el.clientWidth);
+      setTabAreaWidth((prev) => {
+        if (prev !== next && prev > 0) {
+          // Window or chrome resized: track live width without stale lock or rubbery lag
+          setLockedTabWidth(null);
+        }
+        return prev === next ? prev : next;
+      });
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active, headerContainer]);
+
+  useEffect(() => {
+    const prevCount = prevTabCountRef.current;
+    const nextCount = state.tabs.length;
+    prevTabCountRef.current = nextCount;
+    if (nextCount <= 1 || nextCount > prevCount) {
+      releaseTabWidthLock(false);
+    } else if (lockedTabWidth !== null && naturalTabWidth < lockedTabWidth) {
+      setLockedTabWidth(null);
+    }
+  }, [state.tabs.length, lockedTabWidth, naturalTabWidth, releaseTabWidthLock]);
+
+  const handleCloseTab = useCallback(
+    (tabId: string, idx: number) => {
+      const isLastTab = idx >= state.tabs.length - 1;
+      if (isLastTab || state.tabs.length <= 1) {
+        releaseTabWidthLock(true);
+      } else if (effectiveTabWidth < TAB_MAX_WIDTH) {
+        setLockedTabWidth((prev) => (prev !== null ? Math.min(prev, effectiveTabWidth) : effectiveTabWidth));
+      }
+      void window.motusSeed.browserWorkTabClose(tabId);
+    },
+    [effectiveTabWidth, releaseTabWidthLock, state.tabs.length],
+  );
+
+  const handleCreateTab = useCallback(() => {
+    releaseTabWidthLock(false);
+    void window.motusSeed.browserWorkTabCreate();
+  }, [releaseTabWidthLock]);
+
   const syncTabOverflow = useCallback(() => {
     const el = tabListRef.current;
     if (!el) return;
@@ -306,11 +422,11 @@ export function BrowserTopBar({
     const ro = new ResizeObserver(syncTabOverflow);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [syncTabOverflow, headerContainer]);
+  }, [syncTabOverflow, active, headerContainer]);
 
   useEffect(() => {
     syncTabOverflow();
-  }, [syncTabOverflow, state.tabs.length, activeTab?.id]);
+  }, [syncTabOverflow, state.tabs.length, activeTab?.id, effectiveTabWidth, maxTabListWidth]);
 
   useEffect(() => {
     activeTabElRef.current?.scrollIntoView?.({
@@ -353,15 +469,23 @@ export function BrowserTopBar({
         headerContainer ? 'h-[44px] pr-1' : 'h-[38px] px-2.5'
       }`}
     >
-      <div className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      <div ref={tabAreaRef} className="flex h-full min-w-0 flex-1 items-center gap-1">
         <div
           ref={tabListRef}
           role="tablist"
+          data-tab-width={effectiveTabWidth}
+          data-width-locked={lockedTabWidth !== null ? 'true' : 'false'}
           onScroll={syncTabOverflow}
           onWheel={handleTabListWheel}
-          onMouseLeave={() => setHoveredTabId(null)}
-          style={tabListMaskStyle}
-          className="flex min-w-0 items-center overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          onMouseLeave={() => {
+            setHoveredTabId(null);
+            releaseTabWidthLock(true);
+          }}
+          style={{
+            ...tabListMaskStyle,
+            ...(maxTabListWidth > 0 ? { maxWidth: `${maxTabListWidth}px` } : {}),
+          }}
+          className="flex min-w-0 shrink items-center overflow-x-auto py-1 [-webkit-app-region:no-drag] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {state.tabs.map((tab, idx) => {
             const prevTab = idx > 0 ? state.tabs[idx - 1] : null;
@@ -369,6 +493,8 @@ export function BrowserTopBar({
               prevTab &&
                 (prevTab.active || tab.active || hoveredTabId === prevTab.id || hoveredTabId === tab.id),
             );
+            const displayTitle = tab.title || '新标签页';
+            const reserveCloseSlot = tab.active || showInactiveClose;
             return (
               <Fragment key={tab.id}>
                 {idx > 0 && (
@@ -383,70 +509,112 @@ export function BrowserTopBar({
                   ref={tab.active ? activeTabElRef : undefined}
                   role="tab"
                   aria-selected={tab.active}
+                  style={{ width: `${effectiveTabWidth}px` }}
                   onMouseEnter={() => setHoveredTabId(tab.id)}
                   onMouseLeave={() => setHoveredTabId((prev) => (prev === tab.id ? null : prev))}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) e.preventDefault();
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      handleCloseTab(tab.id, idx);
+                    }
+                  }}
                   onClick={() => void window.motusSeed.browserWorkTabSwitch(tab.id)}
-                  className={`group relative flex h-[28px] max-w-[180px] flex-1 basis-[180px] cursor-pointer items-center gap-1.5 rounded-full text-[12.5px] transition-colors ${
+                  className={`group relative flex h-[28px] shrink-0 grow-0 cursor-pointer items-center gap-1.5 rounded-full text-[12.5px] ${
+                    animateTabWidth
+                      ? 'transition-[color,background-color,width] duration-150 ease-out motion-reduce:transition-colors'
+                      : 'transition-colors'
+                  } ${reserveCloseSlot ? 'pr-1.5 pl-2.5' : 'px-2.5'} ${
                     tab.active
-                      ? 'min-w-[76px] bg-black/[0.06] pr-1.5 pl-2.5 font-medium text-foreground dark:bg-white/[0.11]'
-                      : 'min-w-[40px] px-2.5 text-foreground/70 hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.08]'
+                      ? 'bg-black/[0.06] font-medium text-foreground dark:bg-white/[0.11]'
+                      : 'text-foreground/70 hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.08]'
                   }`}
                 >
-                  <TabFavicon url={tab.faviconUrl} host={tab.displayHost} isBlank={tab.isBlank} />
-                  <span
-                    className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
-                    style={{
-                      maskImage: 'linear-gradient(to right, black calc(100% - 12px), transparent)',
-                      WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 12px), transparent)',
-                    }}
+                  <Tooltip
+                    content={displayTitle}
+                    side="bottom"
+                    delayMs={450}
+                    className="max-w-[300px] truncate"
                   >
-                    {tab.title || '新标签页'}
-                  </span>
+                    <span className="flex h-full min-w-0 flex-1 items-center gap-1.5">
+                      <TabFavicon url={tab.faviconUrl} host={tab.displayHost} isBlank={tab.isBlank} />
+                      <span
+                        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+                        style={{
+                          maskImage: 'linear-gradient(to right, black calc(100% - 12px), transparent)',
+                          WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 12px), transparent)',
+                        }}
+                      >
+                        {displayTitle}
+                      </span>
+                    </span>
+                  </Tooltip>
                   {tab.active ? (
-                    <button
-                      type="button"
-                      aria-label="关闭标签页"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void window.motusSeed.browserWorkTabClose(tab.id);
-                      }}
-                      className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full opacity-65 transition-opacity hover:bg-black/[0.08] hover:opacity-100 dark:hover:bg-white/[0.14]"
-                    >
-                      <X size={11} strokeWidth={2} />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label="关闭标签页"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void window.motusSeed.browserWorkTabClose(tab.id);
-                      }}
-                      className="hidden group-hover:inline-flex absolute right-1.5 top-1/2 -translate-y-1/2 h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-background/90 text-foreground/70 shadow-xs backdrop-blur-sm transition-colors hover:bg-black/[0.10] hover:text-foreground dark:bg-neutral-800/90 dark:hover:bg-white/[0.16]"
-                    >
-                      <X size={11} strokeWidth={2} />
-                    </button>
-                  )}
+                    <Tooltip content="关闭标签页" side="bottom">
+                      <button
+                        type="button"
+                        aria-label="关闭标签页"
+                        onMouseDown={(e) => {
+                          if (e.button === 1) e.preventDefault();
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseTab(tab.id, idx);
+                        }}
+                        className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full opacity-65 transition-opacity hover:bg-black/[0.08] hover:opacity-100 dark:hover:bg-white/[0.14]"
+                      >
+                        <X size={11} strokeWidth={2} />
+                      </button>
+                    </Tooltip>
+                  ) : showInactiveClose ? (
+                    <Tooltip content="关闭标签页" side="bottom">
+                      <button
+                        type="button"
+                        aria-label="关闭标签页"
+                        tabIndex={-1}
+                        onMouseDown={(e) => {
+                          if (e.button === 1) e.preventDefault();
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseTab(tab.id, idx);
+                        }}
+                        className="pointer-events-none inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground/55 opacity-0 transition-[color,background-color,opacity] duration-100 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-black/[0.08] hover:text-foreground dark:hover:bg-white/[0.14]"
+                      >
+                        <X size={11} strokeWidth={2} />
+                      </button>
+                    </Tooltip>
+                  ) : null}
                 </div>
               </Fragment>
             );
           })}
         </div>
-        <Tooltip content="新建标签页" side="bottom">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="新建标签页"
-            onClick={() => void window.motusSeed.browserWorkTabCreate()}
-            className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-          >
-            <Plus size={15} strokeWidth={1.8} />
-          </Button>
-        </Tooltip>
-      </div>
+        <div
+          className="shrink-0 [-webkit-app-region:no-drag]"
+          onMouseEnter={() => releaseTabWidthLock(true)}
+        >
+          <Tooltip content="新建标签页" side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="新建标签页"
+              onClick={handleCreateTab}
+              className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+            >
+              <Plus size={15} strokeWidth={1.8} />
+            </Button>
+          </Tooltip>
+        </div>
 
-      {/* Flexible empty drag spacer so macOS window stays draggable from the top header */}
-      <div className="min-w-[16px] flex-1" />
+        {/* Flexible empty drag spacer so macOS window stays draggable from the top header */}
+        <div
+          className="h-full min-w-[16px] flex-1"
+          onMouseEnter={() => releaseTabWidthLock(true)}
+        />
+      </div>
 
       <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
         {(() => {
