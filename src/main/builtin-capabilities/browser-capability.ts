@@ -16,6 +16,48 @@ export const builtinBrowserCapability: CapabilityDefinition = {
   descriptionKey: 'capabilities.browser.description',
   methods: [
     {
+      name: 'open',
+      annotations: { 'agent.tool': true, 'browser.only': true },
+      displayNameKey: 'capabilities.browser.methods.open.display_name',
+      descriptionKey: 'capabilities.browser.methods.open.description',
+      platforms: ['darwin', 'win32', 'linux'],
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tab_id: {
+            type: 'string',
+            description:
+              'Optional existing Delegate tab ID to activate (promotes hidden background tabs into the visible tab bar).',
+          },
+          url: {
+            type: 'string',
+            description: 'Optional http/https URL to open or navigate to inside Delegate.',
+          },
+          new_tab: {
+            type: 'boolean',
+            description: 'When url is provided without tab_id, force opening a new tab instead of reusing a recent tab.',
+          },
+          focus_window: {
+            type: 'boolean',
+            description: 'Restore and focus the main Seed window when switching to Delegate (defaults to true).',
+          },
+        },
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          tab_id: { type: 'string' },
+          url: { type: 'string' },
+          title: { type: 'string' },
+          opened_view: { type: 'boolean' },
+        },
+        additionalProperties: true,
+      },
+    },
+    {
       name: 'tabs',
       annotations: { 'agent.tool': true, 'browser.only': true },
       displayNameKey: 'capabilities.browser.methods.tabs.display_name',
@@ -373,6 +415,11 @@ export const builtinBrowserCapability: CapabilityDefinition = {
           reason: { type: 'string', enum: ['login', 'captcha', 'payment', 'two_factor', 'manual'] },
           message: { type: 'string' },
           wait_for_url_change: { type: 'boolean' },
+          open_view: {
+            type: 'boolean',
+            description:
+              'Immediately switch the main Seed window to the Delegate view and focus this tab so the user can sign in right away (defaults to false so silent background runs stay non-intrusive).',
+          },
           timeout_ms: { type: 'integer', minimum: 5000, maximum: 600000 },
         },
         required: ['reason', 'message'],
@@ -545,6 +592,11 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
       browser: {
         description: 'Inspect and operate the built-in Delegate browser via in-process CDP.',
         methods: {
+          open: {
+            display_name: 'Open Delegate browser view',
+            description:
+              'Switch the Seed main window to the Delegate browser view and optionally open or focus a specific tab or URL (for example when inviting the user to sign in).',
+          },
           tabs: {
             display_name: 'Manage browser tabs',
             description: 'List, open, switch, or close tabs in the built-in Delegate browser.',
@@ -620,6 +672,11 @@ export const builtinBrowserTranslations: Record<string, TranslationMessages> = {
       browser: {
         description: '通过进程内 CDP 查看并操作「代劳」内置浏览器。',
         methods: {
+          open: {
+            display_name: '打开并跳转到代劳浏览器',
+            description:
+              '将客户端主界面切换到「代劳」视图并聚焦指定标签页或打开目标网址（适用于引导用户扫码或登录等交互场景）。',
+          },
           tabs: {
             display_name: '管理浏览器标签页',
             description: '列出、新建、切换或关闭内置浏览器中的标签页。',

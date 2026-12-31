@@ -2401,7 +2401,7 @@
       "analyzingPage": "正在分析页面…",
       "continuingTask": "正在继续处理…",
       "processingTask": "正在处理网页任务…",
-      "pausedHeadline": "已暂停，你可以先操作页面",
+      "pausedHeadline": "已接管 · 你可以直接操作页面",
       "annotationsOnlyPrompt": "已附加 {{count}} 条页面批注，请按批注要求处理当前网页。",
       "attachmentsOnlyPrompt": "请结合我上传的 {{count}} 个文件在当前网页协助处理。",
       "closeEsc": "关闭 (Esc)",
@@ -2424,6 +2424,11 @@
       "stopAndTakeover": "停止并接管",
       "stopAndTakeoverPage": "停止并接管网页",
       "takeoverShort": "接管",
+      "takeOverActionShort": "接管操作",
+      "takeOverRun": "暂停 AI 并手动接管当前页面",
+      "handBackShort": "交还继续",
+      "handBackRun": "重新锁定页面并交还 AI 继续执行",
+      "stopTask": "停止任务",
       "pauseRun": "暂停执行",
       "resumeRun": "继续执行",
       "pauseShort": "暂停",
@@ -2438,6 +2443,11 @@
       "voiceStart": "语音输入",
       "voiceStop": "停止语音输入",
       "send": "发送给小黑"
+    },
+    "shield": {
+      "ariaLabel": "AI 正在操作当前网页，点击接管操作后可手动控制",
+      "lockedHint": "小黑正在操作此页面",
+      "takeOverAction": "接管操作"
     },
     "modals": {
       "savePlaybookTitle": "保存代劳剧本",

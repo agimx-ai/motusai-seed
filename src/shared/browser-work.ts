@@ -111,6 +111,10 @@ export type BrowserTabSnapshot = {
   active: boolean;
   isBlank: boolean;
   mediaCount?: number;
+  /** True while an AI agent run or playbook is actively controlling this tab. */
+  controlledByAgent?: boolean;
+  /** True while manual user pointer/keyboard input on this tab is locked behind the AI input shield. */
+  inputLocked?: boolean;
 };
 
 export type BrowserElementRect = {
@@ -240,6 +244,7 @@ export type BrowserHandoverState = {
 
 export type BrowserAgentActivityState = {
   runId: string | null;
+  tabId?: string | null;
   stepLabel: string;
   stepCount: number;
   paused: boolean;

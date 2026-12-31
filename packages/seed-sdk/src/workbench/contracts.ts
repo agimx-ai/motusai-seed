@@ -1717,7 +1717,42 @@ export type SeedBrowserSavePlaybookResult = {
   yaml: string;
 };
 
+export type SeedBrowserOpenArgs = {
+  tab_id?: string;
+  url?: string;
+  new_tab?: boolean;
+  focus_window?: boolean;
+};
+
+export type SeedBrowserOpenResult = {
+  ok: true;
+  tab_id: string;
+  url: string;
+  title: string;
+  opened_view: boolean;
+};
+
+export type SeedBrowserHandoverArgs = {
+  tab_id?: string;
+  reason: 'login' | 'captcha' | 'payment' | 'two_factor' | 'manual';
+  message: string;
+  wait_for_url_change?: boolean;
+  open_view?: boolean;
+  timeout_ms?: number;
+};
+
+export type SeedBrowserHandoverResult = {
+  resumed: boolean;
+  reason: string;
+  url: string;
+  title: string;
+};
+
 export type SeedBrowserCapabilityMethods = {
+  open: {
+    args: SeedBrowserOpenArgs;
+    result: SeedBrowserOpenResult;
+  };
   tabs: {
     args: { action: 'list' | 'new' | 'switch' | 'close'; tab_id?: string; url?: string; background?: boolean };
     result: { active_tab_id: string | null; created_tab_id?: string; tabs: SeedBrowserTabSummary[] };
@@ -1778,6 +1813,10 @@ export type SeedBrowserCapabilityMethods = {
   save_media: {
     args: SeedBrowserSaveMediaArgs;
     result: SeedBrowserSaveMediaResult;
+  };
+  handover: {
+    args: SeedBrowserHandoverArgs;
+    result: SeedBrowserHandoverResult;
   };
   list_playbooks: {
     args: Record<string, never>;

@@ -859,4 +859,176 @@ describe('BrowserWorkspaceManager native window resize & theme sync', () => {
 
     mgr.dispose();
   });
+
+  it('locks input with a per-tab shield only on AI-driven tabs and unlocks on pause, handover, or switching to an idle tab', async () => {
+    vi.useRealTimers();
+    const win = new MockBrowserWindow();
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+    );
+
+    mgr.setHostVisibility(true);
+    const idleTab = mgr.createTab('https://idle.example.com', true);
+    const aiTab = mgr.createTab('https://task.example.com', true);
+    mgr.syncPageBounds({
+      x: 241,
+      y: 89,
+      width: 950,
+      height: 702,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+    });
+
+    // Idle state: no shield view created or visible
+    expect(mgr.getState().tabs.every((t) => !t.inputLocked && !t.controlledByAgent)).toBe(true);
+    expect((mgr as unknown as { shieldView: MockWebContentsViewInstance | null }).shieldView).toBeNull();
+
+    // Start AI driving on aiTab -> shield mounts above page and below composer
+    mgr.setAgentRunState({
+      runId: 'run_lock_1',
+      tabId: aiTab.id,
+      stepLabel: '正在填写表单',
+      stepCount: 1,
+      paused: false,
+      status: 'running',
+    });
+    const shieldView = (mgr as unknown as { shieldView: MockWebContentsViewInstance | null }).shieldView;
+    const composerView = (mgr as unknown as { composerView: MockWebContentsViewInstance | null }).composerView;
+    expect(shieldView).not.toBeNull();
+    expect(shieldView!.visible).toBe(true);
+    expect(win.contentView.children.indexOf(shieldView!)).toBeLessThan(
+      win.contentView.children.indexOf(composerView!),
+    );
+    const aiSnapLocked = mgr.getState().tabs.find((t) => t.id === aiTab.id)!;
+    const idleSnap = mgr.getState().tabs.find((t) => t.id === idleTab.id)!;
+    expect(aiSnapLocked.controlledByAgent).toBe(true);
+    expect(aiSnapLocked.inputLocked).toBe(true);
+    expect(idleSnap.controlledByAgent).toBe(false);
+    expect(idleSnap.inputLocked).toBe(false);
+
+    // Switching to idleTab immediately hides shield so user can browse idleTab freely
+    mgr.switchTab(idleTab.id);
+    expect(shieldView!.visible).toBe(false);
+
+    // Switching back to aiTab immediately re-engages shield
+    mgr.switchTab(aiTab.id);
+    expect(shieldView!.visible).toBe(true);
+
+    // User clicks "Take over" (setAgentPaused(true)) -> shield immediately hides to unlock page
+    mgr.setAgentPaused(true);
+    expect(shieldView!.visible).toBe(false);
+    expect(mgr.getState().tabs.find((t) => t.id === aiTab.id)!.inputLocked).toBe(false);
+
+    // User clicks "Hand back" (setAgentPaused(false)) -> shield immediately re-engages
+    mgr.setAgentPaused(false);
+    expect(shieldView!.visible).toBe(true);
+    expect(mgr.getState().tabs.find((t) => t.id === aiTab.id)!.inputLocked).toBe(true);
+
+    // AI triggers handover -> shield immediately hides so user can sign in
+    const handoverPromise = mgr.handleCapabilityInvoke('handover', {
+      tab_id: aiTab.id,
+      reason: 'login',
+      message: '请扫码登录',
+      wait_for_url_change: false,
+      timeout_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(shieldView!.visible).toBe(false);
+    expect(mgr.getState().tabs.find((t) => t.id === aiTab.id)!.inputLocked).toBe(false);
+
+    // Confirming handover re-locks the AI-driven tab
+    mgr.resumeHandover('user_confirmed');
+    const hoRes = (await handoverPromise) as { resumed: boolean };
+    expect(hoRes.resumed).toBe(true);
+    expect(shieldView!.visible).toBe(true);
+
+    // Finishing the run hides the shield cleanly
+    mgr.setAgentRunState({ runId: null, tabId: null, stepLabel: '', stepCount: 0, paused: false, status: 'idle' });
+    expect(shieldView!.visible).toBe(false);
+
+    mgr.dispose();
+  });
+
+  it('supports explicit browser.open view navigation and handover open_view opt-in without stealing focus by default', async () => {
+    vi.useRealTimers();
+    const win = new MockBrowserWindow();
+    const openCalls: Array<{ tabId: string; focusWindow?: boolean }> = [];
+    const mgr = new BrowserWorkspaceManager(
+      () => win as unknown as Electron.BrowserWindow,
+      (route) => `http://127.0.0.1:5173/#${route}`,
+      '/tmp/preload.js',
+      createTempStorage(),
+      () => undefined,
+      (tabId, options) => {
+        openCalls.push({ tabId, focusWindow: options?.focusWindow });
+      },
+    );
+
+    // 1. Explicit browser.open({ url }) opens the URL and switches the host UI to Delegate
+    const openRes = (await mgr.handleCapabilityInvoke('open', {
+      url: 'https://login.example.com/qr',
+    })) as { ok: boolean; tab_id: string; url: string; opened_view: boolean };
+    expect(openRes.ok).toBe(true);
+    expect(openRes.opened_view).toBe(true);
+    expect(openRes.url).toBe('https://login.example.com/qr');
+    expect(openCalls).toHaveLength(1);
+    expect(openCalls[0]).toEqual({ tabId: openRes.tab_id, focusWindow: true });
+
+    // 2. Rejects unsafe non-HTTP(S) protocols
+    await expect(
+      mgr.handleCapabilityInvoke('open', { url: 'javascript:alert(1)' }),
+    ).rejects.toThrow(/http:\/\/ 或 https:\/\//);
+
+    // 3. Default handover (open_view omitted/false) does NOT forcibly steal view focus
+    const silentHo = mgr.handleCapabilityInvoke('handover', {
+      tab_id: openRes.tab_id,
+      reason: 'login',
+      message: '后台静默登录提醒',
+      wait_for_url_change: false,
+      timeout_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(openCalls).toHaveLength(1);
+    mgr.resumeHandover('user_confirmed');
+    await silentHo;
+
+    // 4. Handover with open_view: true jumps straight to Delegate and focuses window
+    const loudHo = mgr.handleCapabilityInvoke('handover', {
+      tab_id: openRes.tab_id,
+      reason: 'login',
+      message: '请立即扫码登录',
+      open_view: true,
+      wait_for_url_change: false,
+      timeout_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(openCalls).toHaveLength(2);
+    expect(openCalls[1]).toEqual({ tabId: openRes.tab_id, focusWindow: true });
+    mgr.resumeHandover('user_confirmed');
+    await loudHo;
+
+    // 5. Closing a tab that has an active handover clears handover state instead of leaking to other tabs
+    const otherTab = mgr.createTab('https://docs.example.com', false);
+    const closingHo = mgr.handleCapabilityInvoke('handover', {
+      tab_id: openRes.tab_id,
+      reason: 'captcha',
+      message: '请完成人机验证',
+      wait_for_url_change: false,
+      timeout_ms: 5000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mgr.getState().handover?.tabId).toBe(openRes.tab_id);
+    mgr.closeTab(openRes.tab_id);
+    const closedHoRes = (await closingHo) as { resumed: boolean; reason: string };
+    expect(closedHoRes.resumed).toBe(false);
+    expect(closedHoRes.reason).toBe('tab_closed');
+    expect(mgr.getState().handover).toBeNull();
+    expect(mgr.getState().activeTabId).toBe(otherTab.id);
+
+    mgr.dispose();
+  });
 });

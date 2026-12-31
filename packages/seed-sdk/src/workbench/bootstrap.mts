@@ -142,6 +142,10 @@ export type SeedBrowserSavePlaybookResult = {
 };
 
 export type SeedBrowserCapabilityMethods = {
+  open: {
+    args: { tab_id?: string; url?: string; new_tab?: boolean; focus_window?: boolean };
+    result: { ok: true; tab_id: string; url: string; title: string; opened_view: boolean };
+  };
   tabs: {
     args: { action: 'list' | 'new' | 'switch' | 'close'; tab_id?: string; url?: string; background?: boolean };
     result: { active_tab_id: string | null; created_tab_id?: string; tabs: SeedBrowserTabSummary[] };
@@ -278,6 +282,17 @@ export type SeedBrowserCapabilityMethods = {
       duration_ms: number;
       assembled_segments?: number;
     };
+  };
+  handover: {
+    args: {
+      tab_id?: string;
+      reason: 'login' | 'captcha' | 'payment' | 'two_factor' | 'manual';
+      message: string;
+      wait_for_url_change?: boolean;
+      open_view?: boolean;
+      timeout_ms?: number;
+    };
+    result: { resumed: boolean; reason: string; url: string; title: string };
   };
   list_playbooks: {
     args: Record<string, never>;

@@ -2401,7 +2401,7 @@
       "analyzingPage": "Analyzing page…",
       "continuingTask": "Continuing task…",
       "processingTask": "Working on browser task…",
-      "pausedHeadline": "Paused — you can interact with the page",
+      "pausedHeadline": "Taken over — you can interact with the page",
       "annotationsOnlyPrompt": "Attached {{count}} page annotations. Please handle this page according to the annotations.",
       "attachmentsOnlyPrompt": "Please use the {{count}} uploaded files to help on this page.",
       "closeEsc": "Close (Esc)",
@@ -2424,6 +2424,11 @@
       "stopAndTakeover": "Stop and take over",
       "stopAndTakeoverPage": "Stop and take over page",
       "takeoverShort": "Take over",
+      "takeOverActionShort": "Take over",
+      "takeOverRun": "Pause AI and take over page control",
+      "handBackShort": "Hand back",
+      "handBackRun": "Re-lock page and let AI continue",
+      "stopTask": "Stop task",
       "pauseRun": "Pause",
       "resumeRun": "Resume",
       "pauseShort": "Pause",
@@ -2438,6 +2443,11 @@
       "voiceStart": "Voice input",
       "voiceStop": "Stop voice input",
       "send": "Send to Hey"
+    },
+    "shield": {
+      "ariaLabel": "AI is controlling this page. Click Take over to interact manually.",
+      "lockedHint": "Hey is controlling this page",
+      "takeOverAction": "Take over"
     },
     "modals": {
       "savePlaybookTitle": "Save Playbook",

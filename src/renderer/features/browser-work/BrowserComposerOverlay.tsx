@@ -3,10 +3,10 @@ import type { DynamicToolUIPart } from 'ai';
 import {
   ArrowUp,
   Check,
+  Hand,
   Loader2,
   Mic,
   Paperclip,
-  Pause,
   Play,
   SlidersHorizontal,
   Sparkles,
@@ -267,7 +267,8 @@ function BrowserComposerOverlayInner({
     status === 'submitted' ||
     status === 'streaming' ||
     Boolean(state?.composer.activeRunId) ||
-    state?.agentActivity?.status === 'running';
+    state?.agentActivity?.status === 'running' ||
+    state?.agentActivity?.status === 'paused';
   const isPaused = Boolean(state?.agentActivity?.paused);
   const awaitingUserAction = Boolean(pendingApproval || pendingQuestion);
   const annotations = state?.annotations ?? [];
@@ -310,7 +311,10 @@ function BrowserComposerOverlayInner({
   }, [latestExplorationDraft?.playbook.id, state?.playbooks]);
 
   const hasResultCardContent = Boolean(latestReplyText || chatError || awaitingUserAction);
-  const showHandoverCapsule = Boolean(state?.handover) && !awaitingUserAction;
+  const showHandoverCapsule =
+    Boolean(state?.handover) &&
+    (!state?.handover?.tabId || state.handover.tabId === state.activeTabId) &&
+    !awaitingUserAction;
   const showRunningCapsule =
     isRunning && !isRecordingActive && !showHandoverCapsule && !awaitingUserAction;
   const showReplyCard =
@@ -578,15 +582,16 @@ function BrowserComposerOverlayInner({
     suppressAutoExpandRef.current = true;
     void stop();
     void transport.cancelActiveRun();
-    if (state?.composer.activeRunId) {
-      void window.motusSeed.browserWorkAgentCancel(state.composer.activeRunId);
+    const cancelRunId = state?.composer.activeRunId || state?.agentActivity?.runId;
+    if (cancelRunId) {
+      void window.motusSeed.browserWorkAgentCancel(cancelRunId);
     }
     setPendingApproval(null);
     setPendingQuestion(null);
     setLiveStepLabel('');
     setComposerExpanded(false);
     void window.motusSeed.browserWorkFocusOverlay('page');
-  }, [setComposerExpanded, state?.composer.activeRunId, stop, transport]);
+  }, [setComposerExpanded, state?.agentActivity?.runId, state?.composer.activeRunId, stop, transport]);
 
   const handleDismissCard = useCallback(() => {
     suppressAutoExpandRef.current = true;
@@ -1215,35 +1220,38 @@ function BrowserComposerOverlayInner({
             </div>
             <Tooltip
               content={
-                isPaused ? t('browserWork.composer.resumeRun') : t('browserWork.composer.pauseRun')
+                isPaused ? t('browserWork.composer.handBackRun') : t('browserWork.composer.takeOverRun')
               }
               side="top"
             >
               <button
                 type="button"
                 aria-label={
-                  isPaused ? t('browserWork.composer.resumeRun') : t('browserWork.composer.pauseRun')
+                  isPaused ? t('browserWork.composer.handBackRun') : t('browserWork.composer.takeOverRun')
                 }
                 onClick={handleTogglePause}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-black/[0.055] px-3 text-[12px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.09] hover:text-foreground dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
+                className={
+                  isPaused
+                    ? 'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-amber-500 px-3.5 text-[12px] font-medium text-zinc-950 transition-colors hover:bg-amber-400'
+                    : 'inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition-opacity hover:opacity-90'
+                }
               >
-                {isPaused ? <Play size={11} className="fill-current" /> : <Pause size={11} />}
+                {isPaused ? <Play size={11} className="fill-current" /> : <Hand size={12} />}
                 <span>
                   {isPaused
-                    ? t('browserWork.composer.resumeShort')
-                    : t('browserWork.composer.pauseShort')}
+                    ? t('browserWork.composer.handBackShort')
+                    : t('browserWork.composer.takeOverActionShort')}
                 </span>
               </button>
             </Tooltip>
-            <Tooltip content={t('browserWork.composer.stopAndTakeoverPage')} side="top">
+            <Tooltip content={t('browserWork.composer.stopTask')} side="top">
               <button
                 type="button"
-                aria-label={t('browserWork.composer.stopAndTakeoverPage')}
+                aria-label={t('browserWork.composer.stopTask')}
                 onClick={handleStop}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-black/[0.06] text-foreground/80 transition-colors hover:bg-black/[0.11] hover:text-foreground dark:bg-white/[0.10] dark:hover:bg-white/[0.18]"
               >
-                <Square size={9.5} className="fill-current" />
-                <span>{t('browserWork.composer.takeoverShort')}</span>
+                <Square size={10} className="fill-current" />
               </button>
             </Tooltip>
           </div>

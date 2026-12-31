@@ -542,6 +542,14 @@ export function BrowserTopBar({
                   >
                     <span className="flex h-full min-w-0 flex-1 items-center gap-1.5">
                       <TabFavicon url={tab.faviconUrl} host={tab.displayHost} isBlank={tab.isBlank} />
+                      {tab.controlledByAgent ? (
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block size-1.5 shrink-0 rounded-full ${
+                            tab.inputLocked ? 'animate-pulse bg-primary' : 'bg-amber-500'
+                          }`}
+                        />
+                      ) : null}
                       <span
                         className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
                         style={{

@@ -4,6 +4,7 @@ import { TooltipProvider } from '@motus-ai/seed-sdk/react'
 import { buildConfig } from '../shared/build-config.generated'
 import App from './App'
 import { BrowserComposerOverlay } from './features/browser-work/BrowserComposerOverlay'
+import { BrowserInputShieldOverlay } from './features/browser-work/BrowserInputShieldOverlay'
 import { BrowserPopoverOverlay } from './features/browser-work/BrowserPopoverOverlay'
 import { initializeReducedMotion } from './hooks/use-reduced-motion'
 import { initializeTheme } from './hooks/use-theme'
@@ -67,7 +68,9 @@ initializeReducedMotion()
 
 const overlayHash = window.location.hash || ''
 const isBrowserOverlay =
-  overlayHash.startsWith('#/browser-overlay/composer') || overlayHash.startsWith('#/browser-overlay/popover')
+  overlayHash.startsWith('#/browser-overlay/composer') ||
+  overlayHash.startsWith('#/browser-overlay/popover') ||
+  overlayHash.startsWith('#/browser-overlay/shield')
 if (isBrowserOverlay) {
   document.documentElement.dataset.browserOverlay = 'true'
 }
@@ -75,7 +78,9 @@ const RootComponent = overlayHash.startsWith('#/browser-overlay/composer')
   ? BrowserComposerOverlay
   : overlayHash.startsWith('#/browser-overlay/popover')
     ? BrowserPopoverOverlay
-    : App
+    : overlayHash.startsWith('#/browser-overlay/shield')
+      ? BrowserInputShieldOverlay
+      : App
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

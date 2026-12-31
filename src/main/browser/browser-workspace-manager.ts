@@ -222,6 +222,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
 
   private composerView: WebContentsView | null = null;
   private popoverView: WebContentsView | null = null;
+  private shieldView: WebContentsView | null = null;
+  private shieldVisible = false;
 
   private hostVisible = false;
   private modalOccluded = false;
@@ -253,10 +255,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   private handoverWaiter: PendingHandoverWaiter | null = null;
   private pauseWaiters: Array<() => void> = [];
   private activeCapabilityOps = 0;
+  private readonly activeTabOps = new Map<string, number>();
+  private readonly cancelledPlaybookRunIds = new Set<string>();
   private pendingActPopupCapture: { openedTab: ManagedTab | null } | null = null;
 
   private agentActivity: BrowserAgentActivityState = {
     runId: null,
+    tabId: null,
     stepLabel: '',
     stepCount: 0,
     paused: false,
@@ -317,6 +322,10 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     private readonly preloadPath: string,
     storageBaseRoot: string,
     private readonly onStateChanged: (snapshot: BrowserWorkStateSnapshot) => void,
+    private readonly onRequestOpenDelegateView?: (
+      tabId: string,
+      options?: { focusWindow?: boolean },
+    ) => void,
   ) {
     this.storageBaseRoot = storageBaseRoot;
     this.vault = new BrowserVaultStore(join(this.storageBaseRoot, this.partitionScope));
@@ -902,6 +911,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.pageBounds.height > 10;
 
     let attachedNewPage = false;
+    let activeTabBounds: BrowserOverlayBounds | null = null;
     for (const tab of this.tabs.values()) {
       const wc = this.getLiveWebContents(tab.view);
       if (!wc) continue;
@@ -916,6 +926,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           attachedNewPage = true;
         }
         const tabBounds = this.computeTabViewBounds(tab.devicePreset);
+        activeTabBounds = tabBounds;
         this.applyViewBounds(tab.view, tabBounds);
         this.applyViewVisible(tab.view, true);
         if (tab.devicePreset !== 'desktop') {
@@ -948,7 +959,54 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.ensureOverlayViewsAttached(win);
     }
 
-    // Ensure strict Z-order: pageView (bottom) -> composerView (middle) -> popoverView (top).
+    // Strict Z-order: pageView (bottom) -> shieldView (when active tab is AI-locked) -> composerView -> popoverView (top).
+    const shouldShowShield = shouldShowPage && this.isTabInputLocked(activeTab);
+    let attachedOrElevatedShield = false;
+    if (shouldShowShield && activeTabBounds) {
+      if (!this.isViewAlive(this.shieldView)) {
+        if (this.shieldView && win.contentView.children.includes(this.shieldView)) {
+          try {
+            win.contentView.removeChildView(this.shieldView);
+          } catch {
+            // Ignore if already removed
+          }
+        }
+        this.shieldView = this.createOverlayView('/browser-overlay/shield', activeTabBounds);
+      }
+      if (this.isViewAlive(this.shieldView)) {
+        if (!win.contentView.children.includes(this.shieldView)) {
+          win.contentView.addChildView(this.shieldView);
+          this.appliedViewVisible.delete(this.shieldView);
+          attachedOrElevatedShield = true;
+        } else if (attachedNewPage || !this.shieldVisible) {
+          this.bringChildToFront(win, this.shieldView);
+          attachedOrElevatedShield = true;
+        }
+        this.applyViewBounds(this.shieldView, activeTabBounds);
+        this.applyViewVisible(this.shieldView, true);
+        if (!this.shieldVisible) {
+          this.shieldVisible = true;
+          // Detach keyboard focus from the locked webpage so stray typing cannot reach inputs.
+          const pageWc = this.getLiveWebContents(activeTab?.view);
+          if (pageWc && typeof pageWc.isFocused === 'function' && pageWc.isFocused()) {
+            const composerWc = this.getLiveWebContents(this.composerView);
+            if (composerWc) composerWc.focus();
+            else this.getLiveWebContents(this.shieldView)?.focus();
+          }
+        }
+      }
+    } else if (this.shieldView) {
+      this.shieldVisible = false;
+      if (this.isViewAlive(this.shieldView)) {
+        this.applyViewVisible(this.shieldView, false);
+      }
+      if (modalActive) {
+        this.detachViewFromWindow(win, this.shieldView);
+      }
+    } else {
+      this.shieldVisible = false;
+    }
+
     // When the composer opens a full-window attachment lightbox preview, elevate composerView on top.
     if (this.isViewAlive(this.composerView)) {
       const hasActiveComposerFlow =
@@ -966,7 +1024,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         this.pageBounds.width > 200 &&
         this.pageBounds.height > 120;
       if (showComposer) {
-        if (attachedNewPage || this.composerFullscreen) {
+        if (attachedNewPage || attachedOrElevatedShield || this.composerFullscreen) {
           this.bringChildToFront(win, this.composerView);
         }
         this.applyViewBounds(
@@ -986,7 +1044,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (this.isViewAlive(this.popoverView)) {
       const showPopover = this.hostVisible && !modalActive && this.popover !== null;
       if (showPopover) {
-        if (!this.composerFullscreen && (attachedNewPage || this.popover !== null)) {
+        if (!this.composerFullscreen && (attachedNewPage || attachedOrElevatedShield || this.popover !== null)) {
           this.bringChildToFront(win, this.popoverView);
         }
         this.clearPopoverIdlePreSizeTimer();
@@ -1734,12 +1792,60 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     })();
   }
 
+  private isTabControlledByAgent(tab: ManagedTab | null): boolean {
+    if (!tab) return false;
+    if ((this.activeTabOps.get(tab.id) ?? 0) > 0) return true;
+    if (this.agentActivity.status === 'running' || this.agentActivity.status === 'paused') {
+      if (this.agentActivity.tabId) {
+        return this.agentActivity.tabId === tab.id;
+      }
+      return tab.id === this.activeTabId;
+    }
+    return false;
+  }
+
+  private isTabInputLocked(tab: ManagedTab | null): boolean {
+    if (!tab || tab.isBlank) return false;
+    if (this.agentActivity.paused) return false;
+    if (this.handover?.tabId === tab.id) return false;
+    if ((this.activeTabOps.get(tab.id) ?? 0) > 0) return true;
+    return this.mode === 'agent_driving' && this.isTabControlledByAgent(tab);
+  }
+
+  private resolveOverlayModeForTab(tab: ManagedTab): BrowserWorkMode {
+    if (this.handover?.tabId === tab.id) return 'waiting_user';
+    if (this.mode === 'annotating' || this.mode === 'recording') return this.mode;
+    if (this.isTabControlledByAgent(tab)) {
+      return this.agentActivity.paused ? 'waiting_user' : 'agent_driving';
+    }
+    return 'idle';
+  }
+
+  private withTabLock<T>(tabId: string, work: () => Promise<T>): Promise<T> {
+    const prev = this.activeTabOps.get(tabId) ?? 0;
+    this.activeTabOps.set(tabId, prev + 1);
+    if (prev === 0 && tabId === this.activeTabId) {
+      this.syncZOrderAndVisibility();
+      void this.syncOverlayForTab(this.tabs.get(tabId) ?? null);
+      this.emitState();
+    }
+    return work().finally(() => {
+      const cur = (this.activeTabOps.get(tabId) ?? 1) - 1;
+      if (cur <= 0) this.activeTabOps.delete(tabId);
+      else this.activeTabOps.set(tabId, cur);
+      if (cur <= 0 && !this.disposing && tabId === this.activeTabId) {
+        this.syncZOrderAndVisibility();
+        void this.syncOverlayForTab(this.tabs.get(tabId) ?? null);
+        this.emitState();
+      }
+    });
+  }
+
   private hasActiveOverlayNeed(tab: ManagedTab): boolean {
     if (tab.isBlank) return false;
-    if (this.mode !== 'idle') return true;
+    if (this.resolveOverlayModeForTab(tab) !== 'idle') return true;
     if (this.annotations.some((item) => item.tabId === tab.id)) return true;
     if (this.handover?.tabId === tab.id) return true;
-    if (this.agentActivity.status !== 'idle') return true;
     if (this.recording.active && this.recording.tabId === tab.id) return true;
     return false;
   }
@@ -1808,10 +1914,11 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.pendingGlowWaveTabId = null;
     }
 
+    const tabMode = this.resolveOverlayModeForTab(tab);
     await this.overlay.syncState(
       wc,
       {
-        mode: this.mode,
+        mode: tabMode,
         glowPreset: this.vault.getSettings().glowPreset,
         glowWaveSeq: wantsGlowWave ? this.glowWaveSeq : 0,
         annotations: this.annotations
@@ -1828,7 +1935,9 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           })),
         activeAnnotationId: this.activeAnnotationId,
         annotationsHidden: this.annotationsHidden,
-        agentActivity: this.agentActivity,
+        agentActivity: this.isTabControlledByAgent(tab)
+          ? this.agentActivity
+          : { runId: null, tabId: null, stepLabel: '', stepCount: 0, paused: false, status: 'idle', cursor: null },
         handover: this.handover && this.handover.tabId === tab.id ? this.handover : null,
         recording: this.recording.active
           ? {
@@ -1882,6 +1991,8 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
           active: tab.id === activeTab?.id,
           isBlank: tab.isBlank,
           mediaCount: this.mediaObserver.getTabCount(tab.id),
+          controlledByAgent: this.isTabControlledByAgent(tab),
+          inputLocked: this.isTabInputLocked(tab),
         };
       });
 
@@ -1949,7 +2060,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   }
 
   broadcastHostEvent(event: unknown): void {
-    for (const view of [this.composerView, this.popoverView]) {
+    for (const view of [this.composerView, this.popoverView, this.shieldView]) {
       const wc = this.getLiveWebContents(view);
       if (wc) {
         wc.send('seed:event', event);
@@ -2486,6 +2597,31 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (this.pendingGlowWaveTabId === tabId) {
       this.pendingGlowWaveTabId = null;
     }
+    if (this.handoverWaiter?.tabId === tabId) {
+      const waiter = this.handoverWaiter;
+      this.handoverWaiter = null;
+      this.handover = null;
+      clearTimeout(waiter.timer);
+      waiter.resolve({ resumed: false, reason: 'tab_closed', url: tab.url, title: tab.title });
+      if (this.mode === 'waiting_user') {
+        this.mode = this.agentActivity.runId ? 'agent_driving' : 'idle';
+      }
+      if (this.agentActivity.status === 'waiting_user') {
+        this.agentActivity = {
+          ...this.agentActivity,
+          status: this.agentActivity.runId ? (this.agentActivity.paused ? 'paused' : 'running') : 'idle',
+        };
+      }
+    } else if (this.handover?.tabId === tabId) {
+      this.handover = null;
+      if (this.mode === 'waiting_user') {
+        this.mode = this.agentActivity.runId ? 'agent_driving' : 'idle';
+      }
+    }
+    if (this.agentActivity.tabId === tabId) {
+      this.agentActivity = { ...this.agentActivity, tabId: null };
+    }
+    this.activeTabOps.delete(tabId);
     this.popover = null;
     this.popoverAnchor = null;
     this.omnibox = null;
@@ -3647,6 +3783,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     } else if (!silentBackground) {
       this.setAgentRunState({
         runId,
+        tabId: input.tabId || this.activeTabId || null,
         stepCount: 0,
         stepLabel: isExternalPluginCaller
           ? `插件驱动代劳剧本「${playbook.name}」`
@@ -3659,10 +3796,29 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
 
     const effectiveTabId = input.tabId || ephemeralTabId;
+    const lockedTabId = effectiveTabId || this.activeTabId || undefined;
+    if (lockedTabId) {
+      const prev = this.activeTabOps.get(lockedTabId) ?? 0;
+      this.activeTabOps.set(lockedTabId, prev + 1);
+      if (prev === 0 && lockedTabId === this.activeTabId) {
+        this.syncZOrderAndVisibility();
+        void this.syncOverlayForTab(this.tabs.get(lockedTabId) ?? null);
+        this.emitState();
+      }
+    }
 
     try {
       const driver: PlaybookExecutionDriver = {
-        invokeBrowserTool: (method, args) => this.handleCapabilityInvokeInner(method, args, input.callerPluginId),
+        invokeBrowserTool: async (method, args) => {
+          if (this.cancelledPlaybookRunIds.has(runId)) {
+            throw new Error('PLAYBOOK_CANCELLED: 代劳剧本已由用户停止。');
+          }
+          const res = await this.handleCapabilityInvokeInner(method, args, input.callerPluginId);
+          if (this.cancelledPlaybookRunIds.has(runId)) {
+            throw new Error('PLAYBOOK_CANCELLED: 代劳剧本已由用户停止。');
+          }
+          return res;
+        },
         extractStructuredData: (req) => this.extractStructuredDataFromTab(req),
         listCompletedDownloadsSince: (sinceMs, filter) => {
           const targetTabId = filter?.tabId?.trim() || effectiveTabId || '';
@@ -3732,6 +3888,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         ...(returnedTabId ? { tab_id: returnedTabId } : {}),
       };
     } finally {
+      this.cancelledPlaybookRunIds.delete(runId);
+      if (lockedTabId) {
+        const cur = (this.activeTabOps.get(lockedTabId) ?? 1) - 1;
+        if (cur <= 0) this.activeTabOps.delete(lockedTabId);
+        else this.activeTabOps.set(lockedTabId, cur);
+      }
       if (ephemeralTabId && !keepLeasedTab) {
         this.disposeEphemeralTab(ephemeralTabId);
       }
@@ -3739,12 +3901,16 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       if (!silentBackground && this.agentActivity.runId === runId) {
         this.setAgentRunState({
           runId: null,
+          tabId: null,
           stepLabel: '',
           paused: false,
           status: 'idle',
         });
       } else {
         this.syncBackgroundThrottling();
+        this.syncZOrderAndVisibility();
+        void this.syncOverlayForTab(this.getActiveTab());
+        this.emitState();
       }
       if (this.activeCapabilityOps === 0) {
         this.scheduleHiddenRenderIdleRelease();
@@ -3856,16 +4022,22 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
   setAgentRunState(patch: Partial<BrowserAgentActivityState>): void {
     const prevMode = this.mode;
     const prevRunId = this.agentActivity.runId;
+    if (patch.runId && patch.runId !== prevRunId && this.handover) {
+      this.resumeHandover('superseded');
+    }
     this.agentActivity = { ...this.agentActivity, ...patch };
     if (this.agentActivity.status === 'running' || this.agentActivity.status === 'paused') {
       this.mode = this.handover ? 'waiting_user' : 'agent_driving';
+      if (!this.agentActivity.tabId && this.activeTabId) {
+        this.agentActivity = { ...this.agentActivity, tabId: this.activeTabId };
+      }
       this.composer.visible = true;
     } else if (this.agentActivity.status === 'waiting_user') {
       this.mode = 'waiting_user';
       this.composer.visible = true;
     } else if (this.mode === 'agent_driving' || this.mode === 'waiting_user') {
       this.mode = 'idle';
-      this.agentActivity = { ...this.agentActivity, cursor: null };
+      this.agentActivity = { ...this.agentActivity, tabId: null, cursor: null };
     }
     // Trigger one clean Lumno edge swell-in wave whenever a new agent run takes control
     if (
@@ -3996,8 +4168,44 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       for (const resume of waiters) resume();
     }
     this.syncBackgroundThrottling();
+    this.syncZOrderAndVisibility();
+    void this.syncOverlayForTab(this.getActiveTab());
+    if (paused && this.hostVisible) {
+      // Hand keyboard/mouse focus directly back to the active webpage when the user clicks "Take over".
+      const activeWc = this.getLiveWebContents(this.getActiveTab()?.view);
+      if (activeWc) activeWc.focus();
+    }
+    this.emitState();
+  }
+
+  cancelPlaybookRun(runId: string): boolean {
+    const cleanId = runId.trim();
+    if (!cleanId) return false;
+    this.cancelledPlaybookRunIds.add(cleanId);
+    if (this.handoverWaiter) {
+      this.resumeHandover('cancelled');
+    }
+    if (this.agentActivity.runId === cleanId) {
+      this.agentActivity = {
+        runId: null,
+        tabId: null,
+        stepLabel: '',
+        stepCount: 0,
+        paused: false,
+        status: 'idle',
+        cursor: null,
+      };
+      if (this.mode === 'agent_driving' || this.mode === 'waiting_user') {
+        this.mode = 'idle';
+      }
+    }
+    const waiters = this.pauseWaiters.splice(0);
+    for (const resume of waiters) resume();
+    this.syncBackgroundThrottling();
+    this.syncZOrderAndVisibility();
     void this.syncOverlayForTab(this.getActiveTab());
     this.emitState();
+    return true;
   }
 
   resumeHandover(reason = 'user_confirmed'): void {
@@ -4006,6 +4214,12 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     this.handover = null;
     if (this.mode === 'waiting_user') {
       this.mode = this.agentActivity.runId ? 'agent_driving' : 'idle';
+    }
+    if (this.agentActivity.status === 'waiting_user') {
+      this.agentActivity = {
+        ...this.agentActivity,
+        status: this.agentActivity.runId ? (this.agentActivity.paused ? 'paused' : 'running') : 'idle',
+      };
     }
     if (waiter) {
       clearTimeout(waiter.timer);
@@ -4017,6 +4231,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
         title: tab?.title ?? '',
       });
     }
+    this.syncZOrderAndVisibility();
     void this.syncOverlayForTab(this.getActiveTab());
     this.emitState();
   }
@@ -4236,7 +4451,85 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     args: Record<string, unknown>,
     callerPluginId?: string,
   ): Promise<unknown> {
-    await this.waitIfPaused();
+    const bypassPause =
+      method === 'open' ||
+      method === 'diagnostics' ||
+      method === 'list_playbooks' ||
+      method === 'save_playbook' ||
+      method === 'save_media' ||
+      (method === 'read' && args.mode === 'media') ||
+      (method === 'tabs' && String(args.action || 'list') === 'list');
+    if (!bypassPause) {
+      await this.waitIfPaused();
+    }
+
+    if (method === 'open') {
+      const explicitTabId = typeof args.tab_id === 'string' && args.tab_id.trim() ? args.tab_id.trim() : undefined;
+      const rawUrl = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : undefined;
+      const forceNewTab = args.new_tab === true;
+      const focusWindow = args.focus_window !== false;
+
+      if (rawUrl) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(rawUrl) && !/^https?:\/\//i.test(rawUrl)) {
+          throw new Error('browser.open 仅允许打开 http:// 或 https:// 协议网址。');
+        }
+        const parsed = new URL(normalizeNavigableUrl(rawUrl));
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('browser.open 仅允许打开 http:// 或 https:// 协议网址。');
+        }
+      }
+
+      let tab: ManagedTab;
+      if (explicitTabId) {
+        tab = this.resolveTargetTab(explicitTabId);
+        if (tab.ephemeralBackground) {
+          tab.ephemeralBackground = false;
+          this.clearBackgroundLease(tab);
+          if (!this.tabOrder.includes(tab.id)) {
+            this.tabOrder.push(tab.id);
+          }
+        }
+        this.switchTab(tab.id);
+        if (rawUrl) {
+          await this.navigate({
+            tabId: tab.id,
+            url: rawUrl,
+            activate: true,
+            initiator: callerPluginId ? 'playbook' : 'agent',
+          });
+        }
+      } else if (rawUrl) {
+        if (forceNewTab) {
+          tab = this.createTabInternal(rawUrl, true);
+        } else {
+          const current = this.getActiveTab();
+          if (current && current.isBlank && this.isViewAlive(current.view)) {
+            await this.navigate({
+              tabId: current.id,
+              url: rawUrl,
+              activate: true,
+              initiator: callerPluginId ? 'playbook' : 'agent',
+            });
+            tab = current;
+          } else {
+            tab = this.openOrReuseRecentTab(rawUrl, true);
+          }
+        }
+      } else {
+        tab = this.ensureInitialTab();
+        this.switchTab(tab.id);
+      }
+
+      this.syncTabMetadata(tab);
+      this.onRequestOpenDelegateView?.(tab.id, { focusWindow });
+      return {
+        ok: true,
+        tab_id: tab.id,
+        url: tab.url,
+        title: tab.title,
+        opened_view: Boolean(this.onRequestOpenDelegateView),
+      };
+    }
 
     if (method === 'tabs') {
       const action = String(args.action || 'list');
@@ -4250,12 +4543,18 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
               : this.openOrReuseRecentTab(args.url, true)
             : this.createTabInternal(undefined, !isBackground);
         createdTabId = created.id;
+        if (!isBackground && this.agentActivity.status === 'running') {
+          this.agentActivity = { ...this.agentActivity, tabId: created.id };
+        }
         this.ensureTabReadyForAutomation(created, { requireActiveCompositor: isBackground });
         if (typeof args.url === 'string' && args.url.trim()) {
           await this.waitForLoadSettle(created, 10_000);
         }
       } else if (action === 'switch' && typeof args.tab_id === 'string') {
         this.switchTab(args.tab_id);
+        if (this.agentActivity.status === 'running') {
+          this.agentActivity = { ...this.agentActivity, tabId: args.tab_id };
+        }
       } else if (action === 'close' && typeof args.tab_id === 'string') {
         this.closeTab(args.tab_id);
       }
@@ -4392,88 +4691,94 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     if (method === 'act') {
       const tab = this.resolveTargetTab(typeof args.tab_id === 'string' ? args.tab_id : undefined);
       if (tab.isBlank) throw new Error('当前标签页为空白页，请先调用 browser_navigate 打开目标网页。');
-      await this.ensureTabViewportReady(tab);
-      const actWc = this.getLiveWebContents(tab.view);
-      if (!actWc) throw new Error('目标浏览器标签页已关闭。');
-      const actInput = args as unknown as BrowserActInput;
-      const humanStepLabel =
-        actInput.action === 'click' || actInput.action === 'double_click'
-          ? '正在点击页面'
-          : actInput.action === 'fill' || actInput.action === 'type'
-            ? '正在填写内容'
-            : actInput.action === 'select'
-              ? '正在选择选项'
-              : actInput.action === 'scroll'
-                ? '正在浏览页面'
-                : actInput.action === 'hover'
-                  ? '正在定位元素'
-                  : '正在操作页面';
-      if (!tab.ephemeralBackground) {
-        this.setAgentRunState({
-          stepCount: this.agentActivity.stepCount + 1,
-          stepLabel: humanStepLabel,
-        });
-      }
-      const popupCapture: { openedTab: ManagedTab | null } = { openedTab: null };
-      this.pendingActPopupCapture = popupCapture;
-      let res;
-      try {
-        res = await this.cdp.performAction(
-          actWc,
-          actInput,
-          tab.refMap,
-          async (cursorEvt) => {
-            this.cursorSeq += 1;
-            const label =
-              cursorEvt.action === 'type'
-                ? '小黑 · 输入中'
-                : cursorEvt.action === 'scroll'
-                  ? '小黑 · 浏览中'
-                  : '小黑';
-            this.agentActivity = {
-              ...this.agentActivity,
-              cursor: {
-                x: cursorEvt.x,
-                y: cursorEvt.y,
-                action: cursorEvt.action,
-                seq: this.cursorSeq,
-                label,
-              },
-            };
-            await this.syncOverlayForTab(tab);
-          },
-        );
-      } finally {
-        if (this.pendingActPopupCapture === popupCapture) {
-          this.pendingActPopupCapture = null;
+      return await this.withTabLock(tab.id, async () => {
+        await this.ensureTabViewportReady(tab);
+        const actWc = this.getLiveWebContents(tab.view);
+        if (!actWc) throw new Error('目标浏览器标签页已关闭。');
+        const actInput = args as unknown as BrowserActInput;
+        const humanStepLabel =
+          actInput.action === 'click' || actInput.action === 'double_click'
+            ? '正在点击页面'
+            : actInput.action === 'fill' || actInput.action === 'type'
+              ? '正在填写内容'
+              : actInput.action === 'select'
+                ? '正在选择选项'
+                : actInput.action === 'scroll'
+                  ? '正在浏览页面'
+                  : actInput.action === 'hover'
+                    ? '正在定位元素'
+                    : '正在操作页面';
+        if (!tab.ephemeralBackground) {
+          this.setAgentRunState({
+            tabId: tab.id,
+            stepCount: this.agentActivity.stepCount + 1,
+            stepLabel: humanStepLabel,
+          });
         }
-      }
-      if (popupCapture.openedTab) {
-        const opened = popupCapture.openedTab;
-        this.ensureTabReadyForAutomation(opened);
-        await this.waitForLoadSettle(opened, 10_000);
-        this.syncTabMetadata(opened);
+        const popupCapture: { openedTab: ManagedTab | null } = { openedTab: null };
+        this.pendingActPopupCapture = popupCapture;
+        let res;
+        try {
+          res = await this.cdp.performAction(
+            actWc,
+            actInput,
+            tab.refMap,
+            async (cursorEvt) => {
+              this.cursorSeq += 1;
+              const label =
+                cursorEvt.action === 'type'
+                  ? '小黑 · 输入中'
+                  : cursorEvt.action === 'scroll'
+                    ? '小黑 · 浏览中'
+                    : '小黑';
+              this.agentActivity = {
+                ...this.agentActivity,
+                cursor: {
+                  x: cursorEvt.x,
+                  y: cursorEvt.y,
+                  action: cursorEvt.action,
+                  seq: this.cursorSeq,
+                  label,
+                },
+              };
+              await this.syncOverlayForTab(tab);
+            },
+          );
+        } finally {
+          if (this.pendingActPopupCapture === popupCapture) {
+            this.pendingActPopupCapture = null;
+          }
+        }
+        if (popupCapture.openedTab) {
+          const opened = popupCapture.openedTab;
+          if (!opened.ephemeralBackground && this.agentActivity.status === 'running') {
+            this.agentActivity = { ...this.agentActivity, tabId: opened.id };
+          }
+          this.ensureTabReadyForAutomation(opened);
+          await this.waitForLoadSettle(opened, 10_000);
+          this.syncTabMetadata(opened);
+          return {
+            ...res,
+            tab_id: opened.id,
+            url: opened.url,
+            title: opened.title,
+            opened_tab_id: opened.id,
+            opened_url: opened.url,
+            opened_title: opened.title,
+          };
+        }
+        if (res.navigated) {
+          await this.waitForLoadSettle(tab, 8_000);
+          tab.refMap.clear();
+        }
+        this.syncTabMetadata(tab);
         return {
           ...res,
-          tab_id: opened.id,
-          url: opened.url,
-          title: opened.title,
-          opened_tab_id: opened.id,
-          opened_url: opened.url,
-          opened_title: opened.title,
+          tab_id: tab.id,
+          url: tab.url,
+          title: tab.title,
         };
-      }
-      if (res.navigated) {
-        await this.waitForLoadSettle(tab, 8_000);
-        tab.refMap.clear();
-      }
-      this.syncTabMetadata(tab);
-      return {
-        ...res,
-        tab_id: tab.id,
-        url: tab.url,
-        title: tab.title,
-      };
+      });
     }
 
     if (method === 'screenshot') {
@@ -4607,53 +4912,55 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       };
 
       const capturesDir = join(this.storageBaseRoot, this.partitionScope, 'captures');
-      try {
-        const longResult: LongScreenshotResult = await captureLongScreenshotOnTab(
-          {
+      return await this.withTabLock(tab.id, async () => {
+        try {
+          const longResult: LongScreenshotResult = await captureLongScreenshotOnTab(
+            {
+              tabId: tab.id,
+              getTabMeta: () => {
+                this.syncTabMetadata(tab);
+                return { url: tab.url, title: tab.title };
+              },
+              evaluateJson: <T>(expr: string) => {
+                const liveWc = this.getLiveWebContents(tab.view);
+                if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
+                return this.cdp.evaluateJson<T>(liveWc, expr);
+              },
+              captureFrame: async ({ clip, format, quality, timeoutMs }) => {
+                const liveWc = this.getLiveWebContents(tab.view);
+                if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
+                this.ensureTabReadyForAutomation(tab, { requireActiveCompositor: true });
+                return await this.cdp.captureScreenshot(liveWc, {
+                  ...(clip ? { clip } : {}),
+                  format,
+                  quality,
+                  timeoutMs,
+                });
+              },
+              dispatchWheel: async (x, y, deltaY) => {
+                const liveWc = this.getLiveWebContents(tab.view);
+                if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
+                await this.cdp.performAction(
+                  liveWc,
+                  { action: 'scroll', x, y, delta_x: 0, delta_y: deltaY },
+                  tab.refMap,
+                );
+              },
+              capturesDir,
+            },
+            longInput,
+          );
+          return longResult;
+        } catch (err) {
+          this.sessionDiagnostics.recordLifecycle({
+            kind: 'screenshot_error',
             tabId: tab.id,
-            getTabMeta: () => {
-              this.syncTabMetadata(tab);
-              return { url: tab.url, title: tab.title };
-            },
-            evaluateJson: <T>(expr: string) => {
-              const liveWc = this.getLiveWebContents(tab.view);
-              if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
-              return this.cdp.evaluateJson<T>(liveWc, expr);
-            },
-            captureFrame: async ({ clip, format, quality, timeoutMs }) => {
-              const liveWc = this.getLiveWebContents(tab.view);
-              if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
-              this.ensureTabReadyForAutomation(tab, { requireActiveCompositor: true });
-              return await this.cdp.captureScreenshot(liveWc, {
-                ...(clip ? { clip } : {}),
-                format,
-                quality,
-                timeoutMs,
-              });
-            },
-            dispatchWheel: async (x, y, deltaY) => {
-              const liveWc = this.getLiveWebContents(tab.view);
-              if (!liveWc) throw new Error('TARGET_TAB_CLOSED: 截图过程中目标标签页已关闭。');
-              await this.cdp.performAction(
-                liveWc,
-                { action: 'scroll', x, y, delta_x: 0, delta_y: deltaY },
-                tab.refMap,
-              );
-            },
-            capturesDir,
-          },
-          longInput,
-        );
-        return longResult;
-      } catch (err) {
-        this.sessionDiagnostics.recordLifecycle({
-          kind: 'screenshot_error',
-          tabId: tab.id,
-          url: tab.url,
-          reason: err instanceof Error ? err.message : String(err),
-        });
-        throw err;
-      }
+            url: tab.url,
+            reason: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
+      });
     }
 
     if (method === 'diagnostics') {
@@ -4823,11 +5130,13 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       // tab bar so the user can directly log in or solve CAPTCHA on the exact live session.
       if (tab.ephemeralBackground) {
         tab.ephemeralBackground = false;
+        this.clearBackgroundLease(tab);
         if (!this.tabOrder.includes(tab.id)) {
           this.tabOrder.push(tab.id);
         }
       }
 
+      const openView = args.open_view === true;
       const handoverId = `ho_${randomUUID().slice(0, 8)}`;
       this.handover = {
         id: handoverId,
@@ -4847,10 +5156,16 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
       this.mode = 'waiting_user';
       this.composer.visible = true;
       this.composer.expanded = false;
-      this.agentActivity = { ...this.agentActivity, status: 'waiting_user', stepLabel: message };
+      this.agentActivity = { ...this.agentActivity, tabId: tab.id, status: 'waiting_user', stepLabel: message };
       this.syncZOrderAndVisibility();
       await this.syncOverlayForTab(tab);
       this.emitState();
+      if (openView) {
+        this.onRequestOpenDelegateView?.(tab.id, { focusWindow: true });
+      }
+      if (this.hostVisible || openView) {
+        this.getLiveWebContents(tab.view)?.focus();
+      }
 
       return await new Promise((resolve) => {
         const timer = setTimeout(() => {
@@ -5082,7 +5397,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
     this.hiddenRenderWindow = null;
     const win = this.getMainWindow();
-    for (const view of [this.composerView, this.popoverView]) {
+    for (const view of [this.composerView, this.popoverView, this.shieldView]) {
       if (!view) continue;
       if (win && !win.isDestroyed() && win.contentView.children.includes(view)) {
         try {
@@ -5098,5 +5413,7 @@ export class BrowserWorkspaceManager implements BuiltinBrowserBridge {
     }
     this.composerView = null;
     this.popoverView = null;
+    this.shieldView = null;
+    this.shieldVisible = false;
   }
 }

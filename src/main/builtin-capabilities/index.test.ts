@@ -64,6 +64,7 @@ describe('builtin capabilities registry (files + terminal)', () => {
     expect(browserSnapshot.capabilities).toEqual(['browser']);
     const browserCap = browserSnapshot.capabilityDefinitions?.find((item) => item.id === 'browser');
     expect(browserCap?.methods.map((m) => m.name)).toEqual([
+      'open',
       'tabs',
       'navigate',
       'snapshot',

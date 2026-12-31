@@ -2688,7 +2688,8 @@ export default class ErpCollectorService extends PluginService {
 > 安全边界与执行特性：宿主执行外部传入的 `yaml` 前会强制执行严格白名单校验——单文件上限 `128 KB`、最多 `60` 步、仅允许白名单动作（`navigate` / `click` / `fill` / `select` / `press_key` / `scroll` / `wait_for` / `extract` / `capture_long_screenshot` / `save_media` / `wait_download` / `handover_login`）、导航地址与插值结果仅允许 `http://` 或 `https://`，并禁止向密码字段硬编码填值（必须使用 `handover_login` 由用户在代劳界面安全登录）。回放引擎原生支持同源及跨域 `<iframe>` 自动穿透、SPA 异步表格轮询等待（`wait_for` 与 `extract` 自动短轮询），以及同 URL 重复导航安全刷新。
 >
 > 后台采集与稳定性增强：
-> - **受控后台静默模式**：`browser.run_playbook` 支持传 `background: true`（在任务专属后台标签中静默执行，不抢焦点、不切换用户活动标签）、`on_login_required: 'handover' | 'fail'`（默认遇登录/验证走客户端统一接管通知并复用原会话续跑）以及 `keep_tab_open: true` + `tab_ttl_ms`（结束后返回 `tab_id` 供插件继续在同标签操作，到期自动回收）；
+> - **受控后台静默模式与显式跳转登录**：`browser.run_playbook` 支持传 `background: true`（在任务专属后台标签中静默执行，不抢焦点、不切换用户活动标签）、`on_login_required: 'handover' | 'fail'`（默认遇登录/验证走客户端统一接管通知并复用原会话续跑）以及 `keep_tab_open: true` + `tab_ttl_ms`（结束后返回 `tab_id` 供插件继续在同标签操作，到期自动回收）；当用户在工作台或插件界面主动点击「去登录」按钮时，可显式调用 `browser.open({ tab_id?, url?, new_tab?, focus_window? })` 或 `browser.handover({ tab_id?, reason: 'login', message, open_view: true })` 直接将客户端切换到「代劳」对应标签页并开放人工输入；
+> - **单标签 AI 驾驶输入锁与显式接管**：AI 或剧本驱动某一标签页期间，该标签页默认启用透明输入保护层以防用户误触点击/滚动/键盘打断执行（同时不影响用户切到其他空闲标签或工作台操作）；用户点击底部或页面提示中的「接管操作」即可暂停任务并立即解锁网页，操作完成后点击「交还继续」重新上锁续跑；触发 `handover` 时会自动解锁目标标签页；
 > - **严格标签绑定与下载归属**：显式传入 `tab_id` 若已关闭或不存在将直接报错（`TARGET_TAB_CLOSED`），禁止静默回退到用户正在看的标签；`wait_download` / `expect_download` 按来源 `tab_id` 严格归属，并发下载不串档，超时显式失败（`DOWNLOAD_TIMEOUT`）；
 > - **后台持续出帧与通用长截图**：宿主通过独立隐藏渲染宿主保障后台切走工作台甚至主窗口最小化时仍可持续出帧，同时开放 `browser.capture_long_screenshot`（及剧本步骤 `action: capture_long_screenshot`），支持整页、内嵌滚动容器与 Canvas 重绘长图拼接，返回受控 `save_path`、实际位移与完整性字段；
 > - **受控媒体嗅探与同会话下载**：开放 `browser.read({ mode: 'media', inspect_manifests?: boolean })` 与 `browser.save_media({ tab_id?, resource_id?, url?, filename?, max_bytes?, timeout_ms? })`，以及线性剧本动作 `action: save_media`（`media_kind?: 'video' | 'audio' | 'any'`、`prefer?: 'largest' | 'highest_resolution' | 'latest'`、`wait_ms?`、`max_bytes?`、`output_key?`）。宿主自动合并 HTTP 206 分段请求、解析 DOM `<video>/<audio>` 与 JSON-LD/OG 元数据及非 DRM 的 RFC 8216 HLS（`.m3u8`）/ ISO DASH（`.mpd`）清单；下载在宿主 `guestSession.fetch` 内完成（跨源严格遵循 `strict-origin-when-cross-origin` Referer 策略），**绝不向插件暴露 Cookie 或鉴权请求头**，严禁下载未在当前页观察到的任意 URL、`blob:` 地址或受 DRM/加密保护的流。剧本 `save_media` 默认优先选择音画合一的完整封装容器（`mp4` / `webm` / `mov`），再回退至 `.m4s` 或非加密 HLS 分片拼装；
@@ -2781,7 +2782,7 @@ export function SyncOrdersButton({ month }: { month: string }) {
 }
 ```
 
-- **底层强类型调用 `useSeedCapability().invoke('browser', method, args)`**：`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的方法（`tabs`、`navigate`、`snapshot`、`screenshot`、`capture_long_screenshot`、`diagnostics`、`read`、`save_media`、`list_playbooks`、`run_playbook`、`save_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
+- **底层强类型调用 `useSeedCapability().invoke('browser', method, args)`**：`@workbench/sdk` 与 `@motus-ai/seed-sdk/workbench` 对 `browser` 的方法（`open`、`tabs`、`navigate`、`snapshot`、`screenshot`、`capture_long_screenshot`、`diagnostics`、`read`、`save_media`、`handover`、`list_playbooks`、`run_playbook`、`save_playbook`）均提供**严格强类型重载**，编译期即可拦截未声明字段（例如 `trigger_source`）或错误返回路径（表格数据在 `res.outputs[outputKey]?.rows`，而非 `res.rows`）：
 
 ```tsx
 import { useItemMutation, useSeedCapability, toast, type SeedBrowserTableOutput } from '@workbench/sdk';

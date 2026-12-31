@@ -1840,6 +1840,22 @@ export class SeedRuntime {
           this.appNotifications.resetBrowserHandoverState();
         }
       },
+      (tabId, options) => {
+        if (!this.isFeatureEnabled('delegate')) return;
+        const win = this.window();
+        if (options?.focusWindow !== false && win && !win.isDestroyed()) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        }
+        this.emit({
+          type: 'home.navigate',
+          target: {
+            destination: 'browser-work',
+            ...(tabId ? { tabId } : {}),
+          },
+        });
+      },
     );
     this.builtinCapabilities.setBrowserBridge(this.browserWorkspace, () =>
       this.isFeatureEnabled('delegate'),
@@ -14772,6 +14788,7 @@ export class SeedRuntime {
       this.browserWorkspace.setComposerExpanded(false);
       this.browserWorkspace.setAgentRunState({
         runId: result.run_id,
+        tabId: activeTab?.id ?? null,
         stepLabel: '正在分析页面…',
         stepCount: 0,
         paused: false,
@@ -14816,6 +14833,14 @@ export class SeedRuntime {
 
   async browserWorkAgentCancel(runId: string) {
     this.browserWorkspace.resumeHandover('cancelled');
+    if (runId.startsWith('pb_run_')) {
+      this.browserWorkspace.cancelPlaybookRun(runId);
+      return {
+        run_id: runId,
+        session_id: '',
+        status: 'cancelled' as const,
+      };
+    }
     const cancelled = (await this.agentRuntime.call({
       type: 'runs.cancel',
       owner_id: 'builtin.browser-work',
