@@ -133,6 +133,7 @@ const SINGLE_LINE_TEXTAREA_HEIGHT = 32;
 const INLINE_WRAP_THRESHOLD = 38;
 const STACKED_MAX_TEXTAREA_HEIGHT = 168;
 const INLINE_COLLAPSE_HYSTERESIS_PX = 28;
+const REPLY_BODY_MAX_HEIGHT = 340;
 const COMPOSER_PILL_PAD_X = 48; // px-6 (24px each side) clears 'pill' shadow
 const COMPOSER_PILL_PAD_Y = 56; // pt-9 (36px top tooltips) + pb-5 (20px bottom shadow clearance)
 const COMPOSER_CARD_PAD_X = 64; // px-8 (32px each side) clears 'launcher' shadow
@@ -174,6 +175,7 @@ function BrowserComposerOverlayInner({
   const isExpandedCardRef = useRef(false);
   const inlineTextareaWidthRef = useRef(0);
   const cardRef = useRef<HTMLDivElement>(null);
+  const replyBodyRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const singleLineMeasureRef = useRef<HTMLSpanElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -395,7 +397,25 @@ function BrowserComposerOverlayInner({
     const padY = expanded ? COMPOSER_CARD_PAD_Y : COMPOSER_PILL_PAD_Y;
     // Use the max of layout rect, offsetHeight, and scrollHeight so animations or transient
     // viewport clamping never under-report the card's true height to the native WebContentsView.
-    const measuredHeight = Math.max(Math.ceil(rect.height), el.offsetHeight, el.scrollHeight);
+    // When the card itself is viewport-clamped (`max-h-full`), add back any height deficit from
+    // the clamped reply scroll region (up to REPLY_BODY_MAX_HEIGHT) so expanding the host window
+    // or transitioning from compact pill -> expanded card immediately receives full desired height.
+    const baseCardHeight = Math.max(Math.ceil(rect.height), el.offsetHeight, el.scrollHeight);
+    let replyDeficit = 0;
+    const replyBodyEl = replyBodyRef.current;
+    if (replyBodyEl) {
+      const scrollViewport = replyBodyEl.querySelector<HTMLElement>('.overflow-y-auto');
+      const innerContent = scrollViewport?.firstElementChild as HTMLElement | null;
+      const naturalReplyHeight = scrollViewport
+        ? Math.max(scrollViewport.scrollHeight, innerContent?.scrollHeight ?? 0)
+        : replyBodyEl.scrollHeight;
+      const desiredReplyHeight = Math.min(REPLY_BODY_MAX_HEIGHT, Math.ceil(naturalReplyHeight));
+      const renderedReplyHeight = Math.ceil(replyBodyEl.getBoundingClientRect().height);
+      if (desiredReplyHeight > renderedReplyHeight) {
+        replyDeficit = desiredReplyHeight - renderedReplyHeight;
+      }
+    }
+    const measuredHeight = baseCardHeight + replyDeficit;
     const measuredWidth = Math.max(Math.ceil(rect.width), el.offsetWidth);
     const height = Math.max(46 + padY, measuredHeight + padY);
     const width = Math.max(360, measuredWidth + padX);
@@ -855,7 +875,7 @@ function BrowserComposerOverlayInner({
         }
       }}
       onDrop={handleDrop}
-      className={`home-slot-panel-enter relative flex w-full flex-col text-foreground ${
+      className={`home-slot-panel-enter relative flex max-h-full min-h-0 w-full flex-col text-foreground ${
         isExpandedCard
           ? 'max-w-[640px] rounded-[18px]'
           : isStackedSurface
@@ -925,8 +945,9 @@ function BrowserComposerOverlayInner({
             {/* Reply Body (hidden when purely awaiting approval/question with no text yet) */}
             {(!awaitingUserAction || Boolean(latestReplyText || chatError)) && (
               <div
+                ref={replyBodyRef}
                 onClick={handleMarkdownLinkClick}
-                className="relative z-[2] flex max-h-[340px] min-h-0 flex-col [&_span[title^='http']]:cursor-pointer"
+                className="relative z-[2] flex max-h-[340px] min-h-0 shrink flex-col [&_span[title^='http']]:cursor-pointer"
               >
                 <Conversation className="min-h-0 flex-1">
                   <ConversationContent className="space-y-2 px-4 py-3 text-[13.5px]">
@@ -955,7 +976,7 @@ function BrowserComposerOverlayInner({
             {/* Embedded Human-First Approval Card */}
             {pendingApproval && (
               <div
-                className={`relative z-[2] ${
+                className={`relative z-[2] min-h-0 shrink overflow-y-auto ${
                   latestReplyText || chatError
                     ? 'border-t border-border/60 bg-muted/15 dark:bg-white/[0.02]'
                     : ''
@@ -975,7 +996,9 @@ function BrowserComposerOverlayInner({
 
             {/* Embedded Interactive Clarification Question Card */}
             {!pendingApproval && pendingQuestion && (
-              <div className={`relative z-[2] ${latestReplyText || chatError ? 'border-t border-border/60' : ''}`}>
+              <div
+                className={`relative z-[2] min-h-0 shrink overflow-y-auto ${latestReplyText || chatError ? 'border-t border-border/60' : ''}`}
+              >
                 <WorkbenchQuestionCard
                   question={pendingQuestion.question}
                   compact
@@ -991,7 +1014,7 @@ function BrowserComposerOverlayInner({
             {!awaitingUserAction && !isRunning && !chatError && latestExplorationDraft && (
               <div
                 data-testid="browser-exploration-playbook-bar"
-                className="relative z-[2] flex items-center justify-between gap-2.5 border-t border-black/[0.06] px-4 py-2 text-[12px] dark:border-white/[0.08]"
+                className="relative z-[2] flex shrink-0 items-center justify-between gap-2.5 border-t border-black/[0.06] px-4 py-2 text-[12px] dark:border-white/[0.08]"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {savedExplorationPlaybook ? (
@@ -1068,7 +1091,7 @@ function BrowserComposerOverlayInner({
 
         {/* Gentle Self-Healing Locator Update Strip (one-click write-back into saved YAML playbook) */}
         {showHealBanner && healProposal && (
-          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] px-3.5 py-2 text-[12px] dark:border-white/[0.08]">
+          <div className="relative z-[2] flex shrink-0 items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] px-3.5 py-2 text-[12px] dark:border-white/[0.08]">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Sparkles size={13.5} className="shrink-0 text-muted-foreground" />
               <Tooltip
@@ -1134,7 +1157,7 @@ function BrowserComposerOverlayInner({
         {/* Attached Annotation & Local File Tray (reuses canonical WorkbenchAttachmentTray) */}
         {hasAttachmentRow && (
           <div
-            className={`relative z-[2] flex flex-col gap-2 px-3.5 pb-0.5 ${
+            className={`relative z-[2] flex shrink-0 flex-col gap-2 px-3.5 pb-0.5 ${
               attachments.length > 0 ? 'pt-3' : 'pt-2.5'
             } ${showReplyCard || showHealBanner ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
           >
@@ -1166,7 +1189,7 @@ function BrowserComposerOverlayInner({
 
         {/* Bottom Control Bar: Handover Capsule / Running Capsule / Follow-up & Idle Input */}
         {isRecordingActive ? null : showHandoverCapsule && state?.handover ? (
-          <div className="relative z-[2] flex min-h-[46px] items-center gap-2.5 py-[7px] pr-[7px] pl-4">
+          <div className="relative z-[2] flex min-h-[46px] shrink-0 items-center gap-2.5 py-[7px] pr-[7px] pl-4">
             <span className="inline-flex size-[7px] shrink-0 rounded-full bg-amber-500" />
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
               {state.handover.message || t('browserWork.composer.handoverDefaultMessage')}
@@ -1190,7 +1213,7 @@ function BrowserComposerOverlayInner({
             </Tooltip>
           </div>
         ) : showRunningCapsule ? (
-          <div className="relative z-[2] flex min-h-[46px] items-center gap-2 py-[7px] pr-[7px] pl-4">
+          <div className="relative z-[2] flex min-h-[46px] shrink-0 items-center gap-2 py-[7px] pr-[7px] pl-4">
             <span
               aria-hidden="true"
               className={`size-[7px] shrink-0 rounded-full ${
@@ -1266,7 +1289,7 @@ function BrowserComposerOverlayInner({
         ) : !awaitingUserAction ? (
           <div
             data-composer-layout={isStackedComposer ? 'stacked' : 'inline'}
-            className={`relative z-[2] grid grid-cols-[auto_1fr_auto] items-center gap-x-1 p-[7px] ${
+            className={`relative z-[2] grid shrink-0 grid-cols-[auto_1fr_auto] items-center gap-x-1 p-[7px] ${
               isStackedComposer ? 'gap-y-1.5' : 'min-h-[46px]'
             } ${showReplyCard && !hasAttachmentRow ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
           >
@@ -1458,7 +1481,7 @@ function BrowserComposerOverlayInner({
           roundedClassName={
             isExpandedCard ? 'rounded-[18px]' : isStackedSurface ? 'rounded-[22px]' : 'rounded-[23px]'
           }
-          className={isExpandedCard ? 'w-full max-w-[640px]' : 'w-full max-w-[596px]'}
+          className={`flex max-h-full min-h-0 flex-col ${isExpandedCard ? 'w-full max-w-[640px]' : 'w-full max-w-[596px]'}`}
         >
           {cardSurface}
         </WorkbenchVoiceBeam>

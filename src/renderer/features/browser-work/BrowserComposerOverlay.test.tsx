@@ -488,5 +488,14 @@ describe('BrowserComposerOverlay teach-by-demonstration draft card & heal strip'
 
     await screen.findByText(/已存为代劳剧本/);
     expect(screen.getByRole('button', { name: '再跑一次' })).toBeTruthy();
+
+    // Expanded card clamps itself inside the native WebContentsView (`max-h-full min-h-0`)
+    // so small/restored windows shrink the scrollable reply body instead of clipping the top header.
+    const card = document.querySelector('[data-beam]') as HTMLElement;
+    expect(card.className).toContain('max-h-full');
+    expect(card.className).toContain('min-h-0');
+    const playbookBar = screen.getByTestId('browser-exploration-playbook-bar');
+    expect(playbookBar.className).toContain('shrink-0');
+    expect(playbookBar.className).not.toContain('emerald');
   });
 });
