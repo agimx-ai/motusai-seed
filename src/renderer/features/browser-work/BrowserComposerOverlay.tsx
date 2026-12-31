@@ -991,7 +991,7 @@ function BrowserComposerOverlayInner({
             {!awaitingUserAction && !isRunning && !chatError && latestExplorationDraft && (
               <div
                 data-testid="browser-exploration-playbook-bar"
-                className="relative z-[2] flex items-center justify-between gap-2.5 border-t border-black/[0.06] bg-black/[0.025] px-4 py-2 text-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]"
+                className="relative z-[2] flex items-center justify-between gap-2.5 border-t border-black/[0.06] px-4 py-2 text-[12px] dark:border-white/[0.08]"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {savedExplorationPlaybook ? (
@@ -1068,7 +1068,7 @@ function BrowserComposerOverlayInner({
 
         {/* Gentle Self-Healing Locator Update Strip (one-click write-back into saved YAML playbook) */}
         {showHealBanner && healProposal && (
-          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] bg-black/[0.025] px-3.5 py-2 text-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]">
+          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] px-3.5 py-2 text-[12px] dark:border-white/[0.08]">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Sparkles size={13.5} className="shrink-0 text-muted-foreground" />
               <Tooltip

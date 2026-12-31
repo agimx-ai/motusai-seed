@@ -2447,9 +2447,8 @@
       "send": "Send to Hey"
     },
     "shield": {
-      "ariaLabel": "AI is controlling this page. Click Take over to interact manually.",
-      "lockedHint": "Hey is controlling this page",
-      "takeOverAction": "Take over"
+      "ariaLabel": "Hey is controlling this page. Click Take over below to interact manually.",
+      "lockedHint": "Hey is controlling this page"
     },
     "modals": {
       "savePlaybookTitle": "Save Playbook",

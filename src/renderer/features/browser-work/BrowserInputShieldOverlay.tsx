@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Lock, Hand } from 'lucide-react';
-import { Button } from '@motus-ai/seed-sdk/react';
+import { Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  getLiquidGlassFloatingStyle,
-  useResolvedGlassAppearance,
-} from '../../components/LiquidGlass';
+import type {
+  SeedInstalledPlugin,
+  SeedThemeBindings,
+  SeedThemePreference,
+} from '../../../shared/contracts';
+import { getLiquidGlassFloatingStyle } from '../../components/LiquidGlass';
 import { useTheme } from '../../hooks/use-theme';
 import { useReducedMotion } from '../../hooks/use-reduced-motion';
 
@@ -16,17 +17,38 @@ import { useReducedMotion } from '../../hooks/use-reduced-motion';
  * Prevents accidental human mouse clicks, wheel scrolling, context menus, and stray typing
  * from disrupting active AI / Playbook runs without interfering with CDP input dispatch
  * or target-page DOM / screenshots. Clicking anywhere on the locked page displays a subtle
- * floating hint pill with a one-click "Take over" button.
+ * non-interactive floating status pill (take-over controls live solely in the bottom capsule).
  */
 export function BrowserInputShieldOverlay() {
   const { t } = useTranslation();
-  const { resolvedTheme } = useTheme();
-  const glassAppearance = useResolvedGlassAppearance(resolvedTheme);
+  const [themePreference, setThemePreference] = useState<SeedThemePreference>('system');
+  const [themeBindings, setThemeBindings] = useState<SeedThemeBindings | undefined>(undefined);
+  const [plugins, setPlugins] = useState<SeedInstalledPlugin[] | undefined>(undefined);
+  const { resolvedTheme } = useTheme(themePreference, { bindings: themeBindings, plugins });
   const reducedMotion = useReducedMotion();
   const [hintVisible, setHintVisible] = useState(false);
-  const [takingOver, setTakingOver] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
-  const pillHoveredRef = useRef(false);
+
+  useEffect(() => {
+    const applySnapshot = (snap?: {
+      themePreference?: SeedThemePreference;
+      themeBindings?: SeedThemeBindings;
+      plugins?: SeedInstalledPlugin[];
+    }) => {
+      if (!snap) return;
+      if (snap.themePreference) setThemePreference(snap.themePreference);
+      if (snap.themeBindings !== undefined) setThemeBindings(snap.themeBindings);
+      if (snap.plugins) setPlugins(snap.plugins);
+    };
+
+    void window.motusSeed?.snapshot?.().then(applySnapshot).catch(() => undefined);
+    const unsub = window.motusSeed?.subscribe?.((ev) => {
+      if (ev.type === 'snapshot.changed') {
+        applySnapshot(ev.snapshot);
+      }
+    });
+    return () => unsub?.();
+  }, []);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -38,9 +60,7 @@ export function BrowserInputShieldOverlay() {
   const scheduleHide = useCallback(() => {
     clearHideTimer();
     hideTimerRef.current = window.setTimeout(() => {
-      if (!pillHoveredRef.current) {
-        setHintVisible(false);
-      }
+      setHintVisible(false);
       hideTimerRef.current = null;
     }, 3200);
   }, [clearHideTimer]);
@@ -66,18 +86,6 @@ export function BrowserInputShieldOverlay() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [revealHint]);
 
-  const handleTakeOver = useCallback(async () => {
-    if (takingOver) return;
-    setTakingOver(true);
-    clearHideTimer();
-    try {
-      await window.motusSeed.browserWorkSetAgentPaused(true);
-      setHintVisible(false);
-    } finally {
-      setTakingOver(false);
-    }
-  }, [clearHideTimer, takingOver]);
-
   const handleBlockedInteraction = useCallback(
     (event: React.SyntheticEvent) => {
       event.preventDefault();
@@ -99,43 +107,19 @@ export function BrowserInputShieldOverlay() {
       className="fixed inset-0 select-none overflow-hidden bg-transparent"
     >
       <div
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        onMouseEnter={() => {
-          pillHoveredRef.current = true;
-          clearHideTimer();
-        }}
-        onMouseLeave={() => {
-          pillHoveredRef.current = false;
-          scheduleHide();
-        }}
-        style={getLiquidGlassFloatingStyle(glassAppearance, {
-          radius: 999,
-          elevated: true,
-        })}
-        className={`pointer-events-auto fixed left-1/2 top-3.5 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-foreground ${
+        style={getLiquidGlassFloatingStyle(resolvedTheme, 'pill')}
+        className={`pointer-events-none fixed left-1/2 top-3.5 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-foreground ${
           reducedMotion ? '' : 'transition-all duration-200 ease-out'
         } ${
           hintVisible
             ? 'translate-y-0 opacity-100'
-            : 'pointer-events-none -translate-y-2 opacity-0'
+            : '-translate-y-2 opacity-0'
         }`}
         role="status"
         aria-live="polite"
       >
         <Lock size={13} strokeWidth={2} className="shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="whitespace-nowrap">{t('browserWork.shield.lockedHint')}</span>
-        <Button
-          type="button"
-          size="xs"
-          variant="default"
-          disabled={takingOver}
-          onClick={() => void handleTakeOver()}
-          className="h-6 rounded-full px-2.5 text-[11.5px] font-medium"
-        >
-          <Hand size={11.5} aria-hidden="true" />
-          <span>{t('browserWork.shield.takeOverAction')}</span>
-        </Button>
       </div>
     </div>
   );

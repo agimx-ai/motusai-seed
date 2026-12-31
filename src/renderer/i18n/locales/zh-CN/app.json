@@ -2447,9 +2447,8 @@
       "send": "发送给小黑"
     },
     "shield": {
-      "ariaLabel": "AI 正在操作当前网页，点击接管操作后可手动控制",
-      "lockedHint": "小黑正在操作此页面",
-      "takeOverAction": "接管操作"
+      "ariaLabel": "小黑正在操作当前网页，如需手动控制请点击下方接管操作",
+      "lockedHint": "小黑正在操作此页面"
     },
     "modals": {
       "savePlaybookTitle": "保存代劳剧本",
