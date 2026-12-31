@@ -26,7 +26,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
-import { Tooltip } from '@motus-ai/seed-sdk/react';
+import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BrowserExplorationPlaybookDraft } from '../../../shared/browser-exploration-playbook';
 import type { BuiltinAgentQuestionResponseItem } from '../../../shared/agent-runtime';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
@@ -991,19 +991,19 @@ function BrowserComposerOverlayInner({
             {!awaitingUserAction && !isRunning && !chatError && latestExplorationDraft && (
               <div
                 data-testid="browser-exploration-playbook-bar"
-                className="relative z-[2] flex items-center justify-between gap-2.5 border-t border-black/[0.06] bg-emerald-500/[0.06] px-4 py-2 text-[12px] dark:border-white/[0.08] dark:bg-emerald-400/[0.09]"
+                className="relative z-[2] flex items-center justify-between gap-2.5 border-t border-black/[0.06] bg-black/[0.025] px-4 py-2 text-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {savedExplorationPlaybook ? (
-                    <Check size={13.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <Check size={13.5} className="shrink-0 text-success" />
                   ) : (
-                    <Sparkles size={13.5} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <Sparkles size={13.5} className="shrink-0 text-muted-foreground" />
                   )}
-                  <span className="min-w-0 flex-1 truncate text-foreground/90">
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
                     {savedExplorationPlaybook ? (
                       <>
                         {t('browserWork.composer.savedAsPlaybook')}
-                        <span className="ml-1 font-medium">
+                        <span className="ml-1 font-medium text-foreground">
                           {t('browserWork.composer.quotedName', {
                             name: savedExplorationPlaybook.name,
                           })}
@@ -1017,21 +1017,25 @@ function BrowserComposerOverlayInner({
                   </span>
                 </div>
                 {savedExplorationPlaybook ? (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     onClick={() => {
                       void window.motusSeed.browserWorkPlaybookRun({
                         playbookId: savedExplorationPlaybook.id,
                       });
                     }}
-                    className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-emerald-700 shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.14] dark:text-emerald-300 dark:hover:bg-white/[0.20]"
+                    className="h-7 px-2.5 text-[11.5px]"
                   >
                     <Play size={10} className="fill-current" />
                     <span>{t('browserWork.composer.runAgain')}</span>
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     data-testid="browser-save-exploration-playbook"
                     disabled={openingDraftSave}
                     onMouseDown={(event) => event.stopPropagation()}
@@ -1051,11 +1055,11 @@ function BrowserComposerOverlayInner({
                         })
                         .finally(() => setOpeningDraftSave(false));
                     }}
-                    className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+                    className="h-7 px-2.5 text-[11.5px]"
                   >
                     {openingDraftSave && <Loader2 size={11} className="animate-spin" />}
                     <span>{t('browserWork.composer.saveAsPlaybook')}</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
@@ -1064,20 +1068,20 @@ function BrowserComposerOverlayInner({
 
         {/* Gentle Self-Healing Locator Update Strip (one-click write-back into saved YAML playbook) */}
         {showHealBanner && healProposal && (
-          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] bg-[#007aff]/[0.07] px-3.5 py-2 text-[12px] dark:border-white/[0.08] dark:bg-[#0a84ff]/[0.12]">
+          <div className="relative z-[2] flex items-center justify-between gap-2.5 rounded-t-[17px] border-b border-black/[0.06] bg-black/[0.025] px-3.5 py-2 text-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Sparkles size={13.5} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
+              <Sparkles size={13.5} className="shrink-0 text-muted-foreground" />
               <Tooltip
                 content={t('browserWork.composer.healBannerTooltip', {
                   name: healProposal.playbook_name,
                 })}
                 side="top"
               >
-                <div className="min-w-0 flex-1 truncate text-foreground/90">
-                  <span className="font-medium">
+                <div className="min-w-0 flex-1 truncate text-muted-foreground">
+                  <span className="font-medium text-foreground">
                     {t('browserWork.composer.quotedName', { name: healProposal.playbook_name })}
                   </span>
-                  <span className="text-muted-foreground">
+                  <span>
                     {(() => {
                       const first = healProposal.changes[0];
                       const prevLabel = first?.previous_locator?.name || first?.previous_locator?.fallback_css;
@@ -1097,16 +1101,20 @@ function BrowserComposerOverlayInner({
               </Tooltip>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
                 disabled={applyingHeal}
                 onClick={() => void window.motusSeed.browserWorkPlaybookHealDismiss()}
-                className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.10]"
+                className="h-7 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
               >
                 {t('browserWork.composer.healDismissShort')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="outline"
+                size="xs"
                 disabled={applyingHeal}
                 onClick={() => {
                   setApplyingHeal(true);
@@ -1114,11 +1122,11 @@ function BrowserComposerOverlayInner({
                     .browserWorkPlaybookHealApply(healProposal.id)
                     .finally(() => setApplyingHeal(false));
                 }}
-                className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white disabled:opacity-50 dark:bg-white/[0.14] dark:text-[#0a84ff] dark:hover:bg-white/[0.20]"
+                className="h-7 px-2.5 text-[11.5px]"
               >
                 {applyingHeal && <Loader2 size={11} className="animate-spin" />}
                 <span>{t('browserWork.composer.healApplyShort')}</span>
-              </button>
+              </Button>
             </div>
           </div>
         )}
