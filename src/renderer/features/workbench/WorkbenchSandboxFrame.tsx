@@ -909,6 +909,9 @@ export function WorkbenchSandboxFrame({
                   req.force ? { force: true } : undefined,
                 );
                 break;
+              case 'ai.retrieval_models':
+                result = await window.motusSeed.workbenchListRetrievalModels();
+                break;
               case 'ai.generateText':
                 result = await window.motusSeed.workbenchRunAI({
                   prompt: req.prompt,
@@ -928,6 +931,26 @@ export function WorkbenchSandboxFrame({
                   ...(req.thinking ? { thinking: req.thinking } : {}),
                   ...(typeof req.maxTokens === 'number' ? { maxTokens: req.maxTokens } : {}),
                   ...(Array.isArray(req.images) && req.images.length > 0 ? { images: req.images } : {}),
+                });
+                break;
+              case 'ai.embed':
+                result = await window.motusSeed.workbenchEmbedAI({
+                  ...(currentAppId ? { appId: currentAppId } : {}),
+                  inputs: req.inputs,
+                  ...(req.model ? { model: req.model } : {}),
+                  ...(req.route ? { route: req.route } : {}),
+                  ...(typeof req.dimensions === 'number' ? { dimensions: req.dimensions } : {}),
+                  ...(req.instruct ? { instruct: req.instruct } : {}),
+                });
+                break;
+              case 'ai.rerank':
+                result = await window.motusSeed.workbenchRerankAI({
+                  ...(currentAppId ? { appId: currentAppId } : {}),
+                  query: req.query,
+                  documents: req.documents,
+                  ...(req.model ? { model: req.model } : {}),
+                  ...(typeof req.topN === 'number' ? { topN: req.topN } : {}),
+                  ...(req.instruct ? { instruct: req.instruct } : {}),
                 });
                 break;
               case 'ui.toast':

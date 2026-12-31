@@ -583,6 +583,7 @@ export function registerIpc(runtime: SeedRuntime) {
       .parse(input);
     return runtime.workbenchListModels(parsed);
   });
+  handle(ipcChannels.workbenchListRetrievalModels, () => runtime.workbenchListRetrievalModels());
   handle(ipcChannels.workbenchRunAI, (_event, input) => {
     const parsed = z
       .object({
@@ -611,6 +612,59 @@ export function registerIpc(runtime: SeedRuntime) {
       .strict()
       .parse(input);
     return runtime.workbenchRunAI(parsed);
+  });
+  const retrievalWireItemSchema = z
+    .object({
+      text: z.string().max(200_000).optional(),
+      image: z.string().max(15_000_000).optional(),
+      fileId: z.string().trim().min(1).max(128).optional(),
+    })
+    .strict()
+    .refine(
+      (item) => Boolean((item.text && item.text.trim()) || (item.image && item.image.trim()) || item.fileId),
+      '至少需要提供 text、image 或 fileId 之一。',
+    );
+  handle(ipcChannels.workbenchEmbedAI, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(128).optional(),
+        inputs: z
+          .array(retrievalWireItemSchema)
+          .min(1)
+          .max(32)
+          .refine(
+            (items) => items.reduce((sum, item) => sum + (item.image?.length ?? 0), 0) <= 30_000_000,
+            '单次请求图片总大小超过上限。',
+          ),
+        model: z.string().trim().min(1).max(200).optional(),
+        route: z.enum(['auto', 'text', 'multimodal']).optional(),
+        dimensions: z.number().int().min(64).max(4096).optional(),
+        instruct: z.string().trim().max(2000).optional(),
+      })
+      .strict()
+      .parse(input);
+    return runtime.workbenchEmbedAI(parsed);
+  });
+  handle(ipcChannels.workbenchRerankAI, (_event, input) => {
+    const parsed = z
+      .object({
+        appId: z.string().min(1).max(128).optional(),
+        query: retrievalWireItemSchema,
+        documents: z.array(retrievalWireItemSchema).min(1).max(100),
+        model: z.string().trim().min(1).max(200).optional(),
+        topN: z.number().int().min(1).max(100).optional(),
+        instruct: z.string().trim().max(2000).optional(),
+      })
+      .strict()
+      .refine(
+        (payload) =>
+          (payload.query.image?.length ?? 0) +
+            payload.documents.reduce((sum, item) => sum + (item.image?.length ?? 0), 0) <=
+          30_000_000,
+        '单次请求图片总大小超过上限。',
+      )
+      .parse(input);
+    return runtime.workbenchRerankAI(parsed);
   });
   handle(ipcChannels.workbenchInvokeCapability, (_event, input) => {
     const parsed = z

@@ -1447,6 +1447,8 @@ export class SeedPluginHost {
                     'ai_transcription_relay',
                     'ai_web_search',
                     'ai_web_read',
+                    'ai_embed',
+                    'ai_rerank',
                     'get_ai_capabilities_status',
                     'list_publish_channels',
                     'list_channel_publications',

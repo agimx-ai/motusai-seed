@@ -963,6 +963,89 @@ export type WorkbenchAIObjectResult<T = unknown> = {
   model_id?: string;
 };
 
+export type WorkbenchAIRetrievalItemInput =
+  | string
+  | {
+      text?: string;
+      image?: WorkbenchAIImageInput;
+      fileId?: string;
+      file_id?: string;
+    };
+
+export type WorkbenchAIRetrievalItemWire = {
+  text?: string;
+  image?: string;
+  fileId?: string;
+};
+
+export type WorkbenchAIRetrievalUsage = {
+  input_tokens: number;
+  image_tokens: number;
+  total_tokens: number;
+};
+
+export type WorkbenchAIEmbedInput = {
+  inputs: WorkbenchAIRetrievalItemInput[];
+  model?: string;
+  route?: 'auto' | 'text' | 'multimodal';
+  dimensions?: number;
+  instruct?: string;
+};
+
+export type WorkbenchAIEmbedResult = {
+  model_id: string;
+  upstream_model_id?: string;
+  provider?: string;
+  route?: 'text' | 'multimodal';
+  dimensions: number;
+  embeddings: Array<{ index: number; values: number[] }>;
+  usage?: WorkbenchAIRetrievalUsage;
+};
+
+export type WorkbenchAIRerankInput = {
+  query: WorkbenchAIRetrievalItemInput;
+  documents: WorkbenchAIRetrievalItemInput[];
+  model?: string;
+  topN?: number;
+  top_n?: number;
+  instruct?: string;
+};
+
+export type WorkbenchAIRerankResult = {
+  model_id: string;
+  upstream_model_id?: string;
+  provider?: string;
+  results: Array<{ index: number; relevance_score: number }>;
+  usage?: WorkbenchAIRetrievalUsage;
+};
+
+export type WorkbenchAIRetrievalModelSummary = {
+  model_id: string;
+  display_name: string;
+  model_type: 'embedding' | 'rerank';
+  provider?: string;
+  supports_multimodal: boolean;
+  badge?: string | null;
+  is_default?: boolean;
+};
+
+export type WorkbenchAIRetrievalCatalog = {
+  embedding: {
+    enabled: boolean;
+    configured?: boolean;
+    default_model_id: string;
+    supports_multimodal: boolean;
+    models: WorkbenchAIRetrievalModelSummary[];
+  };
+  rerank: {
+    enabled: boolean;
+    configured?: boolean;
+    default_model_id: string;
+    supports_multimodal: boolean;
+    models: WorkbenchAIRetrievalModelSummary[];
+  };
+};
+
 export function normalizeWorkbenchAIImageMime(
   raw?: string | null,
   filename?: string | null,
@@ -1039,6 +1122,25 @@ export type WorkbenchBridgeRequest =
       thinking?: WorkbenchAIThinkingLevel;
       maxTokens?: number;
       images?: WorkbenchAIImageWire[];
+    }
+  | {
+      type: 'ai.embed';
+      inputs: WorkbenchAIRetrievalItemWire[];
+      model?: string;
+      route?: 'auto' | 'text' | 'multimodal';
+      dimensions?: number;
+      instruct?: string;
+    }
+  | {
+      type: 'ai.rerank';
+      query: WorkbenchAIRetrievalItemWire;
+      documents: WorkbenchAIRetrievalItemWire[];
+      model?: string;
+      topN?: number;
+      instruct?: string;
+    }
+  | {
+      type: 'ai.retrieval_models';
     }
   | { type: 'ui.toast'; tone: 'info' | 'success' | 'warning' | 'error'; message: string }
   | { type: 'ui.badge'; count: number; dot?: boolean; tone?: WorkbenchBadgeTone; autoClearOnFocus?: boolean }

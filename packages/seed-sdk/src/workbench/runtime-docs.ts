@@ -203,6 +203,7 @@ export default defineEdgeExtension({
 - **微应用内模型选择、思考等级与多模态 AI 推理（\`<ModelPicker />\` / \`useModels\` / \`useWorkbenchAI\`）**：
   - 让用户在微应用内选模型和思考等级时，直接使用 \`@workbench/ui\` 同源组件 **\`<ModelPicker />\`**（内部自动调用 \`useModels()\`，自带搜索、组织分组、视觉/推理能力徽标与思考等级滑块；仅需看图模型时加 \`requireVision\`，禁止手写模型下拉框）；
   - 需要纯文本/看图问答/模型评测时调用 \`useWorkbenchAI().generateText({ prompt, images?, systemPrompt?, model?, thinking?, maxTokens? })\`（返回 \`{ text, reasoning?, usage?, model_id?, finish_reason? }\`），需要严格 JSON 结构化输出时调用 \`generateObject({ ..., jsonSchema })\`；
+  - 需要**以图搜图 / 跨模态图文检索 / 语义召回与重排**时，直接调用 \`useWorkbenchAI().embed({ inputs, model?, dimensions?, instruct? })\` 与 \`rerank({ query, documents, model?, topN?, instruct? })\`（以及 \`listRetrievalModels()\` 查询当前已配置的向量化/重排模型目录；前端支持传入纯文本、\`File\`/\`Blob\`、Data URL、\`https://\` 图片链接或 Edge \`fileId\`；在 Edge 云函数服务端批量建库或后端检索时则直接调用 \`ctx.ai.embed(...)\` / \`ctx.ai.rerank(...)\` / \`ctx.ai.generateText(...)\` / \`ctx.ai.generateObject(...)\`，需管理员在 Edge 管理台为该函数开启 \`ai\` 权限；**严禁让工作台自己索要百炼/OpenAI API Key 或手工配置出网白名单**）；
   - **图片必须通过 \`images\` 数组传入**（原生支持 \`File\` / \`Blob\`、\`data:image/...;base64,...\` Data URL 或 \`{ mimeType, data }\`，单次最多 10 张 PNG/JPEG/WebP/GIF，单张上限 10 MB），**严禁把图片 Base64 拼进纯文本 \`prompt\`**。最小写法骨架：
 
 \`\`\`tsx
@@ -987,6 +988,60 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
     usage?: WorkbenchAIUsage;
     model_id?: string;
   };
+  export type WorkbenchAIRetrievalItemInput =
+    | string
+    | {
+        text?: string;
+        image?: WorkbenchAIImageInput;
+        fileId?: string;
+        file_id?: string;
+      };
+  export type WorkbenchAIRetrievalUsage = {
+    input_tokens: number;
+    image_tokens: number;
+    total_tokens: number;
+  };
+  export type WorkbenchAIEmbedResult = {
+    model_id: string;
+    upstream_model_id?: string;
+    provider?: string;
+    route?: 'text' | 'multimodal';
+    dimensions: number;
+    embeddings: Array<{ index: number; values: number[] }>;
+    usage?: WorkbenchAIRetrievalUsage;
+  };
+  export type WorkbenchAIRerankResult = {
+    model_id: string;
+    upstream_model_id?: string;
+    provider?: string;
+    results: Array<{ index: number; relevance_score: number }>;
+    usage?: WorkbenchAIRetrievalUsage;
+  };
+  export type WorkbenchAIRetrievalModelSummary = {
+    model_id: string;
+    display_name: string;
+    model_type: 'embedding' | 'rerank';
+    provider?: string;
+    supports_multimodal: boolean;
+    badge?: string | null;
+    is_default?: boolean;
+  };
+  export type WorkbenchAIRetrievalCatalog = {
+    embedding: {
+      enabled: boolean;
+      configured?: boolean;
+      default_model_id: string;
+      supports_multimodal: boolean;
+      models: WorkbenchAIRetrievalModelSummary[];
+    };
+    rerank: {
+      enabled: boolean;
+      configured?: boolean;
+      default_model_id: string;
+      supports_multimodal: boolean;
+      models: WorkbenchAIRetrievalModelSummary[];
+    };
+  };
   export function useWorkbenchAI(): {
     generateText: (input: {
       prompt: string;
@@ -1005,6 +1060,22 @@ export const WORKBENCH_SDK_DTS = `declare module '@workbench/sdk' {
       maxTokens?: number;
       images?: WorkbenchAIImageInput[];
     }) => Promise<WorkbenchAIObjectResult<T>>;
+    embed: (input: {
+      inputs: WorkbenchAIRetrievalItemInput[];
+      model?: string;
+      route?: 'auto' | 'text' | 'multimodal';
+      dimensions?: number;
+      instruct?: string;
+    }) => Promise<WorkbenchAIEmbedResult>;
+    rerank: (input: {
+      query: WorkbenchAIRetrievalItemInput;
+      documents: WorkbenchAIRetrievalItemInput[];
+      model?: string;
+      topN?: number;
+      top_n?: number;
+      instruct?: string;
+    }) => Promise<WorkbenchAIRerankResult>;
+    listRetrievalModels: () => Promise<WorkbenchAIRetrievalCatalog>;
     busy: boolean;
   };
   export type WorkbenchCopilotStarterPrompt = {
@@ -1466,6 +1537,66 @@ declare module '@motus-ai/edge-function-sdk' {
     };
     secrets: {
       get: (key: string) => Promise<string | undefined>;
+    };
+    /** Platform AI capabilities governed by the Edge function 'ai' permission toggle (zero custom API keys or HTTP whitelist required). */
+    ai: {
+      embed: (input: {
+        inputs: Array<string | { text?: string; image?: string; fileId?: string; file_id?: string }>;
+        model?: string;
+        route?: 'auto' | 'text' | 'multimodal';
+        dimensions?: number;
+        instruct?: string;
+      }) => Promise<{
+        model_id: string;
+        upstream_model_id: string;
+        provider: string;
+        route: 'text' | 'multimodal';
+        dimensions: number;
+        embeddings: Array<{ index: number; values: number[] }>;
+        usage: { input_tokens: number; image_tokens: number; total_tokens: number };
+      }>;
+      rerank: (input: {
+        query: string | { text?: string; image?: string; fileId?: string; file_id?: string };
+        documents: Array<string | { text?: string; image?: string; fileId?: string; file_id?: string }>;
+        model?: string;
+        topN?: number;
+        top_n?: number;
+        instruct?: string;
+      }) => Promise<{
+        model_id: string;
+        upstream_model_id: string;
+        provider: string;
+        results: Array<{ index: number; relevance_score: number }>;
+        usage: { input_tokens: number; image_tokens: number; total_tokens: number };
+      }>;
+      generateText: (input: {
+        prompt: string;
+        systemPrompt?: string;
+        model?: string;
+        maxTokens?: number;
+        temperature?: number;
+        images?: Array<{ mimeType: string; data: string } | { fileId: string } | string>;
+      }) => Promise<{
+        text: string;
+        raw_text: string;
+        model_id: string;
+        usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+        finish_reason?: string;
+      }>;
+      generateObject: <T = unknown>(input: {
+        prompt: string;
+        systemPrompt?: string;
+        jsonSchema: Record<string, unknown>;
+        model?: string;
+        maxTokens?: number;
+        temperature?: number;
+        images?: Array<{ mimeType: string; data: string } | { fileId: string } | string>;
+      }) => Promise<{
+        object: T;
+        raw_text: string;
+        model_id: string;
+        usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+      }>;
     };
   };
   export type EdgeExtensionHookDef = {

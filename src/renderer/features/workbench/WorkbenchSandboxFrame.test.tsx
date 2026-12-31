@@ -2489,4 +2489,136 @@ describe('WorkbenchSandboxFrame protocol sandbox', () => {
       );
     });
   });
+
+  it('forwards ai.retrieval_models, ai.embed, and ai.rerank across the sandbox bridge with appId', async () => {
+    const workbenchListRetrievalModels = vi.fn().mockResolvedValue({
+      embedding: {
+        enabled: true,
+        default_model_id: 'qwen3-vl-embedding',
+        supports_multimodal: true,
+        models: [{ model_id: 'qwen3-vl-embedding', display_name: 'Qwen3 VL Embedding', model_type: 'embedding', supports_multimodal: true, is_default: true }],
+      },
+      rerank: {
+        enabled: true,
+        default_model_id: 'qwen3-vl-rerank',
+        supports_multimodal: true,
+        models: [{ model_id: 'qwen3-vl-rerank', display_name: 'Qwen3 VL Rerank', model_type: 'rerank', supports_multimodal: true, is_default: true }],
+      },
+    });
+    const workbenchEmbedAI = vi.fn().mockResolvedValue({
+      model_id: 'qwen3-vl-embedding',
+      route: 'multimodal',
+      dimensions: 2,
+      embeddings: [{ index: 0, values: [0.25, 0.75] }],
+    });
+    const workbenchRerankAI = vi.fn().mockResolvedValue({
+      model_id: 'qwen3-vl-rerank',
+      results: [{ index: 1, relevance_score: 0.96 }],
+    });
+
+    Object.defineProperty(window, 'motusSeed', {
+      configurable: true,
+      value: {
+        workbenchCall: vi.fn().mockResolvedValue(undefined),
+        workbenchCopilotSync: vi.fn().mockResolvedValue(undefined),
+        workbenchListRetrievalModels,
+        workbenchEmbedAI,
+        workbenchRerankAI,
+      },
+    });
+    Object.defineProperty(window, 'motusWindow', {
+      configurable: true,
+      value: { platform: 'darwin' },
+    });
+
+    const { container } = render(
+      <WorkbenchSandboxFrame
+        appId="cap-finder"
+        bundle={null}
+        resolvedTheme="light"
+        onRuntimeError={vi.fn()}
+        onRequestAutoFix={vi.fn()}
+        onRequestRollback={vi.fn()}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement;
+    const postMessage = vi.fn();
+    const fakeContentWindow = { postMessage } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-retrieval-models',
+            request: { type: 'ai.retrieval_models' },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-ai-embed',
+            request: {
+              type: 'ai.embed',
+              inputs: [{ text: '28mm 白色瓶盖', image: 'https://cdn.example.com/cap.png' }],
+              model: 'qwen3-vl-embedding',
+              dimensions: 1024,
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: SANDBOX_OPAQUE_ORIGIN,
+          source: fakeContentWindow,
+          data: {
+            channel: 'seed-workbench:rpc-request',
+            requestId: 'req-ai-rerank',
+            request: {
+              type: 'ai.rerank',
+              query: { image: 'https://cdn.example.com/query.png' },
+              documents: [{ text: 'A' }, { text: 'B', fileId: 'file-2' }],
+              topN: 2,
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(workbenchListRetrievalModels).toHaveBeenCalledTimes(1);
+      expect(workbenchEmbedAI).toHaveBeenCalledWith({
+        appId: 'cap-finder',
+        inputs: [{ text: '28mm 白色瓶盖', image: 'https://cdn.example.com/cap.png' }],
+        model: 'qwen3-vl-embedding',
+        dimensions: 1024,
+      });
+      expect(workbenchRerankAI).toHaveBeenCalledWith({
+        appId: 'cap-finder',
+        query: { image: 'https://cdn.example.com/query.png' },
+        documents: [{ text: 'A' }, { text: 'B', fileId: 'file-2' }],
+        topN: 2,
+      });
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: 'seed-workbench:rpc-response',
+          requestId: 'req-ai-rerank',
+          ok: true,
+          result: {
+            model_id: 'qwen3-vl-rerank',
+            results: [{ index: 1, relevance_score: 0.96 }],
+          },
+        },
+        SANDBOX_TARGET_ORIGIN,
+      );
+    });
+  });
 });

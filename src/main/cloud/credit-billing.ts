@@ -104,6 +104,34 @@ export type BillingRequest = {
 
 type AccessTokenProvider = (rejectedToken?: string) => Promise<string>;
 
+const retrievalModelSummarySchema = z.object({
+  model_id: z.string(),
+  display_name: z.string(),
+  model_type: z.enum(['embedding', 'rerank']),
+  provider: z.string().optional(),
+  supports_multimodal: z.boolean(),
+  badge: z.string().nullable().optional(),
+  is_default: z.boolean().optional(),
+});
+const retrievalCatalogSchema = z.object({
+  embedding: z.object({
+    enabled: z.boolean(),
+    configured: z.boolean().optional(),
+    default_model_id: z.string(),
+    model_id: z.string().optional(),
+    supports_multimodal: z.boolean(),
+    models: z.array(retrievalModelSummarySchema),
+  }),
+  rerank: z.object({
+    enabled: z.boolean(),
+    configured: z.boolean().optional(),
+    default_model_id: z.string(),
+    model_id: z.string().optional(),
+    supports_multimodal: z.boolean(),
+    models: z.array(retrievalModelSummarySchema),
+  }),
+});
+export type CloudRetrievalCatalog = z.infer<typeof retrievalCatalogSchema>;
 const relaySchema = z.object({ payload: z.unknown() });
 // Match Cloud's /credits/relay and /credits/relay/stream HTTP envelope limit.
 const RELAY_REQUEST_MAX_BYTES = 64 * 1024 * 1024;
@@ -519,6 +547,10 @@ export class CreditBillingClient {
   models(input: { plugin_id: string; capability_id: string; method: string }) {
     const params = new URLSearchParams({ ...input, plugin_id: basePackageIdOf(input.plugin_id) });
     return this.request(`/relay/models?${params.toString()}`, relayModelsSchema, {}, 30_000);
+  }
+
+  retrievalModels(): Promise<CloudRetrievalCatalog> {
+    return this.request('/retrieval/models', retrievalCatalogSchema, {}, 30_000);
   }
 
   personalWallet(): Promise<PersonalCreditWallet> {

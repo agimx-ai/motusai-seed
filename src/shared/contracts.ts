@@ -1025,6 +1025,38 @@ export type SeedApi = {
     error?: string;
   }): Promise<{ ok: true }>;
   workbenchListModels(input?: { force?: boolean }): Promise<{ models: BuiltinAgentModelSummary[] }>;
+  workbenchListRetrievalModels(): Promise<{
+    embedding: {
+      enabled: boolean;
+      configured?: boolean;
+      default_model_id: string;
+      supports_multimodal: boolean;
+      models: Array<{
+        model_id: string;
+        display_name: string;
+        model_type: 'embedding' | 'rerank';
+        provider?: string;
+        supports_multimodal: boolean;
+        badge?: string | null;
+        is_default?: boolean;
+      }>;
+    };
+    rerank: {
+      enabled: boolean;
+      configured?: boolean;
+      default_model_id: string;
+      supports_multimodal: boolean;
+      models: Array<{
+        model_id: string;
+        display_name: string;
+        model_type: 'embedding' | 'rerank';
+        provider?: string;
+        supports_multimodal: boolean;
+        badge?: string | null;
+        is_default?: boolean;
+      }>;
+    };
+  }>;
   workbenchRunAI(input: {
     prompt: string;
     systemPrompt?: string;
@@ -1044,6 +1076,36 @@ export type SeedApi = {
     usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
     model_id?: string;
     finish_reason?: string;
+  }>;
+  workbenchEmbedAI(input: {
+    appId?: string;
+    inputs: Array<{ text?: string; image?: string; fileId?: string }>;
+    model?: string;
+    route?: 'auto' | 'text' | 'multimodal';
+    dimensions?: number;
+    instruct?: string;
+  }): Promise<{
+    model_id: string;
+    upstream_model_id?: string;
+    provider?: string;
+    route?: 'text' | 'multimodal';
+    dimensions: number;
+    embeddings: Array<{ index: number; values: number[] }>;
+    usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+  }>;
+  workbenchRerankAI(input: {
+    appId?: string;
+    query: { text?: string; image?: string; fileId?: string };
+    documents: Array<{ text?: string; image?: string; fileId?: string }>;
+    model?: string;
+    topN?: number;
+    instruct?: string;
+  }): Promise<{
+    model_id: string;
+    upstream_model_id?: string;
+    provider?: string;
+    results: Array<{ index: number; relevance_score: number }>;
+    usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
   }>;
   workbenchInvokeCapability(input: {
     appId: string;
@@ -1589,7 +1651,10 @@ export const ipcChannels = {
   workbenchCopilotActionResult: 'seed:workbench:copilot-action-result',
   workbenchPageInspectResult: 'seed:workbench:page-inspect-result',
   workbenchListModels: 'seed:workbench:list-models',
+  workbenchListRetrievalModels: 'seed:workbench:list-retrieval-models',
   workbenchRunAI: 'seed:workbench:run-ai',
+  workbenchEmbedAI: 'seed:workbench:embed-ai',
+  workbenchRerankAI: 'seed:workbench:rerank-ai',
   workbenchInvokeCapability: 'seed:workbench:invoke-capability',
   workbenchVoiceStart: 'seed:workbench:voice-start',
   workbenchVoiceStop: 'seed:workbench:voice-stop',

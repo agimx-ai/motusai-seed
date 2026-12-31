@@ -1450,4 +1450,222 @@ describe('Runtime Cloud relay', () => {
     expect(cached).toMatchObject({ meta: { status: 'ready' } });
     expect(invokePluginCapability).toHaveBeenCalledTimes(1);
   });
+
+  it('routes workbench retrieval (listRetrievalModels, embed, rerank) to Edge workbench_cloud in enterprise mode without falling back to Cloud', async () => {
+    const edgePlugin = {
+      package_id: 'com.motusai.seed.edge',
+      version: '0.1.15',
+      api_version: 2 as const,
+      has_service: true,
+      permissions: [],
+      capabilities: [],
+      consumes: [],
+      resources: [],
+      sidecars: [],
+      runtime_kind: 'native-host' as const,
+      publisher_type: 'official' as const,
+      root_path: '/edge',
+      entry_path: '/edge/main.js',
+      sdk_manifest: {
+        id: 'com.motusai.seed.edge',
+        name: 'Edge',
+        description: 'Edge',
+        author: 'MotusAI',
+        version: '0.1.15',
+        minAppVersion: '0.3.51',
+      },
+    };
+    const catalog = new PluginCapabilityCatalog();
+    catalog.publish(edgePlugin, [
+      {
+        id: 'workbench_cloud',
+        version: 1,
+        methods: [
+          { name: 'list_org_models', risk: 'read' },
+          { name: 'get_ai_capabilities_status', risk: 'read' },
+          { name: 'ai_embed', risk: 'read' },
+          { name: 'ai_rerank', risk: 'read' },
+        ],
+      },
+    ]);
+    const invokePluginCapability = vi.fn(async (_caller: string, req: { method: string; arguments: Record<string, unknown> }) => {
+      if (req.method === 'list_org_models' && req.arguments.type === 'embedding') {
+        return {
+          models: [
+            {
+              model_id: 'edge:factory-1:emb-vl-uuid',
+              model_key: 'emb-vl-uuid',
+              upstream_model_id: 'qwen3-vl-embedding',
+              display_name: 'Qwen3 VL Embedding',
+              provider_name: '百炼',
+              supports_vision: true,
+            },
+            {
+              model_id: 'edge:factory-1:emb-txt-uuid',
+              model_key: 'emb-txt-uuid',
+              upstream_model_id: 'text-embedding-v4',
+              display_name: 'Text Embedding v4',
+              provider_name: '百炼',
+              supports_vision: false,
+            },
+          ],
+        };
+      }
+      if (req.method === 'list_org_models' && req.arguments.type === 'rerank') {
+        return {
+          models: [
+            {
+              model_id: 'edge:factory-1:rerank-vl-uuid',
+              model_key: 'rerank-vl-uuid',
+              upstream_model_id: 'qwen3-vl-rerank',
+              display_name: 'Qwen3 VL Rerank',
+              provider_name: '百炼',
+              supports_vision: true,
+            },
+          ],
+        };
+      }
+      if (req.method === 'get_ai_capabilities_status') {
+        return {
+          embedding: {
+            text: { enabled: true, configured: true, model_id: 'text-embedding-v4' },
+            multimodal: { enabled: true, configured: true, model_id: 'qwen3-vl-embedding' },
+          },
+          rerank: { enabled: true, configured: true, model_id: 'qwen3-vl-rerank', supports_multimodal: true },
+        };
+      }
+      if (req.method === 'ai_embed') {
+        return { model_id: 'qwen3-vl-embedding', route: 'multimodal', dimensions: 2, embeddings: [{ index: 0, values: [0.1, 0.9] }] };
+      }
+      if (req.method === 'ai_rerank') {
+        return { model_id: 'qwen3-vl-rerank', results: [{ index: 1, relevance_score: 0.95 }] };
+      }
+      throw new Error(`unexpected ${req.method}`);
+    });
+    const creditBilling = {
+      retrievalModels: vi.fn(),
+      prepare: vi.fn(),
+      relay: vi.fn(),
+      cancel: vi.fn(),
+    };
+    const workbenchRuntime = {
+      call: vi.fn(async () => ({ manifest: { apps: [{ id: 'cap-app', cloud: { workbenchId: 'wb-cloud-99' } }] } })),
+    };
+
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u-ent' },
+      pluginCapabilityCatalog: catalog,
+      findEnterpriseConnectorPlugins: () => [edgePlugin],
+      connector: { invokePluginCapability },
+      creditBilling,
+      workbenchRuntime,
+    });
+
+    const models = await runtime.workbenchListRetrievalModels();
+    expect(models.embedding.enabled).toBe(true);
+    expect(models.embedding.supports_multimodal).toBe(true);
+    expect(models.embedding.default_model_id).toBe('edge:factory-1:emb-vl-uuid');
+    expect(models.embedding.models).toHaveLength(2);
+    expect(models.rerank.enabled).toBe(true);
+    expect(models.rerank.default_model_id).toBe('edge:factory-1:rerank-vl-uuid');
+    expect(models.rerank.models).toHaveLength(1);
+    expect(creditBilling.retrievalModels).not.toHaveBeenCalled();
+
+    const embedRes = await runtime.workbenchEmbedAI({
+      appId: 'cap-app',
+      inputs: [{ text: '28mm 瓶盖', fileId: 'file-1' }],
+      model: 'qwen3-vl-embedding',
+      dimensions: 1024,
+    });
+    expect(embedRes.model_id).toBe('qwen3-vl-embedding');
+    expect(invokePluginCapability).toHaveBeenCalledWith(
+      'builtin.workbench',
+      expect.objectContaining({
+        method: 'ai_embed',
+        arguments: {
+          inputs: [{ text: '28mm 瓶盖', fileId: 'file-1' }],
+          model: 'qwen3-vl-embedding',
+          dimensions: 1024,
+          workbench_id: 'wb-cloud-99',
+        },
+      }),
+      ['builtin.workbench'],
+    );
+
+    const rerankRes = await runtime.workbenchRerankAI({
+      appId: 'cap-app',
+      query: { text: '找同款' },
+      documents: [{ text: '普通盖' }, { text: '防盗盖' }],
+      topN: 1,
+    });
+    expect(rerankRes.results[0]?.index).toBe(1);
+    expect(creditBilling.prepare).not.toHaveBeenCalled();
+  });
+
+  it('routes workbench retrieval through Cloud builtin.retrieval credit billing in personal mode, records charges, and cancels on network failure', async () => {
+    const prepare = vi.fn().mockResolvedValue({
+      billable: true,
+      call_id: '11111111-1111-4111-8111-111111111111',
+      amount: 1,
+      price_revision: 1,
+      state: 'prepared',
+    });
+    const relay = vi
+      .fn()
+      .mockResolvedValueOnce({
+        payload: { model_id: 'qwen3-vl-embedding', route: 'multimodal', dimensions: 2, embeddings: [{ index: 0, values: [0.2, 0.8] }] },
+        billing: { state: 'settled', call_id: '11111111-1111-4111-8111-111111111111', charged_amount: 1.25 },
+      })
+      .mockRejectedValueOnce(new Error('network reset'));
+    const cancel = vi.fn().mockResolvedValue({ billable: true, state: 'released' });
+    const retrievalModels = vi.fn().mockResolvedValue({
+      embedding: { enabled: true, default_model_id: 'qwen3-vl-embedding', supports_multimodal: true, models: [] },
+      rerank: { enabled: true, default_model_id: 'qwen3-vl-rerank', supports_multimodal: true, models: [] },
+    });
+    const recordRelayCharge = vi.fn();
+
+    const runtime = Object.assign(Object.create(SeedRuntime.prototype), {
+      user: { id: 'u-personal' },
+      findEnterpriseConnectorPlugins: () => [],
+      creditBilling: { retrievalModels, prepare, relay, cancel },
+      recordRelayCharge,
+    });
+
+    const catalogRes = await runtime.workbenchListRetrievalModels();
+    expect(catalogRes.embedding.default_model_id).toBe('qwen3-vl-embedding');
+    expect(retrievalModels).toHaveBeenCalledTimes(1);
+
+    const embedRes = await runtime.workbenchEmbedAI({
+      inputs: [{ text: '28mm 瓶盖', image: 'https://cdn.example.com/cap.png' }],
+      model: 'qwen3-vl-embedding',
+      dimensions: 1024,
+    });
+    expect(embedRes).toMatchObject({ model_id: 'qwen3-vl-embedding', dimensions: 2 });
+    expect(prepare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plugin_id: 'builtin.retrieval',
+        capability_id: 'retrieval',
+        method: 'embed',
+        model_id: 'qwen3-vl-embedding',
+      }),
+    );
+    expect(recordRelayCharge).toHaveBeenCalledWith('builtin.retrieval', 1.25);
+
+    // Rejects Edge-only fileId cleanly in personal mode before prepare()
+    await expect(
+      runtime.workbenchEmbedAI({
+        inputs: [{ fileId: 'edge-file-1' }],
+      }),
+    ).rejects.toThrow('fileId');
+
+    // Network failure without HTTP status cancels prepared call_id
+    await expect(
+      runtime.workbenchRerankAI({
+        query: { text: '瓶盖' },
+        documents: [{ text: 'A' }],
+        topN: 1,
+      }),
+    ).rejects.toThrow('network reset');
+    expect(cancel).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
+  });
 });

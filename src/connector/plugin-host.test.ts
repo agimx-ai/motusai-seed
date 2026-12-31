@@ -576,6 +576,8 @@ describe('class-only service lifecycle', () => {
       'ai_transcription_relay',
       'ai_web_search',
       'ai_web_read',
+      'ai_embed',
+      'ai_rerank',
       'list_web_snapshots',
       'set_web_snapshots_enabled',
       'create_web_snapshot',

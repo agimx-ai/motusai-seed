@@ -53,10 +53,17 @@ import {
   type SeedBrowserTableOutput,
   type SeedCapabilityInvokeFn,
   type UseBrowserPlaybookOptions,
+  type WorkbenchAIEmbedInput,
+  type WorkbenchAIEmbedResult,
   type WorkbenchAIImageInput,
   type WorkbenchAIImageMimeType,
   type WorkbenchAIImageWire,
   type WorkbenchAIObjectResult,
+  type WorkbenchAIRerankInput,
+  type WorkbenchAIRerankResult,
+  type WorkbenchAIRetrievalCatalog,
+  type WorkbenchAIRetrievalItemInput,
+  type WorkbenchAIRetrievalItemWire,
   type WorkbenchAITextResult,
   type WorkbenchAIThinkingLevel,
   type WorkbenchAIUsage,
@@ -428,7 +435,12 @@ const WORKBENCH_BRIDGE_DEFAULT_TIMEOUT_MS = 60_000;
 const WORKBENCH_BRIDGE_AI_TIMEOUT_MS = 180_000;
 
 export function resolveWorkbenchBridgeTimeoutMs(request: WorkbenchBridgeRequest): number {
-  if (request.type === 'ai.generateObject' || request.type === 'ai.generateText') {
+  if (
+    request.type === 'ai.generateObject' ||
+    request.type === 'ai.generateText' ||
+    request.type === 'ai.embed' ||
+    request.type === 'ai.rerank'
+  ) {
     return WORKBENCH_BRIDGE_AI_TIMEOUT_MS;
   }
   return WORKBENCH_BRIDGE_DEFAULT_TIMEOUT_MS;
@@ -1755,45 +1767,261 @@ async function prepareWorkbenchAIRequestFields(input: WorkbenchAIBaseInput) {
   };
 }
 
+const WORKBENCH_AI_MAX_EMBED_INPUTS = 32;
+const WORKBENCH_AI_MAX_RERANK_DOCUMENTS = 100;
+
+async function serializeWorkbenchRetrievalImage(
+  image: WorkbenchAIImageInput,
+  label: string,
+  budget: { totalBase64Chars: number },
+): Promise<string> {
+  if (typeof image === 'string') {
+    const trimmed = image.trim();
+    if (!trimmed) {
+      throw new Error(`useWorkbenchAI: ${label}图片内容为空。`);
+    }
+    if (/^https:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    const parsed = parseWorkbenchAIImageDataUrl(trimmed);
+    if (!parsed) {
+      throw new Error(
+        `useWorkbenchAI: ${label}图片字符串必须是 https:// 链接或合法的 data:image/(png|jpeg|webp|gif);base64,... Data URL。`,
+      );
+    }
+    if (parsed.data.length > WORKBENCH_AI_MAX_IMAGE_BASE64_CHARS) {
+      throw new Error(`useWorkbenchAI: ${label}图片超过 10 MB 大小上限。`);
+    }
+    budget.totalBase64Chars += parsed.data.length;
+    if (budget.totalBase64Chars > WORKBENCH_AI_MAX_TOTAL_IMAGE_BASE64_CHARS) {
+      throw new Error('useWorkbenchAI: 单次请求图片总大小超过 20 MB 上限。');
+    }
+    return `data:${parsed.mimeType};base64,${parsed.data}`;
+  }
+
+  let mimeType: WorkbenchAIImageMimeType | null = null;
+  let data = '';
+  if (image instanceof Blob) {
+    if (image.size === 0) {
+      throw new Error(`useWorkbenchAI: ${label}图片内容为空。`);
+    }
+    if (image.size > WORKBENCH_AI_MAX_IMAGE_BYTES) {
+      throw new Error(`useWorkbenchAI: ${label}图片超过 10 MB 大小上限。`);
+    }
+    const filename = 'name' in image && typeof image.name === 'string' ? image.name : undefined;
+    mimeType = normalizeWorkbenchAIImageMime(image.type, filename);
+    if (!mimeType) {
+      throw new Error(`useWorkbenchAI: ${label}图片格式不支持（仅支持 PNG / JPEG / WebP / GIF）。`);
+    }
+    data = await blobToBase64Payload(image);
+  } else if (image && typeof image === 'object') {
+    const rawDataUrl = typeof image.dataUrl === 'string' ? image.dataUrl.trim() : '';
+    const rawData = typeof image.data === 'string' ? image.data.trim() : '';
+    if (rawDataUrl) {
+      if (/^https:\/\//i.test(rawDataUrl)) return rawDataUrl;
+      const parsed = parseWorkbenchAIImageDataUrl(rawDataUrl);
+      if (!parsed) {
+        throw new Error(`useWorkbenchAI: ${label}图片的 dataUrl 格式不支持。`);
+      }
+      mimeType = normalizeWorkbenchAIImageMime(image.mimeType) ?? parsed.mimeType;
+      data = parsed.data;
+    } else if (rawData.startsWith('data:')) {
+      const parsed = parseWorkbenchAIImageDataUrl(rawData);
+      if (!parsed) {
+        throw new Error(`useWorkbenchAI: ${label}图片格式不支持（仅支持 PNG / JPEG / WebP / GIF）。`);
+      }
+      mimeType = normalizeWorkbenchAIImageMime(image.mimeType) ?? parsed.mimeType;
+      data = parsed.data;
+    } else {
+      mimeType = normalizeWorkbenchAIImageMime(image.mimeType);
+      data = rawData.replace(/\s+/g, '');
+      if (!mimeType) {
+        throw new Error(
+          `useWorkbenchAI: ${label}图片缺少有效的 mimeType（仅支持 image/png、image/jpeg、image/webp、image/gif）。`,
+        );
+      }
+    }
+  } else {
+    throw new Error(`useWorkbenchAI: ${label}图片参数无效。`);
+  }
+
+  if (!data) {
+    throw new Error(`useWorkbenchAI: ${label}图片缺少 Base64 数据。`);
+  }
+  if (data.length > WORKBENCH_AI_MAX_IMAGE_BASE64_CHARS) {
+    throw new Error(`useWorkbenchAI: ${label}图片超过 10 MB 大小上限。`);
+  }
+  budget.totalBase64Chars += data.length;
+  if (budget.totalBase64Chars > WORKBENCH_AI_MAX_TOTAL_IMAGE_BASE64_CHARS) {
+    throw new Error('useWorkbenchAI: 单次请求图片总大小超过 20 MB 上限。');
+  }
+  return `data:${mimeType};base64,${data}`;
+}
+
+async function serializeWorkbenchRetrievalItem(
+  item: WorkbenchAIRetrievalItemInput,
+  label: string,
+  budget: { totalBase64Chars: number },
+): Promise<WorkbenchAIRetrievalItemWire> {
+  if (typeof item === 'string') {
+    const text = item.trim();
+    if (!text) {
+      throw new Error(`useWorkbenchAI: ${label}内容不能为空。`);
+    }
+    return { text };
+  }
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    throw new Error(`useWorkbenchAI: ${label}参数无效。`);
+  }
+  const text = typeof item.text === 'string' && item.text.trim() ? item.text.trim() : undefined;
+  const rawFileId =
+    typeof item.fileId === 'string'
+      ? item.fileId.trim()
+      : typeof item.file_id === 'string'
+        ? item.file_id.trim()
+        : '';
+  const fileId = rawFileId || undefined;
+  const image =
+    item.image !== undefined
+      ? await serializeWorkbenchRetrievalImage(item.image, label, budget)
+      : undefined;
+  if (!text && !image && !fileId) {
+    throw new Error(`useWorkbenchAI: ${label}至少需要提供 text、image 或 fileId 之一。`);
+  }
+  return {
+    ...(text ? { text } : {}),
+    ...(image ? { image } : {}),
+    ...(fileId ? { fileId } : {}),
+  };
+}
+
 export function useWorkbenchAI() {
   const [busy, setBusy] = useState(false);
+  const inFlightRef = useRef(0);
+
+  const runWithBusy = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    inFlightRef.current += 1;
+    setBusy(true);
+    try {
+      return await fn();
+    } finally {
+      inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      if (inFlightRef.current === 0) setBusy(false);
+    }
+  }, []);
 
   const generateText = useCallback(
-    async (input: WorkbenchAIBaseInput): Promise<WorkbenchAITextResult> => {
-      setBusy(true);
-      try {
+    async (input: WorkbenchAIBaseInput): Promise<WorkbenchAITextResult> =>
+      runWithBusy(async () => {
         const fields = await prepareWorkbenchAIRequestFields(input);
         return await invokeWorkbenchBridge<WorkbenchAITextResult>({
           type: 'ai.generateText',
           ...fields,
         });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
+      }),
+    [runWithBusy],
   );
 
   const generateObject = useCallback(
     async <T = unknown>(
       input: WorkbenchAIBaseInput & { jsonSchema: Record<string, unknown> },
-    ): Promise<WorkbenchAIObjectResult<T>> => {
-      setBusy(true);
-      try {
+    ): Promise<WorkbenchAIObjectResult<T>> =>
+      runWithBusy(async () => {
         const fields = await prepareWorkbenchAIRequestFields(input);
         return await invokeWorkbenchBridge<WorkbenchAIObjectResult<T>>({
           type: 'ai.generateObject',
           ...fields,
           jsonSchema: input.jsonSchema,
         });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
+      }),
+    [runWithBusy],
   );
 
-  return { generateText, generateObject, busy };
+  const embed = useCallback(
+    async (input: WorkbenchAIEmbedInput): Promise<WorkbenchAIEmbedResult> =>
+      runWithBusy(async () => {
+        if (!Array.isArray(input.inputs) || input.inputs.length === 0) {
+          throw new Error('useWorkbenchAI.embed: inputs 不能为空。');
+        }
+        if (input.inputs.length > WORKBENCH_AI_MAX_EMBED_INPUTS) {
+          throw new Error(
+            `useWorkbenchAI.embed: 单次最多支持 ${WORKBENCH_AI_MAX_EMBED_INPUTS} 条向量化输入。`,
+          );
+        }
+        const budget = { totalBase64Chars: 0 };
+        const serializedInputs: WorkbenchAIRetrievalItemWire[] = [];
+        for (let i = 0; i < input.inputs.length; i += 1) {
+          serializedInputs.push(
+            await serializeWorkbenchRetrievalItem(input.inputs[i]!, `第 ${i + 1} 条向量化输入`, budget),
+          );
+        }
+        const cleanDimensions =
+          typeof input.dimensions === 'number' && Number.isFinite(input.dimensions)
+            ? Math.min(4096, Math.max(64, Math.floor(input.dimensions)))
+            : undefined;
+        const cleanInstruct =
+          typeof input.instruct === 'string' && input.instruct.trim()
+            ? input.instruct.trim().slice(0, 2000)
+            : undefined;
+        return await invokeWorkbenchBridge<WorkbenchAIEmbedResult>({
+          type: 'ai.embed',
+          inputs: serializedInputs,
+          ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+          ...(input.route ? { route: input.route } : {}),
+          ...(cleanDimensions !== undefined ? { dimensions: cleanDimensions } : {}),
+          ...(cleanInstruct ? { instruct: cleanInstruct } : {}),
+        });
+      }),
+    [runWithBusy],
+  );
+
+  const rerank = useCallback(
+    async (input: WorkbenchAIRerankInput): Promise<WorkbenchAIRerankResult> =>
+      runWithBusy(async () => {
+        if (!Array.isArray(input.documents) || input.documents.length === 0) {
+          throw new Error('useWorkbenchAI.rerank: documents 不能为空。');
+        }
+        if (input.documents.length > WORKBENCH_AI_MAX_RERANK_DOCUMENTS) {
+          throw new Error(
+            `useWorkbenchAI.rerank: 单次最多支持 ${WORKBENCH_AI_MAX_RERANK_DOCUMENTS} 条候选文档。`,
+          );
+        }
+        const budget = { totalBase64Chars: 0 };
+        const query = await serializeWorkbenchRetrievalItem(input.query, '查询项', budget);
+        const documents: WorkbenchAIRetrievalItemWire[] = [];
+        for (let i = 0; i < input.documents.length; i += 1) {
+          documents.push(
+            await serializeWorkbenchRetrievalItem(input.documents[i]!, `第 ${i + 1} 条候选文档`, budget),
+          );
+        }
+        const rawTopN = input.topN ?? input.top_n;
+        const cleanTopN =
+          typeof rawTopN === 'number' && Number.isFinite(rawTopN) && rawTopN >= 1
+            ? Math.min(WORKBENCH_AI_MAX_RERANK_DOCUMENTS, Math.floor(rawTopN))
+            : undefined;
+        const cleanInstruct =
+          typeof input.instruct === 'string' && input.instruct.trim()
+            ? input.instruct.trim().slice(0, 2000)
+            : undefined;
+        return await invokeWorkbenchBridge<WorkbenchAIRerankResult>({
+          type: 'ai.rerank',
+          query,
+          documents,
+          ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+          ...(cleanTopN !== undefined ? { topN: cleanTopN } : {}),
+          ...(cleanInstruct ? { instruct: cleanInstruct } : {}),
+        });
+      }),
+    [runWithBusy],
+  );
+
+  const listRetrievalModels = useCallback(async (): Promise<WorkbenchAIRetrievalCatalog> => {
+    return await invokeWorkbenchBridge<WorkbenchAIRetrievalCatalog>({
+      type: 'ai.retrieval_models',
+    });
+  }, []);
+
+  return { generateText, generateObject, embed, rerank, listRetrievalModels, busy };
 }
 
 export function useWorkbenchContext(key: string, value: unknown): void {

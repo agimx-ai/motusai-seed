@@ -242,7 +242,7 @@ describe('useModels, useWorkbenchAI, and ModelPicker', () => {
     }
   });
 
-  it('uses an extended 180s bridge timeout for ai.generateText and ai.generateObject while keeping 60s for regular bridge calls', () => {
+  it('uses an extended 180s bridge timeout for ai.generateText, ai.generateObject, ai.embed, and ai.rerank while keeping 60s for regular bridge calls', () => {
     expect(
       resolveWorkbenchBridgeTimeoutMs({
         type: 'ai.generateText',
@@ -256,6 +256,156 @@ describe('useModels, useWorkbenchAI, and ModelPicker', () => {
         jsonSchema: { type: 'object' },
       }),
     ).toBe(180_000);
+    expect(
+      resolveWorkbenchBridgeTimeoutMs({
+        type: 'ai.embed',
+        inputs: [{ text: '28mm 瓶盖' }],
+      }),
+    ).toBe(180_000);
+    expect(
+      resolveWorkbenchBridgeTimeoutMs({
+        type: 'ai.rerank',
+        query: { text: '瓶盖' },
+        documents: [{ text: '候选' }],
+      }),
+    ).toBe(180_000);
     expect(resolveWorkbenchBridgeTimeoutMs({ type: 'kv.get', key: 'draft' })).toBe(60_000);
+  });
+
+  it('serializes multimodal inputs (Blob, https URL, Data URL, fileId) for embed, rerank, and listRetrievalModels', async () => {
+    const transport = vi.fn(async (req: Record<string, unknown>) => {
+      if (req.type === 'ai.retrieval_models') {
+        return {
+          embedding: {
+            enabled: true,
+            default_model_id: 'qwen3-vl-embedding',
+            supports_multimodal: true,
+            models: [
+              {
+                model_id: 'qwen3-vl-embedding',
+                display_name: 'Qwen3 VL Embedding',
+                model_type: 'embedding',
+                supports_multimodal: true,
+                is_default: true,
+              },
+            ],
+          },
+          rerank: {
+            enabled: true,
+            default_model_id: 'qwen3-vl-rerank',
+            supports_multimodal: true,
+            models: [
+              {
+                model_id: 'qwen3-vl-rerank',
+                display_name: 'Qwen3 VL Rerank',
+                model_type: 'rerank',
+                supports_multimodal: true,
+                is_default: true,
+              },
+            ],
+          },
+        };
+      }
+      if (req.type === 'ai.embed') {
+        return {
+          model_id: 'qwen3-vl-embedding',
+          route: 'multimodal',
+          dimensions: 2,
+          embeddings: [
+            { index: 0, values: [0.2, 0.8] },
+            { index: 1, values: [0.5, 0.5] },
+            { index: 2, values: [0.9, 0.1] },
+          ],
+        };
+      }
+      if (req.type === 'ai.rerank') {
+        return {
+          model_id: 'qwen3-vl-rerank',
+          results: [
+            { index: 1, relevance_score: 0.94 },
+            { index: 0, relevance_score: 0.31 },
+          ],
+        };
+      }
+      throw new Error(`unexpected ${req.type}`);
+    });
+    setWorkbenchBridgeTransport(transport);
+
+    let api!: ReturnType<typeof useWorkbenchAI>;
+    function Probe() {
+      api = useWorkbenchAI();
+      return null;
+    }
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(React.createElement(Probe));
+      });
+
+      const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+
+      let catalog: Awaited<ReturnType<typeof api.listRetrievalModels>> | undefined;
+      let embedRes: Awaited<ReturnType<typeof api.embed>> | undefined;
+      let rerankRes: Awaited<ReturnType<typeof api.rerank>> | undefined;
+
+      await act(async () => {
+        catalog = await api.listRetrievalModels();
+        embedRes = await api.embed({
+          inputs: [
+            '纯文本描述',
+            { text: '28mm 螺纹盖', image: pngBlob },
+            { image: 'https://cdn.example.com/cap.png', file_id: 'file-123' },
+          ],
+          model: 'qwen3-vl-embedding',
+          dimensions: 1024,
+        });
+        rerankRes = await api.rerank({
+          query: { text: '找同款瓶盖', image: pngBlob },
+          documents: [{ text: '普通盖', fileId: 'file-a' }, { text: '防盗盖', image: 'https://cdn.example.com/b.png' }],
+          top_n: 2,
+        });
+      });
+
+      expect(catalog?.embedding.default_model_id).toBe('qwen3-vl-embedding');
+      expect(embedRes?.dimensions).toBe(2);
+      expect(rerankRes?.results[0]?.index).toBe(1);
+
+      expect(transport).toHaveBeenNthCalledWith(1, { type: 'ai.retrieval_models' });
+      expect(transport).toHaveBeenNthCalledWith(2, {
+        type: 'ai.embed',
+        inputs: [
+          { text: '纯文本描述' },
+          { text: '28mm 螺纹盖', image: 'data:image/png;base64,iVBORw==' },
+          { image: 'https://cdn.example.com/cap.png', fileId: 'file-123' },
+        ],
+        model: 'qwen3-vl-embedding',
+        dimensions: 1024,
+      });
+      expect(transport).toHaveBeenNthCalledWith(3, {
+        type: 'ai.rerank',
+        query: { text: '找同款瓶盖', image: 'data:image/png;base64,iVBORw==' },
+        documents: [
+          { text: '普通盖', fileId: 'file-a' },
+          { text: '防盗盖', image: 'https://cdn.example.com/b.png' },
+        ],
+        topN: 2,
+      });
+
+      // Validation errors before crossing bridge
+      await act(async () => {
+        await expect(api.embed({ inputs: [] })).rejects.toThrow('inputs 不能为空');
+        await expect(api.embed({ inputs: [{ image: 'http://insecure.example.com/a.png' }] })).rejects.toThrow('https://');
+        await expect(api.rerank({ query: 'q', documents: [] })).rejects.toThrow('documents 不能为空');
+      });
+      expect(transport).toHaveBeenCalledTimes(3);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 });

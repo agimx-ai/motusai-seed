@@ -7677,6 +7677,10 @@ export class SeedRuntime {
       | 'ai_transcription_relay'
       | 'ai_web_search'
       | 'ai_web_read'
+      | 'ai_embed'
+      | 'ai_rerank'
+      | 'list_org_models'
+      | 'get_ai_capabilities_status'
       | 'get_ai_usage_summary'
       | 'get_ai_usage_records',
     args: Record<string, unknown>,
@@ -10886,6 +10890,367 @@ export class SeedRuntime {
       ? res.models.filter((item) => item && item.provider !== 'seed-router')
       : [];
     return { models };
+  }
+
+  private async resolveCloudWorkbenchIdForApp(appId?: string): Promise<string | undefined> {
+    const clean = appId?.trim();
+    if (!clean) return undefined;
+    try {
+      const snap = (await this.workbenchRuntime.call({ type: 'snapshot' })) as {
+        manifest?: { apps?: Array<{ id?: string; cloud?: { workbenchId?: string | null } | null }> };
+        apps?: Array<{ id?: string; cloud?: { workbenchId?: string | null } | null }>;
+      } | null;
+      const list = Array.isArray(snap?.manifest?.apps)
+        ? snap.manifest.apps
+        : Array.isArray(snap?.apps)
+          ? snap.apps
+          : [];
+      const found = list.find((item) => item?.id === clean);
+      const wbId = found?.cloud?.workbenchId;
+      return typeof wbId === 'string' && wbId.trim() ? wbId.trim() : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async workbenchListRetrievalModels(): Promise<{
+    embedding: {
+      enabled: boolean;
+      configured?: boolean;
+      default_model_id: string;
+      supports_multimodal: boolean;
+      models: Array<{
+        model_id: string;
+        display_name: string;
+        model_type: 'embedding' | 'rerank';
+        provider?: string;
+        supports_multimodal: boolean;
+        badge?: string | null;
+        is_default?: boolean;
+      }>;
+    };
+    rerank: {
+      enabled: boolean;
+      configured?: boolean;
+      default_model_id: string;
+      supports_multimodal: boolean;
+      models: Array<{
+        model_id: string;
+        display_name: string;
+        model_type: 'embedding' | 'rerank';
+        provider?: string;
+        supports_multimodal: boolean;
+        badge?: string | null;
+        is_default?: boolean;
+      }>;
+    };
+  }> {
+    const empty = {
+      embedding: { enabled: false, configured: false, default_model_id: '', supports_multimodal: false, models: [] },
+      rerank: { enabled: false, configured: false, default_model_id: '', supports_multimodal: false, models: [] },
+    };
+
+    if (this.isEnterpriseCloudMode()) {
+      const [embRes, rerankRes, statusRes] = await Promise.all([
+        this.invokeEnterpriseCloudMethod('list_org_models', { type: 'embedding' }, '').catch(() => null),
+        this.invokeEnterpriseCloudMethod('list_org_models', { type: 'rerank' }, '').catch(() => null),
+        this.invokeEnterpriseCloudMethod('get_ai_capabilities_status', {}, '').catch(() => null),
+      ]);
+      const status = (statusRes && typeof statusRes === 'object' ? statusRes : {}) as {
+        embedding?: {
+          enabled?: boolean;
+          default_model_id?: string;
+          model_id?: string;
+          supports_multimodal?: boolean;
+          multimodal?: { enabled?: boolean; model_id?: string };
+          text?: { enabled?: boolean; model_id?: string };
+        };
+        rerank?: { enabled?: boolean; default_model_id?: string; model_id?: string; supports_multimodal?: boolean };
+      };
+      const normalizeEdgeList = (
+        raw: unknown,
+        modelType: 'embedding' | 'rerank',
+        preferredDefaultId: string,
+        fallbackUpstreamId: string,
+        statusEnabled: boolean,
+        statusMultimodal: boolean,
+      ) => {
+        const rows =
+          raw && typeof raw === 'object' && Array.isArray((raw as { models?: unknown }).models)
+            ? ((raw as { models: Array<Record<string, unknown>> }).models ?? [])
+            : [];
+        const normalized = rows
+          .filter((row) => row && typeof row.model_id === 'string' && row.model_id.trim())
+          .map((row) => {
+            const id = String(row.model_id).trim();
+            const modelKey = typeof row.model_key === 'string' ? row.model_key.trim() : '';
+            const upstreamId = typeof row.upstream_model_id === 'string' ? row.upstream_model_id.trim() : '';
+            const arch =
+              row.architecture && typeof row.architecture === 'object'
+                ? (row.architecture as { input_modalities?: unknown })
+                : null;
+            const supportsMultimodal =
+              Boolean(row.supports_vision) ||
+              (Array.isArray(arch?.input_modalities) && arch.input_modalities.includes('image'));
+            return {
+              model_id: id,
+              _matchKeys: [id, modelKey, upstreamId].filter(Boolean),
+              display_name: typeof row.display_name === 'string' && row.display_name.trim() ? row.display_name.trim() : id,
+              model_type: modelType,
+              ...(typeof row.provider_name === 'string' && row.provider_name.trim()
+                ? { provider: row.provider_name.trim() }
+                : {}),
+              supports_multimodal: supportsMultimodal,
+            };
+          });
+        const matchedDefault =
+          (preferredDefaultId
+            ? normalized.find((item) => item._matchKeys.includes(preferredDefaultId))
+            : undefined) ??
+          (fallbackUpstreamId
+            ? normalized.find((item) => item._matchKeys.includes(fallbackUpstreamId))
+            : undefined);
+        const effectiveDefault = matchedDefault?.model_id || normalized[0]?.model_id || preferredDefaultId || fallbackUpstreamId || '';
+        return {
+          enabled: normalized.length > 0 || statusEnabled,
+          configured: normalized.length > 0 || statusEnabled,
+          default_model_id: effectiveDefault,
+          supports_multimodal: normalized.some((item) => item.supports_multimodal) || statusMultimodal,
+          models: normalized.map(({ _matchKeys: _mk, ...item }) => ({
+            ...item,
+            is_default: Boolean(effectiveDefault) && item.model_id === effectiveDefault,
+          })),
+        };
+      };
+      return {
+        embedding: normalizeEdgeList(
+          embRes,
+          'embedding',
+          status.embedding?.default_model_id ?? '',
+          status.embedding?.multimodal?.model_id ?? status.embedding?.text?.model_id ?? status.embedding?.model_id ?? '',
+          Boolean(
+            status.embedding?.enabled ||
+              status.embedding?.multimodal?.enabled ||
+              status.embedding?.text?.enabled,
+          ),
+          Boolean(status.embedding?.supports_multimodal || status.embedding?.multimodal?.enabled),
+        ),
+        rerank: normalizeEdgeList(
+          rerankRes,
+          'rerank',
+          status.rerank?.default_model_id ?? '',
+          status.rerank?.model_id ?? '',
+          Boolean(status.rerank?.enabled),
+          Boolean(status.rerank?.supports_multimodal),
+        ),
+      };
+    }
+
+    if (!this.user) return empty;
+    try {
+      return await this.creditBilling.retrievalModels();
+    } catch {
+      return empty;
+    }
+  }
+
+  async workbenchEmbedAI(input: {
+    appId?: string;
+    inputs: Array<{ text?: string; image?: string; fileId?: string }>;
+    model?: string;
+    route?: 'auto' | 'text' | 'multimodal';
+    dimensions?: number;
+    instruct?: string;
+  }): Promise<{
+    model_id: string;
+    upstream_model_id?: string;
+    provider?: string;
+    route?: 'text' | 'multimodal';
+    dimensions: number;
+    embeddings: Array<{ index: number; values: number[] }>;
+    usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+  }> {
+    if (this.isEnterpriseCloudMode()) {
+      const hasFileId = input.inputs.some((item) => Boolean(item.fileId));
+      const workbenchId = hasFileId ? await this.resolveCloudWorkbenchIdForApp(input.appId) : undefined;
+      return (await this.invokeEnterpriseCloudMethod(
+        'ai_embed',
+        {
+          inputs: input.inputs,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.route ? { route: input.route } : {}),
+          ...(input.dimensions !== undefined ? { dimensions: input.dimensions } : {}),
+          ...(input.instruct ? { instruct: input.instruct } : {}),
+          ...(workbenchId ? { workbench_id: workbenchId } : {}),
+        },
+        '组织 Edge 尚未启用向量化模型或 Edge 插件版本过旧，请联系组织管理员配置或更新插件。',
+      )) as {
+        model_id: string;
+        upstream_model_id?: string;
+        provider?: string;
+        route?: 'text' | 'multimodal';
+        dimensions: number;
+        embeddings: Array<{ index: number; values: number[] }>;
+        usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+      };
+    }
+
+    if (!this.user) {
+      throw Object.assign(new Error('请先登录 MotusAI 账号后再使用云端向量化能力。'), { code: 'unauthorized' });
+    }
+    if (input.inputs.some((item) => Boolean(item.fileId) && !item.image && !item.text)) {
+      throw Object.assign(
+        new Error('个人云端模式不支持通过 Edge fileId 读取文件，请改传图片 File/Blob、Data URL 或 https:// 链接。'),
+        { code: 'invalid_request' },
+      );
+    }
+
+    const relayPayload: Record<string, unknown> = {
+      inputs: input.inputs.map((item) => ({
+        ...(item.text ? { text: item.text } : {}),
+        ...(item.image ? { image: item.image } : {}),
+      })),
+      ...(input.dimensions !== undefined ? { dimensions: input.dimensions } : {}),
+      ...(input.instruct ? { instruct: input.instruct } : {}),
+    };
+    const appVersion = (typeof app?.getVersion === 'function' ? app.getVersion() : '') || '0.0.0';
+    const prep = await this.creditBilling.prepare({
+      invocation_id: randomUUID(),
+      plugin_id: 'builtin.retrieval',
+      plugin_version: appVersion,
+      capability_id: 'retrieval',
+      method: 'embed',
+      ...(input.model ? { model_id: input.model } : {}),
+      arguments_sha256: createHash('sha256').update(JSON.stringify(relayPayload)).digest('hex'),
+    });
+    if (!prep.billable) {
+      throw Object.assign(new Error('云端向量化计费准备失败，请稍后重试。'), { code: 'credit_service_error' });
+    }
+    try {
+      const relayed = await this.creditBilling.relay({
+        call_id: prep.call_id,
+        plugin_id: 'builtin.retrieval',
+        capability_id: 'retrieval',
+        method: 'embed',
+        payload: relayPayload,
+      });
+      if (relayed.billing) {
+        this.recordRelayCharge('builtin.retrieval', relayed.billing.charged_amount);
+      }
+      return relayed.payload as {
+        model_id: string;
+        upstream_model_id?: string;
+        provider?: string;
+        route?: 'text' | 'multimodal';
+        dimensions: number;
+        embeddings: Array<{ index: number; values: number[] }>;
+        usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+      };
+    } catch (error) {
+      const status = (error as { status?: number })?.status;
+      if (status === undefined) {
+        await this.creditBilling.cancel(prep.call_id).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  async workbenchRerankAI(input: {
+    appId?: string;
+    query: { text?: string; image?: string; fileId?: string };
+    documents: Array<{ text?: string; image?: string; fileId?: string }>;
+    model?: string;
+    topN?: number;
+    instruct?: string;
+  }): Promise<{
+    model_id: string;
+    upstream_model_id?: string;
+    provider?: string;
+    results: Array<{ index: number; relevance_score: number }>;
+    usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+  }> {
+    if (this.isEnterpriseCloudMode()) {
+      const hasFileId = Boolean(input.query.fileId) || input.documents.some((doc) => Boolean(doc.fileId));
+      const workbenchId = hasFileId ? await this.resolveCloudWorkbenchIdForApp(input.appId) : undefined;
+      return (await this.invokeEnterpriseCloudMethod(
+        'ai_rerank',
+        {
+          query: input.query,
+          documents: input.documents,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.topN !== undefined ? { top_n: input.topN } : {}),
+          ...(input.instruct ? { instruct: input.instruct } : {}),
+          ...(workbenchId ? { workbench_id: workbenchId } : {}),
+        },
+        '组织 Edge 尚未启用重排模型或 Edge 插件版本过旧，请联系组织管理员配置或更新插件。',
+      )) as {
+        model_id: string;
+        upstream_model_id?: string;
+        provider?: string;
+        results: Array<{ index: number; relevance_score: number }>;
+        usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+      };
+    }
+
+    if (!this.user) {
+      throw Object.assign(new Error('请先登录 MotusAI 账号后再使用云端重排能力。'), { code: 'unauthorized' });
+    }
+    const items = [input.query, ...input.documents];
+    if (items.some((item) => Boolean(item.fileId) && !item.image && !item.text)) {
+      throw Object.assign(
+        new Error('个人云端模式不支持通过 Edge fileId 读取文件，请改传图片 File/Blob、Data URL 或 https:// 链接。'),
+        { code: 'invalid_request' },
+      );
+    }
+
+    const stripFileId = (item: { text?: string; image?: string }) => ({
+      ...(item.text ? { text: item.text } : {}),
+      ...(item.image ? { image: item.image } : {}),
+    });
+    const relayPayload: Record<string, unknown> = {
+      query: stripFileId(input.query),
+      documents: input.documents.map(stripFileId),
+      ...(input.topN !== undefined ? { top_n: input.topN } : {}),
+      ...(input.instruct ? { instruct: input.instruct } : {}),
+    };
+    const appVersion = (typeof app?.getVersion === 'function' ? app.getVersion() : '') || '0.0.0';
+    const prep = await this.creditBilling.prepare({
+      invocation_id: randomUUID(),
+      plugin_id: 'builtin.retrieval',
+      plugin_version: appVersion,
+      capability_id: 'retrieval',
+      method: 'rerank',
+      ...(input.model ? { model_id: input.model } : {}),
+      arguments_sha256: createHash('sha256').update(JSON.stringify(relayPayload)).digest('hex'),
+    });
+    if (!prep.billable) {
+      throw Object.assign(new Error('云端重排计费准备失败，请稍后重试。'), { code: 'credit_service_error' });
+    }
+    try {
+      const relayed = await this.creditBilling.relay({
+        call_id: prep.call_id,
+        plugin_id: 'builtin.retrieval',
+        capability_id: 'retrieval',
+        method: 'rerank',
+        payload: relayPayload,
+      });
+      if (relayed.billing) {
+        this.recordRelayCharge('builtin.retrieval', relayed.billing.charged_amount);
+      }
+      return relayed.payload as {
+        model_id: string;
+        upstream_model_id?: string;
+        provider?: string;
+        results: Array<{ index: number; relevance_score: number }>;
+        usage?: { input_tokens: number; image_tokens: number; total_tokens: number };
+      };
+    } catch (error) {
+      const status = (error as { status?: number })?.status;
+      if (status === undefined) {
+        await this.creditBilling.cancel(prep.call_id).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   async workbenchRunAI(input: {
