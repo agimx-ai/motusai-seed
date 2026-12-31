@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Bookmark,
   Copy,
@@ -39,6 +40,7 @@ function SavePlaybookDialog({
   draftPlaybook: BrowserPlaybook;
   snapshots: Record<string, BrowserPlaybookStepSnapshot>;
 }) {
+  const { t } = useTranslation();
   const [name, setName] = useState(draftPlaybook.name);
   const [description, setDescription] = useState(draftPlaybook.description || '');
   const [saveWithSnapshots, setSaveWithSnapshots] = useState(true);
@@ -79,7 +81,7 @@ function SavePlaybookDialog({
     if (saving) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError('请输入剧本名称。');
+      setError(t('browserWork.modals.playbookNameRequired'));
       return;
     }
     setSaving(true);
@@ -93,9 +95,9 @@ function SavePlaybookDialog({
         },
         includeSnapshots: saveWithSnapshots,
       });
-      toast.success('代劳剧本已保存');
+      toast.success(t('browserWork.modals.playbookSavedToast'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存剧本失败，请重试。');
+      setError(err instanceof Error ? err.message : t('browserWork.modals.playbookSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -130,7 +132,7 @@ function SavePlaybookDialog({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <DialogTitle className="m-0 text-sm font-semibold text-foreground">
-                保存代劳剧本
+                {t('browserWork.modals.savePlaybookTitle')}
               </DialogTitle>
               <span
                 className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
@@ -142,17 +144,17 @@ function SavePlaybookDialog({
                 }`}
               >
                 {draftPlaybook.risk_level === 'external_impact'
-                  ? '含提交/发送'
+                  ? t('browserWork.modals.riskExternalImpact')
                   : draftPlaybook.risk_level === 'write'
-                    ? '含页面写入'
-                    : '只读抓取'}
+                    ? t('browserWork.modals.riskWrite')
+                    : t('browserWork.modals.riskRead')}
               </span>
             </div>
             <button
               type="button"
               disabled={saving}
               onClick={handleDiscard}
-              aria-label="关闭"
+              aria-label={t('browserWork.common.close')}
               className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
               <X size={15} />
@@ -162,7 +164,9 @@ function SavePlaybookDialog({
           <div className="mt-3.5 max-h-[calc(88vh-132px)] space-y-3 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div className="space-y-2.5">
               <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">剧本名称</span>
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t('browserWork.modals.playbookNameLabel')}
+                </span>
                 <Input
                   type="text"
                   autoFocus
@@ -173,13 +177,15 @@ function SavePlaybookDialog({
                     setName(event.target.value);
                     if (error) setError('');
                   }}
-                  placeholder="例如：每日抓取待发货订单"
+                  placeholder={t('browserWork.modals.playbookNamePlaceholder')}
                 />
               </label>
               <label className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-muted-foreground">
-                  用途说明
-                  <span className="ml-1 font-normal text-muted-foreground/70">（选填）</span>
+                  {t('browserWork.modals.playbookDescLabel')}
+                  <span className="ml-1 font-normal text-muted-foreground/70">
+                    {t('browserWork.modals.optionalSuffix')}
+                  </span>
                 </span>
                 <Input
                   type="text"
@@ -187,7 +193,7 @@ function SavePlaybookDialog({
                   disabled={saving}
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
-                  placeholder="简述这个流程做什么、产出什么数据"
+                  placeholder={t('browserWork.modals.playbookDescPlaceholder')}
                 />
               </label>
             </div>
@@ -199,7 +205,7 @@ function SavePlaybookDialog({
                     key={param.key}
                     className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-muted/60 px-2 py-0.5 text-[11px] text-foreground/85"
                   >
-                    <span className="text-muted-foreground">参数</span>
+                    <span className="text-muted-foreground">{t('browserWork.modals.paramBadge')}</span>
                     <code className="font-mono text-[10.5px]">{`{{${param.key}}}`}</code>
                   </span>
                 ))}
@@ -209,14 +215,21 @@ function SavePlaybookDialog({
                     className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300"
                   >
                     <span>
-                      输出 · {kind === 'file' ? '下载文件' : kind === 'table' ? '结构化表格' : '文本/回执'}
+                      {t('browserWork.modals.outputPrefix', {
+                        kind:
+                          kind === 'file'
+                            ? t('browserWork.modals.outputFile')
+                            : kind === 'table'
+                              ? t('browserWork.modals.outputTable')
+                              : t('browserWork.modals.outputText'),
+                      })}
                     </span>
                   </span>
                 ))}
                 {draftPlaybook.steps.some((s) => s.action === 'handover_login') && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-blue-500/25 bg-blue-500/10 px-2 py-0.5 text-[11px] text-blue-700 dark:text-blue-300">
                     <ShieldCheck size={11.5} />
-                    <span>不记录密码，回放时由你手动登录</span>
+                    <span>{t('browserWork.modals.noPasswordRecorded')}</span>
                   </span>
                 )}
               </div>
@@ -225,8 +238,8 @@ function SavePlaybookDialog({
             <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
               <div className="mb-2 text-xs font-medium text-muted-foreground">
                 {hasAnySnapshot
-                  ? `录制步骤（共 ${draftPlaybook.steps.length} 步）`
-                  : `操作步骤（共 ${draftPlaybook.steps.length} 步）`}
+                  ? t('browserWork.modals.recordedStepsTitle', { count: draftPlaybook.steps.length })
+                  : t('browserWork.modals.actionStepsTitle', { count: draftPlaybook.steps.length })}
               </div>
               <div className="space-y-2">
                 {zoomedStep && (
@@ -235,7 +248,7 @@ function SavePlaybookDialog({
                       <span className="truncate font-medium text-foreground">{zoomedStep.intent}</span>
                       <button
                         type="button"
-                        aria-label="收起预览"
+                        aria-label={t('browserWork.modals.collapsePreview')}
                         onClick={() => setPreviewStepId(null)}
                         className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
@@ -300,7 +313,7 @@ function SavePlaybookDialog({
                       checked={saveWithSnapshots}
                       disabled={saving}
                       onCheckedChange={(checked) => setSaveWithSnapshots(Boolean(checked))}
-                      label="同时保存步骤截图（可随时清除）"
+                      label={t('browserWork.modals.saveWithSnapshotsLabel')}
                     />
                   </div>
                 )}
@@ -323,7 +336,7 @@ function SavePlaybookDialog({
               disabled={saving}
               onClick={handleDiscard}
             >
-              放弃
+              {t('browserWork.modals.discard')}
             </Button>
             <Button
               type="submit"
@@ -332,7 +345,11 @@ function SavePlaybookDialog({
               disabled={saving || !name.trim()}
             >
               {saving && <Loader2 size={13} className="animate-spin" />}
-              <span>{saving ? '保存中…' : '保存剧本'}</span>
+              <span>
+                {saving
+                  ? t('browserWork.modals.saving')
+                  : t('browserWork.modals.savePlaybookButton')}
+              </span>
             </Button>
           </div>
         </form>
@@ -342,6 +359,7 @@ function SavePlaybookDialog({
 }
 
 export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }) {
+  const { t } = useTranslation();
   const panel = state.modalPanel;
   const [credentials, setCredentials] = useState<BrowserCredentialSummary[]>([]);
   const [historyItems, setHistoryItems] = useState<BrowserHistoryEntry[]>([]);
@@ -383,10 +401,17 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
     setImporting(true);
     try {
       const res = await window.motusSeed.browserWorkImportBookmarks(source);
-      toast.success(`已从 ${source === 'chrome' ? 'Chrome' : 'Edge'} 导入 ${res.importedCount} 条书签`);
+      toast.success(
+        t('browserWork.modals.importBookmarksSuccess', {
+          source: source === 'chrome' ? 'Chrome' : 'Edge',
+          count: res.importedCount,
+        }),
+      );
       close();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '导入书签失败');
+      toast.error(
+        error instanceof Error ? error.message : t('browserWork.modals.importBookmarksFailed'),
+      );
     } finally {
       setImporting(false);
     }
@@ -402,13 +427,21 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
         deleteSourceAfterImport: deleteSourceCsv,
       });
       toast.success(
-        `已导入 ${res.importedCount} 条、更新 ${res.updatedCount} 条密码${
-          res.deletedSourceFile ? '，已自动清理原文件' : ''
-        }`,
+        res.deletedSourceFile
+          ? t('browserWork.modals.importPasswordsSuccessDeleted', {
+              imported: res.importedCount,
+              updated: res.updatedCount,
+            })
+          : t('browserWork.modals.importPasswordsSuccess', {
+              imported: res.importedCount,
+              updated: res.updatedCount,
+            }),
       );
       close();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '导入密码失败');
+      toast.error(
+        error instanceof Error ? error.message : t('browserWork.modals.importPasswordsFailed'),
+      );
     } finally {
       setImporting(false);
     }
@@ -416,19 +449,19 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
 
   const handleCopySettingsUrl = (url: string) => {
     void window.motusWindow.copyText(url);
-    toast.success('已复制地址，粘贴到原浏览器地址栏即可打开');
+    toast.success(t('browserWork.modals.copiedSettingsUrl'));
   };
 
   const modalMeta: Record<
     Exclude<NonNullable<BrowserWorkStateSnapshot['modalPanel']>, 'save-playbook'>,
     { title: string; icon: typeof Upload }
   > = {
-    'import-bookmarks': { title: '导入浏览器书签', icon: Bookmark },
-    'import-passwords': { title: '导入书签和密码', icon: Upload },
-    passwords: { title: '密码和自动填充', icon: KeyRound },
-    downloads: { title: '下载记录', icon: Download },
-    history: { title: '历史记录', icon: History },
-    'clear-data': { title: '清除浏览数据', icon: Trash2 },
+    'import-bookmarks': { title: t('browserWork.modals.importBookmarksTitle'), icon: Bookmark },
+    'import-passwords': { title: t('browserWork.modals.importPasswordsTitle'), icon: Upload },
+    passwords: { title: t('browserWork.modals.passwordsTitle'), icon: KeyRound },
+    downloads: { title: t('browserWork.modals.downloadsTitle'), icon: Download },
+    history: { title: t('browserWork.modals.historyTitle'), icon: History },
+    'clear-data': { title: t('browserWork.modals.clearDataTitle'), icon: Trash2 },
   };
   const { title: modalTitle, icon: ModalIcon } = modalMeta[panel];
 
@@ -459,7 +492,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
             type="button"
             disabled={importing}
             onClick={close}
-            aria-label="关闭"
+            aria-label={t('browserWork.common.close')}
             className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
           >
             <X size={15} />
@@ -471,7 +504,9 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
             <div className="space-y-3.5">
               {/* Bookmarks section */}
               <div className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-3">
-                <div className="font-medium text-foreground">导入书签</div>
+                <div className="font-medium text-foreground">
+                  {t('browserWork.modals.importBookmarksSection')}
+                </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button
                     type="button"
@@ -481,7 +516,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                     onClick={() => void handleImportBookmarks('chrome')}
                     className="h-[30px] rounded-[8px] px-3 text-xs"
                   >
-                    从 Chrome 导入
+                    {t('browserWork.modals.importFromChrome')}
                   </Button>
                   <Button
                     type="button"
@@ -491,17 +526,19 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                     onClick={() => void handleImportBookmarks('edge')}
                     className="h-[30px] rounded-[8px] px-3 text-xs"
                   >
-                    从 Edge 导入
+                    {t('browserWork.modals.importFromEdge')}
                   </Button>
                 </div>
               </div>
 
               {/* Password import section */}
               <div className="rounded-xl border border-border/70 bg-muted/25 p-3.5">
-                <div className="font-medium text-foreground">导入已保存的密码</div>
+                <div className="font-medium text-foreground">
+                  {t('browserWork.modals.importSavedPasswordsSection')}
+                </div>
                 <ol className="mt-2 space-y-2 text-[12px] text-muted-foreground">
                   <li className="flex items-center justify-between gap-2">
-                    <span>1. 在原浏览器的密码设置页导出密码文件</span>
+                    <span>{t('browserWork.modals.importPasswordsStep1')}</span>
                     <div className="flex shrink-0 gap-1">
                       <Button
                         type="button"
@@ -523,15 +560,15 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                       </Button>
                     </div>
                   </li>
-                  <li>2. 点击下方按钮选择导出的密码文件（支持 Chrome、Edge、Safari 等）</li>
-                  <li>3. 密码仅安全保存在本机，不会发送给 AI</li>
+                  <li>{t('browserWork.modals.importPasswordsStep2')}</li>
+                  <li>{t('browserWork.modals.importPasswordsStep3')}</li>
                 </ol>
 
                 <div className="mt-3">
                   <Checkbox
                     checked={deleteSourceCsv}
                     onCheckedChange={(checked) => setDeleteSourceCsv(Boolean(checked))}
-                    label="导入后自动删除原密码文件（推荐）"
+                    label={t('browserWork.modals.deleteSourceCsvLabel')}
                   />
                 </div>
 
@@ -542,7 +579,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                   onClick={() => void handlePickAndImportCsv()}
                   className="mt-3 h-[33px] rounded-[9px]"
                 >
-                  <Upload size={13.5} /> 选择密码文件导入
+                  <Upload size={13.5} /> {t('browserWork.modals.pickCsvButton')}
                 </Button>
               </div>
             </div>
@@ -554,14 +591,14 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                 <>
                   <div className="flex items-center justify-between">
                     <span className="text-[12px] text-muted-foreground">
-                      已保存 {credentials.length} 个账号，仅存本机
+                      {t('browserWork.modals.savedCredentialsCount', { count: credentials.length })}
                     </span>
                     <button
                       type="button"
                       onClick={() => void window.motusSeed.browserWorkSetModalPanel('import-passwords')}
                       className="cursor-pointer text-[12px] font-medium text-[#007aff] hover:underline dark:text-[#0a84ff]"
                     >
-                      批量导入
+                      {t('browserWork.modals.batchImport')}
                     </button>
                   </div>
                   <div className="space-y-1.5">
@@ -573,14 +610,14 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                         <div className="min-w-0">
                           <div className="truncate font-medium">{cred.label}</div>
                           <div className="truncate text-[11.5px] text-muted-foreground">
-                            {cred.username || '未填写账号'} · {cred.origin}
+                            {cred.username || t('browserWork.modals.missingUsername')} · {cred.origin}
                           </div>
                         </div>
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon-xs"
-                          aria-label="删除账号"
+                          aria-label={t('browserWork.modals.deleteCredentialAria')}
                           onClick={async () => {
                             await window.motusSeed.browserWorkDeleteCredential(cred.id);
                             setCredentials(await window.motusSeed.browserWorkListCredentials());
@@ -595,9 +632,11 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                 </>
               ) : (
                 <div className="flex flex-col items-center rounded-xl border border-border/70 bg-muted/25 px-4 py-8 text-center">
-                  <div className="text-[13px] font-medium text-foreground">暂无已保存账号</div>
+                  <div className="text-[13px] font-medium text-foreground">
+                    {t('browserWork.modals.noCredentialsTitle')}
+                  </div>
                   <p className="mt-1 text-[12px] text-muted-foreground">
-                    登录网页时会自动询问保存，也可直接从原浏览器导入。
+                    {t('browserWork.modals.noCredentialsDesc')}
                   </p>
                   <Button
                     type="button"
@@ -606,7 +645,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                     onClick={() => void window.motusSeed.browserWorkSetModalPanel('import-passwords')}
                     className="mt-3.5 h-[32px] rounded-[9px]"
                   >
-                    <Upload size={13.5} /> 从浏览器导入
+                    <Upload size={13.5} /> {t('browserWork.modals.importFromBrowser')}
                   </Button>
                 </div>
               )}
@@ -616,7 +655,9 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
           {panel === 'downloads' && (
             <div className="space-y-2">
               {state.downloads.length === 0 ? (
-                <div className="py-10 text-center text-[12.5px] text-muted-foreground">暂无下载记录</div>
+                <div className="py-10 text-center text-[12.5px] text-muted-foreground">
+                  {t('browserWork.modals.noDownloads')}
+                </div>
               ) : (
                 state.downloads.map((dl) => (
                   <div
@@ -627,10 +668,14 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                       <div className="truncate font-medium">{dl.filename}</div>
                       <div className="text-[11.5px] text-muted-foreground">
                         {dl.state === 'completed'
-                          ? '已完成'
+                          ? t('browserWork.modals.downloadCompleted')
                           : dl.state === 'progressing'
-                            ? `下载中 ${Math.round((dl.receivedBytes / Math.max(1, dl.totalBytes)) * 100)}%`
-                            : '已中断'}
+                            ? t('browserWork.modals.downloadProgressing', {
+                                percent: Math.round(
+                                  (dl.receivedBytes / Math.max(1, dl.totalBytes)) * 100,
+                                ),
+                              })
+                            : t('browserWork.modals.downloadInterrupted')}
                       </div>
                     </div>
                     {dl.savePath && (
@@ -641,7 +686,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                         onClick={() => void window.motusSeed.browserWorkRevealDownload(dl.id)}
                         className="shrink-0 gap-1 rounded-[8px]"
                       >
-                        <FolderOpen size={13} /> 打开位置
+                        <FolderOpen size={13} /> {t('browserWork.modals.revealInFolder')}
                       </Button>
                     )}
                   </div>
@@ -656,7 +701,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                 size="sm"
                 value={historyQuery}
                 onValueChange={setHistoryQuery}
-                placeholder="搜索网站或标题"
+                placeholder={t('browserWork.modals.searchHistoryPlaceholder')}
               />
               <div className="space-y-1">
                 {historyItems.map((item) => (
@@ -693,7 +738,9 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                   </button>
                 ))}
                 {historyItems.length === 0 && (
-                  <div className="py-8 text-center text-[12px] text-muted-foreground">暂无历史记录</div>
+                  <div className="py-8 text-center text-[12px] text-muted-foreground">
+                    {t('browserWork.modals.noHistory')}
+                  </div>
                 )}
               </div>
             </div>
@@ -702,17 +749,17 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
           {panel === 'clear-data' && (
             <div className="space-y-3">
               <p className="text-[12.5px] text-muted-foreground">
-                仅清除代劳里的网页记录，不影响你的系统浏览器和当前账号登录。
+                {t('browserWork.modals.clearDataDescription')}
               </p>
               <div className="space-y-2.5 rounded-xl border border-border/70 p-3">
                 {[
-                  { label: '网页缓存', checked: clearCache, set: setClearCache },
-                  { label: '浏览历史', checked: clearHistory, set: setClearHistory },
-                  { label: '登录状态（清除后需重新登录网站）', checked: clearCookies, set: setClearCookies },
-                  { label: '网站偏好与离线数据', checked: clearStorage, set: setClearStorage },
-                  { label: '下载记录（不删除已下载的文件）', checked: clearDownloads, set: setClearDownloads },
+                  { key: 'cache', label: t('browserWork.modals.clearCache'), checked: clearCache, set: setClearCache },
+                  { key: 'history', label: t('browserWork.modals.clearHistory'), checked: clearHistory, set: setClearHistory },
+                  { key: 'cookies', label: t('browserWork.modals.clearCookies'), checked: clearCookies, set: setClearCookies },
+                  { key: 'storage', label: t('browserWork.modals.clearStorage'), checked: clearStorage, set: setClearStorage },
+                  { key: 'downloads', label: t('browserWork.modals.clearDownloads'), checked: clearDownloads, set: setClearDownloads },
                 ].map((opt) => (
-                  <div key={opt.label}>
+                  <div key={opt.key}>
                     <Checkbox
                       checked={opt.checked}
                       onCheckedChange={(checked) => opt.set(Boolean(checked))}
@@ -729,7 +776,7 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                   onClick={close}
                   className="h-[33px] rounded-[9px] px-[15px]"
                 >
-                  取消
+                  {t('browserWork.common.cancel')}
                 </Button>
                 <Button
                   type="button"
@@ -743,12 +790,12 @@ export function BrowserWorkModals({ state }: { state: BrowserWorkStateSnapshot }
                       history: clearHistory,
                       downloads: clearDownloads,
                     });
-                    toast.success('已清除所选浏览数据');
+                    toast.success(t('browserWork.modals.clearDataSuccess'));
                     close();
                   }}
                   className="h-[33px] rounded-[9px] px-[15px]"
                 >
-                  清除数据
+                  {t('browserWork.modals.clearDataButton')}
                 </Button>
               </div>
             </div>

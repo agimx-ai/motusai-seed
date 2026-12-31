@@ -1,5 +1,7 @@
+import type { TFunction } from 'i18next';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CircleStop, Expand, Pause, Play, Trash2 } from 'lucide-react';
 import { Button, Tooltip } from '@motus-ai/seed-sdk/react';
 import type {
@@ -24,17 +26,18 @@ export type RecordingStoryboardSlide = {
   snapshot?: BrowserPlaybookStepSnapshot;
 };
 
-function displayHost(url: string): string {
+function displayHost(url: string, t: TFunction): string {
   try {
     return new URL(url).hostname.replace(/^www\./i, '');
   } catch {
-    return url || '当前网页';
+    return url || t('browserWork.common.currentPage');
   }
 }
 
 export function buildRecordingStoryboardSlides(
   recording: BrowserRecordingState,
-  pageTitle?: string,
+  pageTitle: string | undefined,
+  t: TFunction,
 ): RecordingStoryboardSlide[] {
   const slides: RecordingStoryboardSlide[] = [];
   const hasInitialNavigate = recording.steps[0]?.action === 'navigate';
@@ -42,7 +45,7 @@ export function buildRecordingStoryboardSlides(
   if (recording.startUrl && !hasInitialNavigate) {
     const startLabel = pageTitle?.trim()
       ? pageTitle.trim().replace(/\s*[-–—|].*$/, '').slice(0, 22)
-      : displayHost(recording.startUrl);
+      : displayHost(recording.startUrl, t);
     slides.push({
       id: '__start__',
       indexLabel: '01',
@@ -51,7 +54,7 @@ export function buildRecordingStoryboardSlides(
         id: '__start__',
         action: 'navigate',
         url: recording.startUrl,
-        intent: `打开 ${startLabel}`,
+        intent: t('browserWork.stepActions.openStartIntent', { target: startLabel }),
       },
       snapshot: recording.snapshots['__start__'],
     });
@@ -85,13 +88,14 @@ export function BrowserRecordingPopoverBody({
   onActionClose?: () => void;
   filmstripClassName?: string;
 }) {
+  const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevStepCountRef = useRef(0);
 
   const slides = useMemo(
-    () => buildRecordingStoryboardSlides(recording, pageTitle),
-    [recording, pageTitle],
+    () => buildRecordingStoryboardSlides(recording, pageTitle, t),
+    [recording, pageTitle, t],
   );
 
   const previewSlide = previewSlideIndex !== null ? (slides[previewSlideIndex] ?? null) : null;
@@ -132,7 +136,8 @@ export function BrowserRecordingPopoverBody({
         {(previewSlide.step.action === 'fill' || previewSlide.step.action === 'select') &&
           previewSlide.step.value && (
             <LiquidGlassSection padded={false} className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
-              内容：<span className="text-foreground/90">{previewSlide.step.value}</span>
+              {t('browserWork.recording.contentPrefix')}
+              <span className="text-foreground/90">{previewSlide.step.value}</span>
             </LiquidGlassSection>
           )}
       </div>
@@ -171,13 +176,13 @@ export function BrowserRecordingPopoverBody({
                   {slide.removable ? (
                     <div className="relative flex shrink-0 items-center justify-end">
                       <span className="rounded bg-black/[0.05] px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground transition-opacity group-hover:opacity-0 dark:bg-white/[0.08]">
-                        {getStepActionLabel(slide.step.action)}
+                        {getStepActionLabel(slide.step.action, t)}
                       </span>
-                      <Tooltip content="移除此步骤" side="left">
+                      <Tooltip content={t('browserWork.recording.removeStepTooltip')} side="left">
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          aria-label={`移除步骤 ${slide.indexLabel}`}
+                          aria-label={t('browserWork.recording.removeStepAria', { index: slide.indexLabel })}
                           onClick={(e) => {
                             e.stopPropagation();
                             void window.motusSeed.browserWorkRecordingRemoveStep(slide.step.id);
@@ -190,7 +195,7 @@ export function BrowserRecordingPopoverBody({
                     </div>
                   ) : (
                     <span className="shrink-0 rounded bg-black/[0.05] px-1 py-0.5 text-[9.5px] font-medium text-muted-foreground dark:bg-white/[0.08]">
-                      {getStepActionLabel(slide.step.action)}
+                      {getStepActionLabel(slide.step.action, t)}
                     </span>
                   )}
                 </div>
@@ -198,7 +203,10 @@ export function BrowserRecordingPopoverBody({
                 {/* Slide 16:10 Snapshot Frame (Click to Zoom) */}
                 <button
                   type="button"
-                  aria-label={`放大预览步骤 ${slide.indexLabel}：${slide.step.intent}`}
+                  aria-label={t('browserWork.recording.zoomStepAria', {
+                    index: slide.indexLabel,
+                    intent: slide.step.intent,
+                  })}
                   onClick={() => onPreviewSlide?.(idx)}
                   className="group/thumb relative block w-full cursor-pointer rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -213,7 +221,8 @@ export function BrowserRecordingPopoverBody({
                 {/* Parameter preview pill for typed inputs */}
                 {(slide.step.action === 'fill' || slide.step.action === 'select') && slide.step.value && (
                   <div className="mt-1.5 truncate rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10.5px] text-muted-foreground dark:bg-white/[0.08]">
-                    内容：<span className="text-foreground/85">{slide.step.value}</span>
+                    {t('browserWork.recording.contentPrefix')}
+                    <span className="text-foreground/85">{slide.step.value}</span>
                   </div>
                 )}
               </LiquidGlassSection>
@@ -223,7 +232,7 @@ export function BrowserRecordingPopoverBody({
 
         {recording.steps.length === 0 && (
           <LiquidGlassSection className="text-center text-[11.5px] leading-relaxed text-muted-foreground">
-            像平时一样操作左侧网页，每点击或输入一步都会自动新增一张分镜快照。
+            {t('browserWork.recording.emptyHint')}
           </LiquidGlassSection>
         )}
       </div>
@@ -240,12 +249,12 @@ export function BrowserRecordingPopoverBody({
             {recording.paused ? (
               <>
                 <Play size={11.5} className="fill-current" />
-                <span>继续记录</span>
+                <span>{t('browserWork.recording.resume')}</span>
               </>
             ) : (
               <>
                 <Pause size={11.5} />
-                <span>暂停记录</span>
+                <span>{t('browserWork.recording.pause')}</span>
               </>
             )}
           </Button>
@@ -258,7 +267,7 @@ export function BrowserRecordingPopoverBody({
             }}
             className="h-8 rounded-full border-black/[0.09] bg-black/[0.03] px-2 text-[12px] text-muted-foreground shadow-none hover:bg-black/[0.06] hover:text-foreground dark:border-white/[0.12] dark:bg-white/[0.06] dark:hover:bg-white/[0.10]"
           >
-            取消
+            {t('browserWork.common.cancel')}
           </Button>
         </div>
 
@@ -272,7 +281,7 @@ export function BrowserRecordingPopoverBody({
           className="h-8.5 w-full rounded-full px-3 text-[12px] shadow-none"
         >
           <CircleStop size={13.5} strokeWidth={1.9} aria-hidden="true" />
-          <span>结束并生成剧本</span>
+          <span>{t('browserWork.recording.finishAndSave')}</span>
         </Button>
       </div>
     </div>
@@ -288,6 +297,7 @@ export function BrowserRecordingSidebar({
   pageTitle?: string;
   onPreviewSlide?: (slideIndex: number) => void;
 }) {
+  const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const glassAppearance = useResolvedGlassAppearance();
   const floatingGlassPanelStyle = useMemo(
@@ -296,15 +306,15 @@ export function BrowserRecordingSidebar({
   );
 
   const slideCount = useMemo(
-    () => buildRecordingStoryboardSlides(recording, pageTitle).length,
-    [recording, pageTitle],
+    () => buildRecordingStoryboardSlides(recording, pageTitle, t).length,
+    [recording, pageTitle, t],
   );
 
   return (
     <div className="flex h-full w-[268px] shrink-0 p-2.5 pl-1.5 select-none">
       <motion.aside
         data-slot="browser-recording-sidebar"
-        aria-label="带我做一遍步骤分镜"
+        aria-label={t('browserWork.recording.sidebarAria')}
         initial={reducedMotion ? false : { opacity: 0, x: 18, scale: 0.98 }}
         animate={{ opacity: 1, x: 0, scale: 1 }}
         transition={
@@ -328,11 +338,13 @@ export function BrowserRecordingSidebar({
               }`}
             />
             <span className="truncate text-[12.5px] font-semibold tracking-tight text-foreground">
-              {recording.paused ? '录制已暂停' : '正在录制步骤'}
+              {recording.paused
+                ? t('browserWork.recording.statusPaused')
+                : t('browserWork.recording.statusRecording')}
             </span>
           </div>
           <span className="shrink-0 rounded-full bg-black/[0.055] px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.09]">
-            共 {slideCount} 步
+            {t('browserWork.recording.stepCount', { count: slideCount })}
           </span>
         </div>
 

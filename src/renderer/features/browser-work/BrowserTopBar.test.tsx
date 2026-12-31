@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TooltipProvider } from '@motus-ai/seed-sdk/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserTabSnapshot, BrowserWorkStateSnapshot } from '../../../shared/browser-work';
+import { seedI18nResources, type SeedLocale } from '../../i18n/resources';
 import {
   BrowserTopBar,
   TAB_DIVIDER_WIDTH,
@@ -12,6 +15,18 @@ import {
   TAB_STRIP_RESERVED_WIDTH,
   computeUniformTabWidth,
 } from './BrowserTopBar';
+
+function createTestI18n(lng: SeedLocale = 'zh-CN') {
+  const instance = i18next.createInstance();
+  void instance.init({
+    lng,
+    defaultNS: 'app',
+    resources: seedI18nResources,
+    initAsync: false,
+    interpolation: { escapeValue: false },
+  });
+  return instance;
+}
 
 function makeTab(id: string, title: string, active = false): BrowserTabSnapshot {
   return {
@@ -179,10 +194,13 @@ describe('BrowserTopBar tab strip behavior', () => {
       makeTab('t4', '搜索人才', false),
     ];
 
+    const i18n = createTestI18n('zh-CN');
     const { rerender } = render(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState(initialTabs)} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState(initialTabs)} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
 
     const getWidths = () => screen.getAllByRole('tab').map((el) => el.style.width);
@@ -198,31 +216,35 @@ describe('BrowserTopBar tab strip behavior', () => {
 
     // Flash background tab title from "人才发现" -> "【6条新消息】人才发现 - 前程无忧企业招聘"
     rerender(
-      <TooltipProvider>
-        <BrowserTopBar
-          state={buildState([
-            makeTab('t1', '企业会员中心', true),
-            makeTab('t2', '【6条新消息】人才发现 - 前程无忧企业招聘', false),
-            makeTab('t3', 'BOSS直聘', false),
-            makeTab('t4', '搜索人才', false),
-          ])}
-        />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar
+            state={buildState([
+              makeTab('t1', '企业会员中心', true),
+              makeTab('t2', '【6条新消息】人才发现 - 前程无忧企业招聘', false),
+              makeTab('t3', 'BOSS直聘', false),
+              makeTab('t4', '搜索人才', false),
+            ])}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
     expect(getWidths()).toEqual([expectedWidth, expectedWidth, expectedWidth, expectedWidth]);
 
     // Flash to tiny "51" AND switch active tab to t2 -> still zero width change
     rerender(
-      <TooltipProvider>
-        <BrowserTopBar
-          state={buildState([
-            makeTab('t1', '企业会员中心', false),
-            makeTab('t2', '51', true),
-            makeTab('t3', 'BOSS直聘', false),
-            makeTab('t4', '搜索人才', false),
-          ])}
-        />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar
+            state={buildState([
+              makeTab('t1', '企业会员中心', false),
+              makeTab('t2', '51', true),
+              makeTab('t3', 'BOSS直聘', false),
+              makeTab('t4', '搜索人才', false),
+            ])}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
     expect(getWidths()).toEqual([expectedWidth, expectedWidth, expectedWidth, expectedWidth]);
   });
@@ -240,9 +262,11 @@ describe('BrowserTopBar tab strip behavior', () => {
     ];
 
     render(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState(tabs)} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={createTestI18n('zh-CN')}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState(tabs)} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
 
     const renderedWidth = Number(screen.getByRole('tablist').getAttribute('data-tab-width'));
@@ -269,10 +293,13 @@ describe('BrowserTopBar tab strip behavior', () => {
       makeTab('t5', 'Tab 5', false),
     ];
 
+    const i18n = createTestI18n('zh-CN');
     const { rerender } = render(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState(tabs5)} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState(tabs5)} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
 
     const tablist = screen.getByRole('tablist');
@@ -288,9 +315,11 @@ describe('BrowserTopBar tab strip behavior', () => {
 
     // State updates to 4 tabs: width remains locked at widthWith5 so next tab slides under cursor
     rerender(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState([tabs5[0], tabs5[2], tabs5[3], tabs5[4]])} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState([tabs5[0], tabs5[2], tabs5[3], tabs5[4]])} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
     expect(tablist.getAttribute('data-width-locked')).toBe('true');
     expect(tablist.getAttribute('data-tab-width')).toBe(String(widthWith5));
@@ -304,18 +333,22 @@ describe('BrowserTopBar tab strip behavior', () => {
     const t3Close = screen.getAllByRole('tab')[1].querySelector('button[aria-label="关闭标签页"]') as HTMLButtonElement;
     fireEvent.click(t3Close);
     rerender(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState([tabs5[0], tabs5[3], tabs5[4]])} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState([tabs5[0], tabs5[3], tabs5[4]])} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
     expect(tablist.getAttribute('data-width-locked')).toBe('true');
 
     const lastTabClose = screen.getAllByRole('tab')[2].querySelector('button[aria-label="关闭标签页"]') as HTMLButtonElement;
     fireEvent.click(lastTabClose);
     rerender(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState([tabs5[0], tabs5[3]])} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState([tabs5[0], tabs5[3]])} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
     expect(tablist.getAttribute('data-width-locked')).toBe('false');
     expect(tablist.getAttribute('data-tab-width')).toBe(String(TAB_MAX_WIDTH));
@@ -324,9 +357,11 @@ describe('BrowserTopBar tab strip behavior', () => {
   it('supports middle-click (auxclick button=1) to close a tab and ignores right-click', () => {
     const tabs = [makeTab('t1', 'Tab 1', true), makeTab('t2', 'Tab 2', false)];
     render(
-      <TooltipProvider>
-        <BrowserTopBar state={buildState(tabs)} />
-      </TooltipProvider>,
+      <I18nextProvider i18n={createTestI18n('zh-CN')}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState(tabs)} />
+        </TooltipProvider>
+      </I18nextProvider>,
     );
 
     const secondTab = screen.getAllByRole('tab')[1];
@@ -344,5 +379,24 @@ describe('BrowserTopBar tab strip behavior', () => {
     expect(screen.getByRole('tablist').getAttribute('data-tab-width')).toBe(
       String(computeUniformTabWidth(2, 420 - TAB_STRIP_RESERVED_WIDTH)),
     );
+  });
+
+  it('renders localized English chrome labels under en-US with zero hardcoded Chinese strings', () => {
+    const tabs = [makeTab('t1', '', true)];
+    const { container } = render(
+      <I18nextProvider i18n={createTestI18n('en-US')}>
+        <TooltipProvider>
+          <BrowserTopBar state={buildState(tabs)} />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(screen.getByText('New Tab')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close tab' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New tab' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Delegate Playbooks' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Extensions' })).toBeTruthy();
+    expect(screen.getByPlaceholderText('Search or enter URL')).toBeTruthy();
+    expect(/[\u4e00-\u9fff]/.test(container.textContent || '')).toBe(false);
   });
 });

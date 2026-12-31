@@ -1,8 +1,23 @@
 // @vitest-environment jsdom
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserRecordingState } from '../../../shared/browser-work';
+import { seedI18nResources } from '../../i18n/resources';
 import { BrowserRecordingSidebar } from './BrowserRecordingSidebar';
+
+function createTestI18n() {
+  const instance = i18next.createInstance();
+  void instance.init({
+    lng: 'zh-CN',
+    defaultNS: 'app',
+    resources: seedI18nResources,
+    initAsync: false,
+    interpolation: { escapeValue: false },
+  });
+  return instance;
+}
 
 const FAKE_JPEG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgc=';
 
@@ -89,11 +104,13 @@ describe('BrowserRecordingSidebar (PPT-style storyboard panel)', () => {
     };
 
     render(
-      <BrowserRecordingSidebar
-        recording={recording}
-        pageTitle="飞书官网 - 字节跳动"
-        onPreviewSlide={onPreviewSlide}
-      />,
+      <I18nextProvider i18n={createTestI18n()}>
+        <BrowserRecordingSidebar
+          recording={recording}
+          pageTitle="飞书官网 - 字节跳动"
+          onPreviewSlide={onPreviewSlide}
+        />
+      </I18nextProvider>,
     );
 
     expect(screen.getByText('正在录制步骤')).toBeTruthy();

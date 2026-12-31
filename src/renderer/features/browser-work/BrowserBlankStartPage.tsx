@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from 'react-i18next';
 import { Globe, ScrollText, Search } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
-import { Input } from '@motus-ai/seed-sdk/react';
+import { Input, Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BrowserOmniboxSuggestion, BrowserPlaybookSummary } from '../../../shared/browser-work';
 import { getLiquidGlassFloatingStyle, useResolvedGlassAppearance } from '../../components/LiquidGlass';
 
@@ -149,7 +149,7 @@ export function BrowserBlankStartPage({
       <div className="w-full max-w-[600px] -translate-y-8">
         <div className="mb-6 flex flex-col items-center text-center">
           <h1 className="m-0 text-[24px] font-semibold tracking-[-0.025em] text-foreground">
-            {t('browserWork.welcomeSubtitle', '你教一遍，重复操作交给小黑。')}
+            {t('browserWork.welcomeSubtitle')}
           </h1>
         </div>
 
@@ -171,7 +171,7 @@ export function BrowserBlankStartPage({
               onBlur={() => setFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="搜索或输入网址"
+              placeholder={t('browserWork.toolbar.addressPlaceholder')}
               className="h-11 rounded-full border-input/80 pl-10 pr-4 text-[13.5px] shadow-none"
             />
           </form>
@@ -187,7 +187,7 @@ export function BrowserBlankStartPage({
               <div
                 ref={listboxRef}
                 role="listbox"
-                aria-label="浏览记录与快捷建议"
+                aria-label={t('browserWork.startPage.suggestionsAria')}
                 style={{ maxHeight: dropdownLayout.maxHeight }}
                 className="space-y-0.5 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
@@ -225,7 +225,9 @@ export function BrowserBlankStartPage({
         {/* Clean Saved Playbooks Quick Launch Strip — shown only after the user has recorded at least one playbook */}
         {playbooks.length > 0 && (
           <div className="mt-5 flex flex-col items-center gap-2">
-            <span className="text-[11.5px] text-muted-foreground/80">一键运行已录制的代劳剧本</span>
+            <span className="text-[11.5px] text-muted-foreground/80">
+              {t('browserWork.startPage.quickPlaybooksHint')}
+            </span>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {playbooks.slice(0, 6).map((pb) => {
                 const host = (() => {
@@ -238,47 +240,62 @@ export function BrowserBlankStartPage({
                 const needsInput = pb.inputs.some((p) => !p.default);
                 const busy = runningPlaybookId === pb.id;
                 return (
-                  <button
+                  <Tooltip
                     key={pb.id}
-                    type="button"
-                    disabled={Boolean(runningPlaybookId)}
-                    title={pb.description || `${pb.name} · ${host}`}
-                    onClick={(e) => {
-                      if (needsInput) {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        void window.motusSeed.browserWorkOpenPopover('playbooks', {
-                          x: Math.round(rect.left),
-                          y: Math.round(rect.top),
-                          width: Math.round(rect.width),
-                          height: Math.round(rect.height),
-                        });
-                        return;
-                      }
-                      setRunningPlaybookId(pb.id);
-                      void window.motusSeed
-                        .browserWorkPlaybookRun({ playbookId: pb.id })
-                        .then((res) => {
-                          if (res.ok) {
-                            toast.success(`代劳剧本「${pb.name}」执行完成`);
-                          } else {
-                            toast.error(res.error || `代劳剧本「${pb.name}」执行未完成`);
-                          }
-                        })
-                        .catch((err) => {
-                          toast.error(err instanceof Error ? err.message : '运行代劳剧本失败');
-                        })
-                        .finally(() => setRunningPlaybookId(null));
-                    }}
-                    className="inline-flex h-8 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-background px-3 text-[12.5px] font-medium text-foreground/85 transition-colors hover:border-foreground/30 hover:bg-muted/60 hover:text-foreground disabled:opacity-55"
+                    content={pb.description || `${pb.name} · ${host}`}
+                    side="bottom"
                   >
-                    <ScrollText size={13} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="truncate">{busy ? '正在启动…' : pb.name}</span>
-                    {host && (
-                      <span className="hidden shrink-0 text-[11px] font-normal text-muted-foreground sm:inline">
-                        {host}
+                    <button
+                      type="button"
+                      disabled={Boolean(runningPlaybookId)}
+                      onClick={(e) => {
+                        if (needsInput) {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          void window.motusSeed.browserWorkOpenPopover('playbooks', {
+                            x: Math.round(rect.left),
+                            y: Math.round(rect.top),
+                            width: Math.round(rect.width),
+                            height: Math.round(rect.height),
+                          });
+                          return;
+                        }
+                        setRunningPlaybookId(pb.id);
+                        void window.motusSeed
+                          .browserWorkPlaybookRun({ playbookId: pb.id })
+                          .then((res) => {
+                            if (res.ok) {
+                              toast.success(
+                                t('browserWork.startPage.playbookRunDone', { name: pb.name }),
+                              );
+                            } else {
+                              toast.error(
+                                res.error ||
+                                  t('browserWork.startPage.playbookRunIncomplete', { name: pb.name }),
+                              );
+                            }
+                          })
+                          .catch((err) => {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : t('browserWork.startPage.playbookRunFailed'),
+                            );
+                          })
+                          .finally(() => setRunningPlaybookId(null));
+                      }}
+                      className="inline-flex h-8 max-w-[220px] cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-background px-3 text-[12.5px] font-medium text-foreground/85 transition-colors hover:border-foreground/30 hover:bg-muted/60 hover:text-foreground disabled:opacity-55"
+                    >
+                      <ScrollText size={13} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="truncate">
+                        {busy ? t('browserWork.startPage.starting') : pb.name}
                       </span>
-                    )}
-                  </button>
+                      {host && (
+                        <span className="hidden shrink-0 text-[11px] font-normal text-muted-foreground sm:inline">
+                          {host}
+                        </span>
+                      )}
+                    </button>
+                  </Tooltip>
                 );
               })}
             </div>

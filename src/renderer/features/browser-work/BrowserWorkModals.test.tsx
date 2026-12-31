@@ -1,8 +1,23 @@
 // @vitest-environment jsdom
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWorkStateSnapshot } from '../../../shared/browser-work';
+import { seedI18nResources, type SeedLocale } from '../../i18n/resources';
 import { BrowserWorkModals } from './BrowserWorkModals';
+
+function createTestI18n(lng: SeedLocale = 'zh-CN') {
+  const instance = i18next.createInstance();
+  void instance.init({
+    lng,
+    defaultNS: 'app',
+    resources: seedI18nResources,
+    initAsync: false,
+    interpolation: { escapeValue: false },
+  });
+  return instance;
+}
 
 function buildState(overrides?: Partial<BrowserWorkStateSnapshot>): BrowserWorkStateSnapshot {
   const draft = {
@@ -140,7 +155,11 @@ describe('BrowserWorkModals save-playbook dialog', () => {
   });
 
   it('renders centered SDK Dialog for saving playbook without YAML code editor and submits edited name', async () => {
-    render(<BrowserWorkModals state={buildState()} />);
+    render(
+      <I18nextProvider i18n={createTestI18n()}>
+        <BrowserWorkModals state={buildState()} />
+      </I18nextProvider>,
+    );
 
     const dialog = await screen.findByRole('dialog', { name: '保存代劳剧本' });
     expect(dialog).toBeTruthy();
@@ -166,7 +185,11 @@ describe('BrowserWorkModals save-playbook dialog', () => {
   });
 
   it('discards draft via browserWorkRecordingCancel when clicking discard button', async () => {
-    render(<BrowserWorkModals state={buildState()} />);
+    render(
+      <I18nextProvider i18n={createTestI18n()}>
+        <BrowserWorkModals state={buildState()} />
+      </I18nextProvider>,
+    );
 
     await screen.findByRole('dialog', { name: '保存代劳剧本' });
     fireEvent.click(screen.getByRole('button', { name: '放弃' }));
@@ -174,7 +197,11 @@ describe('BrowserWorkModals save-playbook dialog', () => {
   });
 
   it('renders browser utility modals inside global SDK Dialog and closes on Escape', async () => {
-    render(<BrowserWorkModals state={buildState({ modalPanel: 'import-passwords' })} />);
+    render(
+      <I18nextProvider i18n={createTestI18n()}>
+        <BrowserWorkModals state={buildState({ modalPanel: 'import-passwords' })} />
+      </I18nextProvider>,
+    );
     const dialog = await screen.findByRole('dialog', { name: '导入书签和密码' });
     expect(dialog).toBeTruthy();
     fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -192,16 +219,30 @@ describe('BrowserWorkModals save-playbook dialog', () => {
       ],
     };
     render(
-      <BrowserWorkModals
-        state={{
-          ...base,
-          recording: { ...base.recording, draftPlaybook: draft },
-        }}
-      />,
+      <I18nextProvider i18n={createTestI18n()}>
+        <BrowserWorkModals
+          state={{
+            ...base,
+            recording: { ...base.recording, draftPlaybook: draft },
+          }}
+        />
+      </I18nextProvider>,
     );
 
     await screen.findByRole('dialog', { name: '保存代劳剧本' });
     expect(screen.getAllByText('输出 · 结构化表格')).toHaveLength(1);
     expect(screen.getAllByText('输出 · 下载文件')).toHaveLength(1);
+  });
+
+  it('renders English modal copy cleanly under en-US', async () => {
+    render(
+      <I18nextProvider i18n={createTestI18n('en-US')}>
+        <BrowserWorkModals state={buildState({ modalPanel: 'clear-data' })} />
+      </I18nextProvider>,
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Clear Browsing Data' });
+    expect(dialog).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Clear data' })).toBeTruthy();
+    expect(/[\u4e00-\u9fff]/.test(dialog.textContent || '')).toBe(false);
   });
 });

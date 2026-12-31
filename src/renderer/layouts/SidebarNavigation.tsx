@@ -640,18 +640,18 @@ export function SidebarNavigation({
                   <span className="flex-1 truncate">{t('nav.browserWork')}</span>
                   {browserWorkStatus === 'handover' && (
                     <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300">
-                      待接管
+                      {t('browserWork.sidebar.handoverBadge')}
                     </span>
                   )}
                   {browserWorkStatus === 'recording' && (
                     <span
-                      title="正在录制「带我做一遍」"
+                      aria-label={t('browserWork.sidebar.recordingTitle')}
                       className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"
                     />
                   )}
                   {browserWorkStatus === 'running' && view !== 'browser-work' && (
                     <span
-                      title="后台运行中"
+                      aria-label={t('browserWork.sidebar.runningTitle')}
                       className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#007aff] dark:bg-[#0a84ff]"
                     />
                   )}

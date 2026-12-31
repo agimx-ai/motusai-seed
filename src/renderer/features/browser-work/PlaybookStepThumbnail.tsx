@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowDownUp,
   Camera,
@@ -40,34 +42,34 @@ function getActionAccent(action: BrowserPlaybookStep['action']) {
   };
 }
 
-export function getStepActionLabel(action: BrowserPlaybookStep['action']): string {
+export function getStepActionLabel(action: BrowserPlaybookStep['action'], t: TFunction): string {
   switch (action) {
     case 'navigate':
-      return '打开';
+      return t('browserWork.stepActions.navigate');
     case 'click':
-      return '点击';
+      return t('browserWork.stepActions.click');
     case 'fill':
-      return '输入';
+      return t('browserWork.stepActions.fill');
     case 'select':
-      return '选择';
+      return t('browserWork.stepActions.select');
     case 'press_key':
-      return '按键';
+      return t('browserWork.stepActions.press_key');
     case 'scroll':
-      return '滚动';
+      return t('browserWork.stepActions.scroll');
     case 'extract':
-      return '取数';
+      return t('browserWork.stepActions.extract');
     case 'capture_long_screenshot':
-      return '长截图';
+      return t('browserWork.stepActions.capture_long_screenshot');
     case 'save_media':
-      return '存媒体';
+      return t('browserWork.stepActions.save_media');
     case 'wait_for':
-      return '等待';
+      return t('browserWork.stepActions.wait_for');
     case 'wait_download':
-      return '下载';
+      return t('browserWork.stepActions.wait_download');
     case 'handover_login':
-      return '登录';
+      return t('browserWork.stepActions.handover_login');
     default:
-      return '操作';
+      return t('browserWork.stepActions.default');
   }
 }
 
@@ -109,6 +111,7 @@ export function PlaybookStepThumbnail({
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }) {
+  const { t } = useTranslation();
   const isRedacted = snapshot?.redacted_reason === 'password' || step.action === 'handover_login';
   const iconSize = size === 'lg' ? 28 : size === 'sm' ? 16 : 18;
 
@@ -119,7 +122,7 @@ export function PlaybookStepThumbnail({
       >
         <ShieldCheck size={iconSize} strokeWidth={1.8} />
         <span className={size === 'lg' ? 'text-[13px] font-medium' : 'text-[10.5px] font-medium leading-tight'}>
-          密码步骤已隐藏画面
+          {t('browserWork.stepActions.passwordHidden')}
         </span>
       </div>
     );
@@ -194,7 +197,7 @@ export function PlaybookStepThumbnail({
     >
       <ActionFallbackIcon action={step.action} size={iconSize} />
       <span className={size === 'lg' ? 'text-[12.5px]' : 'text-[10.5px]'}>
-        {getStepActionLabel(step.action)}步骤
+        {t('browserWork.stepActions.stepSuffix', { action: getStepActionLabel(step.action, t) })}
       </span>
     </div>
   );

@@ -94,29 +94,29 @@ import {
 
 const COMPOSER_APPROVAL_OPTIONS: Array<{
   value: BuiltinAgentApprovalMode;
-  label: string;
-  desc: string;
+  labelKey: string;
+  descKey: string;
   icon: typeof Lock;
   iconClass: string;
 }> = [
   {
     value: 'request_approval',
-    label: '请求确认',
-    desc: '填表与关键外部提交前先询问你',
+    labelKey: 'browserWork.approval.requestApprovalLabel',
+    descKey: 'browserWork.approval.requestApprovalDesc',
     icon: Lock,
     iconClass: 'text-foreground/75',
   },
   {
     value: 'auto_write',
-    label: '智能自动',
-    desc: '填表等常规写入自动办，最终提交仍确认',
+    labelKey: 'browserWork.approval.autoWriteLabel',
+    descKey: 'browserWork.approval.autoWriteDesc',
     icon: Shield,
     iconClass: 'text-[#007aff] dark:text-[#60a5fa]',
   },
   {
     value: 'full_access',
-    label: '完全访问',
-    desc: '所有网页操作直接执行，不再弹出确认',
+    labelKey: 'browserWork.approval.fullAccessLabel',
+    descKey: 'browserWork.approval.fullAccessDesc',
     icon: ShieldAlert,
     iconClass: 'text-[#c2410c] dark:text-amber-400',
   },
@@ -124,13 +124,28 @@ const COMPOSER_APPROVAL_OPTIONS: Array<{
 
 const DEVICE_PRESETS: Array<{
   id: BrowserDevicePreset;
-  label: string;
-  desc: string;
+  labelKey: string;
+  descKey: string;
   icon: typeof Monitor;
 }> = [
-  { id: 'desktop', label: '桌面视图', desc: '自适应窗口宽度', icon: Monitor },
-  { id: 'mobile', label: '手机视口', desc: '390 × 844 (2x)', icon: Smartphone },
-  { id: 'tablet', label: '平板视口', desc: '820 × 1180 (2x)', icon: Tablet },
+  {
+    id: 'desktop',
+    labelKey: 'browserWork.device.desktopLabel',
+    descKey: 'browserWork.device.desktopDesc',
+    icon: Monitor,
+  },
+  {
+    id: 'mobile',
+    labelKey: 'browserWork.device.mobileLabel',
+    descKey: 'browserWork.device.mobileDesc',
+    icon: Smartphone,
+  },
+  {
+    id: 'tablet',
+    labelKey: 'browserWork.device.tabletLabel',
+    descKey: 'browserWork.device.tabletDesc',
+    icon: Tablet,
+  },
 ];
 
 function OmniboxFavicon({ url }: { url?: string }) {
@@ -191,6 +206,7 @@ function BrowserExtensionPopoverBody({
   pluginId: string;
   viewType: string;
 }) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -214,7 +230,7 @@ function BrowserExtensionPopoverBody({
       {loading && !errorMsg && (
         <div className="flex items-center justify-center gap-2 py-8 text-[12px] text-muted-foreground">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-          <span>正在加载扩展界面…</span>
+          <span>{t('browserWork.extensions.loadingView')}</span>
         </div>
       )}
       {errorMsg && (
@@ -583,12 +599,12 @@ export function BrowserPopoverOverlay() {
       state.mode !== 'annotating',
   );
   const startRecordingTooltip = !activeTab || activeTab.isBlank
-    ? '打开任意网页后即可录制'
+    ? t('browserWork.playbooks.startRecordingTooltipNeedPage')
     : state?.mode === 'agent_driving' || state?.mode === 'waiting_user'
-      ? '任务执行完成后可开始录制'
+      ? t('browserWork.playbooks.startRecordingTooltipWaitTask')
       : state?.mode === 'annotating'
-        ? '退出圈点后可开始录制'
-        : '录制操作生成自动化剧本';
+        ? t('browserWork.playbooks.startRecordingTooltipExitAnnotate')
+        : t('browserWork.playbooks.startRecordingTooltipReady');
   const handleStartRecording = () => {
     if (!canStartRecording) return;
     close();
@@ -695,9 +711,9 @@ export function BrowserPopoverOverlay() {
   const recordingSlides = useMemo(
     () =>
       state?.recording?.active
-        ? buildRecordingStoryboardSlides(state.recording, activeTab?.title)
+        ? buildRecordingStoryboardSlides(state.recording, activeTab?.title, t)
         : [],
-    [state?.recording, activeTab?.title],
+    [state?.recording, activeTab?.title, t],
   );
   const recordingPreviewSlide =
     recordingPreviewIndex !== null ? (recordingSlides[recordingPreviewIndex] ?? null) : null;
@@ -715,7 +731,7 @@ export function BrowserPopoverOverlay() {
           <div
             ref={omniboxListRef}
             role="listbox"
-            aria-label="浏览记录与快捷建议"
+            aria-label={t('browserWork.startPage.suggestionsAria')}
             className="max-h-[calc(100vh-28px)] space-y-0.5 overflow-y-auto overscroll-contain p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {suggestions.map((item, idx) => (
@@ -764,7 +780,7 @@ export function BrowserPopoverOverlay() {
             autoFocus
             type="text"
             value={findQuery}
-            placeholder="在页面中查找..."
+            placeholder={t('browserWork.menu.findPlaceholder')}
             onChange={(e) => {
               const next = e.target.value;
               setFindQuery(next);
@@ -788,7 +804,7 @@ export function BrowserPopoverOverlay() {
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label="上一个匹配"
+            aria-label={t('browserWork.menu.prevMatch')}
             onClick={() => void window.motusSeed.browserWorkFindInPage(findQuery, false)}
             className="size-6 rounded-full text-muted-foreground hover:text-foreground"
           >
@@ -797,7 +813,7 @@ export function BrowserPopoverOverlay() {
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label="下一个匹配"
+            aria-label={t('browserWork.menu.nextMatch')}
             onClick={() => void window.motusSeed.browserWorkFindInPage(findQuery, true)}
             className="size-6 rounded-full text-muted-foreground hover:text-foreground"
           >
@@ -806,7 +822,7 @@ export function BrowserPopoverOverlay() {
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label="关闭查找"
+            aria-label={t('browserWork.menu.closeFind')}
             onClick={() => {
               setFindQuery('');
               void window.motusSeed.browserWorkStopFindInPage();
@@ -837,7 +853,7 @@ export function BrowserPopoverOverlay() {
         closeOnResize={false}
         onClose={() => requestAnimatedClose('recording')}
         onExitComplete={() => handleGlassExitComplete('recording')}
-        ariaLabel="录制步骤"
+        ariaLabel={t('browserWork.recording.popoverAria')}
         headerLeft={
           recordingPreviewSlide ? (
             <button
@@ -847,7 +863,10 @@ export function BrowserPopoverOverlay() {
             >
               <ChevronLeft size={15} />
               <span className="tabular-nums">
-                步骤 {recordingPreviewSlide.indexLabel} / {String(recordingSlides.length).padStart(2, '0')}
+                {t('browserWork.recording.stepIndexOfTotal', {
+                  current: recordingPreviewSlide.indexLabel,
+                  total: String(recordingSlides.length).padStart(2, '0'),
+                })}
               </span>
             </button>
           ) : (
@@ -859,7 +878,9 @@ export function BrowserPopoverOverlay() {
                 }`}
               />
               <span className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-                {state?.recording?.paused ? '录制已暂停' : '正在录制步骤'}
+                {state?.recording?.paused
+                  ? t('browserWork.recording.statusPaused')
+                  : t('browserWork.recording.statusRecording')}
               </span>
             </>
           )
@@ -871,7 +892,7 @@ export function BrowserPopoverOverlay() {
                 variant="ghost"
                 size="icon-xs"
                 disabled={recordingPreviewIndex <= 0}
-                aria-label="上一步"
+                aria-label={t('browserWork.recording.prevStep')}
                 onClick={() =>
                   setRecordingPreviewIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev))
                 }
@@ -883,7 +904,7 @@ export function BrowserPopoverOverlay() {
                 variant="ghost"
                 size="icon-xs"
                 disabled={recordingPreviewIndex >= recordingSlides.length - 1}
-                aria-label="下一步"
+                aria-label={t('browserWork.recording.nextStep')}
                 onClick={() =>
                   setRecordingPreviewIndex((prev) =>
                     prev !== null && prev < recordingSlides.length - 1 ? prev + 1 : prev,
@@ -896,7 +917,7 @@ export function BrowserPopoverOverlay() {
             </div>
           ) : (
             <span className="shrink-0 rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.10]">
-              共 {recordingSlides.length} 步
+              {t('browserWork.recording.stepCount', { count: recordingSlides.length })}
             </span>
           )
         }
@@ -926,7 +947,7 @@ export function BrowserPopoverOverlay() {
         closeOnResize={false}
         onClose={() => requestAnimatedClose('playbooks')}
         onExitComplete={() => handleGlassExitComplete('playbooks')}
-        ariaLabel="代劳剧本"
+        ariaLabel={t('browserWork.playbooks.title')}
         headerLeft={
           lightboxPreview ? (
             <button
@@ -935,11 +956,13 @@ export function BrowserPopoverOverlay() {
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
               <ChevronLeft size={15} />
-              <span className="tabular-nums">步骤 {lightboxPreview.indexLabel}</span>
+              <span className="tabular-nums">
+                {t('browserWork.playbooks.stepLabel', { index: lightboxPreview.indexLabel })}
+              </span>
             </button>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-              <span>代劳剧本</span>
+              <span>{t('browserWork.playbooks.title')}</span>
               {(state?.playbooks.length ?? 0) > 0 && (
                 <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium tabular-nums text-foreground dark:bg-white/[0.12]">
                   {state?.playbooks.length}
@@ -959,7 +982,7 @@ export function BrowserPopoverOverlay() {
                   className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.08]"
                 >
                   <CircleDot size={12.5} strokeWidth={1.85} aria-hidden="true" />
-                  <span>开始录制</span>
+                  <span>{t('browserWork.playbooks.startRecording')}</span>
                 </button>
               </span>
             </Tooltip>
@@ -983,11 +1006,13 @@ export function BrowserPopoverOverlay() {
               <div className="flex items-start gap-2.5">
                 <ScrollText size={16} strokeWidth={1.8} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-semibold text-foreground">暂无代劳剧本</div>
+                  <div className="text-[13.5px] font-semibold text-foreground">
+                    {t('browserWork.playbooks.emptyTitle')}
+                  </div>
                   <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
                     {!activeTab || activeTab.isBlank
-                      ? '打开网页后即可录制自动化剧本'
-                      : '录制网页操作，生成可复用剧本'}
+                      ? t('browserWork.playbooks.emptyDescNeedPage')
+                      : t('browserWork.playbooks.emptyDescReady')}
                   </p>
                 </div>
               </div>
@@ -1001,7 +1026,7 @@ export function BrowserPopoverOverlay() {
                     className="w-full"
                   >
                     <CircleDot size={14} strokeWidth={1.85} aria-hidden="true" />
-                    <span>开始录制</span>
+                    <span>{t('browserWork.playbooks.startRecording')}</span>
                   </Button>
                 </span>
               </Tooltip>
@@ -1014,10 +1039,12 @@ export function BrowserPopoverOverlay() {
                     <Sparkles size={13.5} className="mt-0.5 shrink-0 text-foreground/75" aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <div className="font-medium text-foreground">
-                        「{state.pendingPlaybookHealUpdate.playbook_name}」检测到页面改版
+                        {t('browserWork.playbooks.healTitle', {
+                          name: state.pendingPlaybookHealUpdate.playbook_name,
+                        })}
                       </div>
                       <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                        刚才已语义自愈跑通，可一键更新按钮定位，下次继续极速运行。
+                        {t('browserWork.playbooks.healDesc')}
                       </div>
                     </div>
                   </div>
@@ -1028,7 +1055,7 @@ export function BrowserPopoverOverlay() {
                       onClick={() => void window.motusSeed.browserWorkPlaybookHealDismiss()}
                       className="h-6 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
                     >
-                      暂不更新
+                      {t('browserWork.playbooks.healDismiss')}
                     </Button>
                     <button
                       type="button"
@@ -1039,7 +1066,7 @@ export function BrowserPopoverOverlay() {
                       }
                       className="inline-flex h-[24px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
                     >
-                      一键更新定位
+                      {t('browserWork.playbooks.healApply')}
                     </button>
                   </div>
                 </LiquidGlassSection>
@@ -1093,12 +1120,22 @@ export function BrowserPopoverOverlay() {
                           <div className="truncate font-medium text-foreground">{pb.name}</div>
                           <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
                             {host && <span className="truncate">{host}</span>}
-                            <span className="shrink-0">· {pb.step_count} 步</span>
+                            <span className="shrink-0">
+                              {t('browserWork.playbooks.stepCountShort', { count: pb.step_count })}
+                            </span>
                             {pb.snapshot_count && pb.snapshot_count > 0 && (
-                              <span className="shrink-0">· {pb.snapshot_count} 张图</span>
+                              <span className="shrink-0">
+                                {t('browserWork.playbooks.snapshotCountShort', {
+                                  count: pb.snapshot_count,
+                                })}
+                              </span>
                             )}
                             {pb.inputs.length > 0 && (
-                              <span className="shrink-0">· {pb.inputs.length} 参数</span>
+                              <span className="shrink-0">
+                                {t('browserWork.playbooks.inputCountShort', {
+                                  count: pb.inputs.length,
+                                })}
+                              </span>
                             )}
                           </div>
                         </button>
@@ -1110,11 +1147,11 @@ export function BrowserPopoverOverlay() {
                                 : 'pointer-events-none max-w-0 opacity-0 group-hover/playbook:pointer-events-auto group-hover/playbook:max-w-[132px] group-hover/playbook:opacity-100 group-focus-within/playbook:pointer-events-auto group-focus-within/playbook:max-w-[132px] group-focus-within/playbook:opacity-100'
                             }`}
                           >
-                            <Tooltip content="查看步骤分镜图" side="top">
+                            <Tooltip content={t('browserWork.playbooks.viewStoryboard')} side="top">
                               <Button
                                 variant="ghost"
                                 size="icon-xs"
-                                aria-label="查看步骤分镜图"
+                                aria-label={t('browserWork.playbooks.viewStoryboard')}
                                 onClick={toggleStoryboard}
                                 className={`size-6 shrink-0 rounded-md ${
                                   isStoryboardOpen
@@ -1125,11 +1162,22 @@ export function BrowserPopoverOverlay() {
                                 <Images size={13} aria-hidden="true" />
                               </Button>
                             </Tooltip>
-                            <Tooltip content={isConfirmDelete ? '再次点击确认删除' : '删除剧本'} side="top">
+                            <Tooltip
+                              content={
+                                isConfirmDelete
+                                  ? t('browserWork.playbooks.confirmDeleteTooltip')
+                                  : t('browserWork.playbooks.deletePlaybook')
+                              }
+                              side="top"
+                            >
                               <Button
                                 variant="ghost"
                                 size={isConfirmDelete ? 'xs' : 'icon-xs'}
-                                aria-label={isConfirmDelete ? '确认删除剧本' : '删除剧本'}
+                                aria-label={
+                                  isConfirmDelete
+                                    ? t('browserWork.playbooks.confirmDeleteAria')
+                                    : t('browserWork.playbooks.deletePlaybook')
+                                }
                                 onClick={() => {
                                   if (!isConfirmDelete) {
                                     setConfirmDeletePlaybookId(pb.id);
@@ -1144,11 +1192,15 @@ export function BrowserPopoverOverlay() {
                                     : 'size-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
                                 }`}
                               >
-                                {isConfirmDelete ? '确认删除' : <Trash2 size={13} aria-hidden="true" />}
+                                {isConfirmDelete ? (
+                                  t('browserWork.playbooks.confirmDeleteButton')
+                                ) : (
+                                  <Trash2 size={13} aria-hidden="true" />
+                                )}
                               </Button>
                             </Tooltip>
                           </div>
-                          <Tooltip content="运行此剧本" side="top">
+                          <Tooltip content={t('browserWork.playbooks.runPlaybookTooltip')} side="top">
                             <button
                               type="button"
                               onClick={() => {
@@ -1176,7 +1228,7 @@ export function BrowserPopoverOverlay() {
                               }`}
                             >
                               <Play size={10} className="fill-current" aria-hidden="true" />
-                              <span>运行</span>
+                              <span>{t('browserWork.playbooks.runButton')}</span>
                             </button>
                           </Tooltip>
                         </div>
@@ -1193,7 +1245,10 @@ export function BrowserPopoverOverlay() {
                                 size="xs"
                                 type="text"
                                 value={paramDrafts[inp.key] ?? ''}
-                                placeholder={inp.default || `输入 ${inp.label}`}
+                                placeholder={
+                                  inp.default ||
+                                  t('browserWork.playbooks.paramPlaceholder', { label: inp.label })
+                                }
                                 onChange={(e) =>
                                   setParamDrafts((prev) => ({ ...prev, [inp.key]: e.target.value }))
                                 }
@@ -1207,7 +1262,7 @@ export function BrowserPopoverOverlay() {
                               onClick={() => setParamRunPlaybookId(null)}
                               className="h-6 rounded-md px-2 text-[11px] text-muted-foreground hover:text-foreground"
                             >
-                              取消
+                              {t('browserWork.common.cancel')}
                             </Button>
                             <button
                               type="button"
@@ -1221,7 +1276,7 @@ export function BrowserPopoverOverlay() {
                               }}
                               className="inline-flex h-[24px] shrink-0 cursor-pointer items-center rounded-[6px] bg-white/90 px-2.5 text-[11.5px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.12] dark:text-[#0a84ff] dark:hover:bg-white/[0.18]"
                             >
-                              立即执行
+                              {t('browserWork.playbooks.runNow')}
                             </button>
                           </div>
                         </div>
@@ -1231,17 +1286,20 @@ export function BrowserPopoverOverlay() {
                         <div className="mt-2.5 rounded-[10px] bg-black/[0.04] p-2.5 dark:bg-white/[0.06]">
                           {!storyboardDetail ? (
                             <div className="py-4 text-center text-[11.5px] text-muted-foreground">
-                              正在加载步骤分镜…
+                              {t('browserWork.playbooks.loadingStoryboard')}
                             </div>
                           ) : (
                             <>
                               <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                                 <span>
-                                  步骤分镜（{storyboardDetail.playbook.steps.length} 步
                                   {Object.keys(storyboardDetail.snapshots).length > 0
-                                    ? ` · ${Object.keys(storyboardDetail.snapshots).length} 张图`
-                                    : ' · 纯文本流程'}
-                                  ）
+                                    ? t('browserWork.playbooks.storyboardSummaryWithImages', {
+                                        steps: storyboardDetail.playbook.steps.length,
+                                        images: Object.keys(storyboardDetail.snapshots).length,
+                                      })
+                                    : t('browserWork.playbooks.storyboardSummaryTextOnly', {
+                                        steps: storyboardDetail.playbook.steps.length,
+                                      })}
                                 </span>
                                 {Object.keys(storyboardDetail.snapshots).length > 0 && (
                                   <Button
@@ -1259,7 +1317,7 @@ export function BrowserPopoverOverlay() {
                                     className="h-6 gap-1 rounded-md px-2 text-[11px] text-muted-foreground hover:text-destructive"
                                   >
                                     <Eraser size={11} aria-hidden="true" />
-                                    <span>清除截图</span>
+                                    <span>{t('browserWork.playbooks.clearSnapshots')}</span>
                                   </Button>
                                 )}
                               </div>
@@ -1315,9 +1373,11 @@ export function BrowserPopoverOverlay() {
         closeOnResize={false}
         onClose={() => requestAnimatedClose('vault')}
         onExitComplete={() => handleGlassExitComplete('vault')}
-        ariaLabel="密码自动填充"
+        ariaLabel={t('browserWork.vault.title')}
         headerLeft={
-          <span className="text-[13px] font-semibold text-foreground">密码自动填充</span>
+          <span className="text-[13px] font-semibold text-foreground">
+            {t('browserWork.vault.title')}
+          </span>
         }
         bodyClassName="p-0"
       >
@@ -1341,14 +1401,14 @@ export function BrowserPopoverOverlay() {
                     <div className="truncate text-[11px] text-muted-foreground">{cred.origin}</div>
                   </div>
                   <span className="inline-flex h-[22px] shrink-0 items-center rounded-[6px] bg-white/90 px-2 text-[11px] font-medium leading-none text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] dark:bg-white/[0.12] dark:text-[#0a84ff]">
-                    自动填充
+                    {t('browserWork.vault.autofill')}
                   </span>
                 </button>
               ))}
             </LiquidGlassSection>
           ) : (
             <div className="px-1 py-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
-              当前网站暂无已保存密码。
+              {t('browserWork.vault.emptyCurrentSite')}
             </div>
           )}
 
@@ -1359,7 +1419,7 @@ export function BrowserPopoverOverlay() {
               className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-[12px] text-foreground transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
               <KeyRound size={14} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="flex-1 truncate">管理全部已保存密码</span>
+              <span className="flex-1 truncate">{t('browserWork.vault.manageAll')}</span>
               <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                 {state?.credentialsCount ?? 0}
               </span>
@@ -1399,7 +1459,7 @@ export function BrowserPopoverOverlay() {
                 onSelect={() => setSubMenu('root')}
                 className="text-[12px] font-medium text-muted-foreground hover:text-foreground"
               >
-                返回菜单
+                {t('browserWork.menu.backToMenu')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {DEVICE_PRESETS.map((preset) => {
@@ -1413,9 +1473,9 @@ export function BrowserPopoverOverlay() {
                   >
                     <span className="flex w-full items-center justify-between gap-2">
                       <span className="min-w-0 flex-1">
-                        <span className="block leading-tight">{preset.label}</span>
+                        <span className="block leading-tight">{t(preset.labelKey)}</span>
                         <span className="block text-[11px] leading-tight text-muted-foreground">
-                          {preset.desc}
+                          {t(preset.descKey)}
                         </span>
                       </span>
                       {active && (
@@ -1443,14 +1503,14 @@ export function BrowserPopoverOverlay() {
                   });
                 }}
               >
-                在页面中查找
+                {t('browserWork.menu.findInPage')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!activeTab || activeTab.isBlank}
                 icon={<Printer size={14} strokeWidth={1.8} />}
                 onSelect={() => void window.motusSeed.browserWorkPrint(activeTab?.id)}
               >
-                打印
+                {t('browserWork.menu.print')}
               </DropdownMenuItem>
 
               <div
@@ -1462,7 +1522,7 @@ export function BrowserPopoverOverlay() {
                   <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
                     <ZoomIn size={14} strokeWidth={1.8} aria-hidden="true" />
                   </span>
-                  <span>缩放</span>
+                  <span>{t('browserWork.menu.zoom')}</span>
                 </span>
                 <div className="flex items-center gap-1">
                   <div className="flex items-center rounded-lg bg-black/[0.045] p-0.5 dark:bg-white/[0.08]">
@@ -1470,7 +1530,7 @@ export function BrowserPopoverOverlay() {
                       variant="ghost"
                       size="icon-xs"
                       disabled={!activeTab || activeTab.isBlank}
-                      aria-label="缩小"
+                      aria-label={t('browserWork.menu.zoomOut')}
                       onClick={() => void window.motusSeed.browserWorkSetZoom('out', activeTab?.id)}
                       className="size-5 rounded-md"
                     >
@@ -1483,7 +1543,7 @@ export function BrowserPopoverOverlay() {
                       variant="ghost"
                       size="icon-xs"
                       disabled={!activeTab || activeTab.isBlank}
-                      aria-label="放大"
+                      aria-label={t('browserWork.menu.zoomIn')}
                       onClick={() => void window.motusSeed.browserWorkSetZoom('in', activeTab?.id)}
                       className="size-5 rounded-md"
                     >
@@ -1494,7 +1554,7 @@ export function BrowserPopoverOverlay() {
                     variant="ghost"
                     size="icon-xs"
                     disabled={!activeTab || activeTab.isBlank}
-                    aria-label="重置缩放"
+                    aria-label={t('browserWork.menu.zoomReset')}
                     onClick={() => void window.motusSeed.browserWorkSetZoom('reset', activeTab?.id)}
                     className="size-6 rounded-md text-muted-foreground hover:text-foreground"
                   >
@@ -1512,7 +1572,7 @@ export function BrowserPopoverOverlay() {
                 onSelect={() => setSubMenu('device')}
               >
                 <span className="flex w-full items-center justify-between gap-2">
-                  <span className="truncate">设备工具栏</span>
+                  <span className="truncate">{t('browserWork.menu.deviceToolbar')}</span>
                   <ChevronRight
                     size={13}
                     strokeWidth={1.8}
@@ -1530,7 +1590,7 @@ export function BrowserPopoverOverlay() {
                     .catch(() => undefined)
                 }
               >
-                截取屏幕截图
+                {t('browserWork.menu.captureScreenshot')}
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />
@@ -1539,32 +1599,32 @@ export function BrowserPopoverOverlay() {
                 icon={<Upload size={14} strokeWidth={1.8} />}
                 onSelect={() => openModal('import-passwords')}
               >
-                导入书签和密码
+                {t('browserWork.menu.importBookmarksAndPasswords')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<KeyRound size={14} strokeWidth={1.8} />}
                 onSelect={() => openModal('passwords')}
               >
-                密码和自动填充
+                {t('browserWork.menu.passwordsAndAutofill')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<Download size={14} strokeWidth={1.8} />}
                 shortcut={state && state.downloads.length > 0 ? String(state.downloads.length) : undefined}
                 onSelect={() => openModal('downloads')}
               >
-                下载
+                {t('browserWork.menu.downloads')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<History size={14} strokeWidth={1.8} />}
                 onSelect={() => openModal('history')}
               >
-                历史记录
+                {t('browserWork.menu.history')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 icon={<Trash2 size={14} strokeWidth={1.8} />}
                 onSelect={() => openModal('clear-data')}
               >
-                清除浏览数据
+                {t('browserWork.menu.clearBrowsingData')}
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />
@@ -1577,7 +1637,7 @@ export function BrowserPopoverOverlay() {
                   void window.motusSeed.browserWorkOpenSettings();
                 }}
               >
-                浏览器设置
+                {t('browserWork.menu.browserSettings')}
               </DropdownMenuItem>
             </>
           )}
@@ -1590,7 +1650,7 @@ export function BrowserPopoverOverlay() {
         <motion.div
           ref={optionsCardRef}
           role="dialog"
-          aria-label="模型与操作权限"
+          aria-label={t('browserWork.approval.dialogAria')}
           initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={
@@ -1609,7 +1669,7 @@ export function BrowserPopoverOverlay() {
                 className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2.5 py-1.5 text-left text-[12px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.055] hover:text-foreground dark:hover:bg-white/[0.10]"
               >
                 <ChevronLeft size={14} strokeWidth={1.8} />
-                <span>返回选项</span>
+                <span>{t('browserWork.approval.backToOptions')}</span>
               </button>
               <div className="mx-1.5 my-1 h-px bg-black/[0.08] dark:bg-white/[0.10]" />
               {COMPOSER_APPROVAL_OPTIONS.map((opt) => {
@@ -1629,9 +1689,11 @@ export function BrowserPopoverOverlay() {
                   >
                     <OptIcon size={15} strokeWidth={1.85} className={`shrink-0 ${opt.iconClass}`} />
                     <span className="min-w-0 flex-1">
-                      <span className="block font-medium leading-tight text-foreground">{opt.label}</span>
+                      <span className="block font-medium leading-tight text-foreground">
+                        {t(opt.labelKey)}
+                      </span>
                       <span className="mt-0.5 block text-[11px] leading-tight text-muted-foreground">
-                        {opt.desc}
+                        {t(opt.descKey)}
                       </span>
                     </span>
                     {active && (
@@ -1687,7 +1749,7 @@ export function BrowserPopoverOverlay() {
                 <span className="grid size-4 shrink-0 place-items-center">
                   <ActiveApprovalIcon size={15} strokeWidth={1.85} className={activeApprovalOption.iconClass} />
                 </span>
-                <span className="min-w-0 flex-1 truncate">{activeApprovalOption.label}</span>
+                <span className="min-w-0 flex-1 truncate">{t(activeApprovalOption.labelKey)}</span>
                 <ChevronRight size={14} strokeWidth={1.8} className="shrink-0 opacity-45" aria-hidden="true" />
               </button>
             </div>
@@ -1725,7 +1787,7 @@ export function BrowserPopoverOverlay() {
                 activeAnnotation.item.label ||
                 activeAnnotation.item.axName ||
                 activeAnnotation.item.cssSelector ||
-                '选区'
+                t('browserWork.common.selection')
               }
               comment={activeAnnotation.item.comment ?? ''}
               resolvedTheme={resolvedTheme}
@@ -1765,10 +1827,10 @@ export function BrowserPopoverOverlay() {
         closeOnResize={false}
         onClose={() => requestAnimatedClose('extensions')}
         onExitComplete={() => handleGlassExitComplete('extensions')}
-        ariaLabel="扩展程序"
+        ariaLabel={t('browserWork.extensions.title')}
         headerLeft={
           <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-            <span>扩展程序</span>
+            <span>{t('browserWork.extensions.title')}</span>
             {(state?.extensionActions?.length ?? 0) > 0 && (
               <span className="rounded-full bg-black/[0.06] px-1.5 text-[10px] font-medium tabular-nums text-foreground dark:bg-white/[0.12]">
                 {state?.extensionActions?.length}
@@ -1783,7 +1845,9 @@ export function BrowserPopoverOverlay() {
             <div className="mx-auto mb-2 flex size-9 items-center justify-center rounded-full bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]">
               <Puzzle size={17} strokeWidth={1.7} aria-hidden="true" />
             </div>
-            <div className="text-[12.5px] font-medium text-foreground">暂无代劳扩展</div>
+            <div className="text-[12.5px] font-medium text-foreground">
+              {t('browserWork.extensions.empty')}
+            </div>
           </LiquidGlassSection>
         ) : (
           <LiquidGlassSection divided padded={false} className="overflow-hidden">
@@ -1830,12 +1894,23 @@ export function BrowserPopoverOverlay() {
                     )}
                   </span>
                 </button>
-                <Tooltip content={ext.pinned ? '取消固定到地址栏' : '固定到地址栏'} side="top">
+                <Tooltip
+                  content={
+                    ext.pinned
+                      ? t('browserWork.extensions.unpinFromBar')
+                      : t('browserWork.extensions.pinToBar')
+                  }
+                  side="top"
+                >
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={ext.pinned ? `取消固定 ${ext.title}` : `固定 ${ext.title}`}
+                    aria-label={
+                      ext.pinned
+                        ? t('browserWork.extensions.unpinItemAria', { title: ext.title })
+                        : t('browserWork.extensions.pinItemAria', { title: ext.title })
+                    }
                     onClick={() => void window.motusSeed.browserWorkToggleExtensionPin(ext.key)}
                     className={`size-7 shrink-0 rounded-md ${
                       ext.pinned
@@ -1857,7 +1932,7 @@ export function BrowserPopoverOverlay() {
             className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-[12px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.035] hover:text-foreground dark:hover:bg-white/[0.06]"
           >
             <Settings size={13.5} strokeWidth={1.8} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span>管理扩展程序</span>
+            <span>{t('browserWork.extensions.manage')}</span>
           </button>
         </LiquidGlassSection>
       </LiquidGlassPopover>
@@ -1882,7 +1957,9 @@ export function BrowserPopoverOverlay() {
         closeOnResize={false}
         onClose={() => requestAnimatedClose('extension-view')}
         onExitComplete={() => handleGlassExitComplete('extension-view')}
-        ariaLabel={state?.activeExtensionPopover?.title || '扩展面板'}
+        ariaLabel={
+          state?.activeExtensionPopover?.title || t('browserWork.extensions.panelFallback')
+        }
         headerLeft={
           <span className="inline-flex min-w-0 items-center gap-2 text-[13px] font-semibold text-foreground">
             <PopoverExtensionIcon
@@ -1905,7 +1982,7 @@ export function BrowserPopoverOverlay() {
         )}
       </LiquidGlassPopover>
 
-      {/* Shared Workbench Annotation Preview Card anchored above the bottom "N 条注释" pill */}
+      {/* Shared Workbench Annotation Preview Card anchored above the bottom annotations summary pill */}
       {state?.popover === 'annotations-preview' && state.annotations.length > 0 && (
         <div className="fixed inset-0 z-[100]">
           <div
@@ -1926,7 +2003,8 @@ export function BrowserPopoverOverlay() {
                 id: ann.id,
                 key: ann.id,
                 index: idx + 1,
-                label: ann.label || ann.axName || ann.cssSelector || '选区',
+                label:
+                  ann.label || ann.axName || ann.cssSelector || t('browserWork.common.selection'),
                 tagName: ann.tagName || ann.axRole || (ann.mode === 'region' ? 'region' : 'el'),
                 mode: ann.mode === 'region' ? 'region' : 'element',
                 comment: ann.comment,

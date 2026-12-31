@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Monitor, Smartphone, Tablet, X } from 'lucide-react';
 import { toast } from '@motus-ai/seed-sdk';
 import {
@@ -20,6 +21,7 @@ export function BrowserWorkPage({
   headerContainer?: HTMLDivElement | null;
   modalOccluded?: boolean;
 }) {
+  const { t } = useTranslation();
   const [state, setState] = useState<BrowserWorkStateSnapshot | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const canvasSlotRef = useRef<HTMLDivElement>(null);
@@ -153,7 +155,7 @@ export function BrowserWorkPage({
                 }`}
               >
                 <Smartphone size={12.5} strokeWidth={1.85} aria-hidden="true" />
-                <span>手机</span>
+                <span>{t('browserWork.device.mobile')}</span>
               </button>
               <button
                 type="button"
@@ -165,7 +167,7 @@ export function BrowserWorkPage({
                 }`}
               >
                 <Tablet size={12.5} strokeWidth={1.85} aria-hidden="true" />
-                <span>平板</span>
+                <span>{t('browserWork.device.tablet')}</span>
               </button>
             </div>
             <span className="h-3.5 w-px bg-border/80" aria-hidden="true" />
@@ -173,7 +175,7 @@ export function BrowserWorkPage({
               {activeDeviceSpec.width} × {activeDeviceSpec.height}
             </span>
             <span className="hidden text-[11.5px] tabular-nums text-muted-foreground sm:inline">
-              · 适合窗口 ({Math.round(deviceLayout.scale * 100)}%)
+              {t('browserWork.device.fitToWindow', { percent: Math.round(deviceLayout.scale * 100) })}
             </span>
           </div>
           <button
@@ -182,7 +184,7 @@ export function BrowserWorkPage({
             className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
           >
             <Monitor size={12.5} strokeWidth={1.85} aria-hidden="true" />
-            <span>返回桌面</span>
+            <span>{t('browserWork.device.backToDesktop')}</span>
             <X size={12} strokeWidth={1.85} className="ml-0.5 opacity-70" aria-hidden="true" />
           </button>
         </div>

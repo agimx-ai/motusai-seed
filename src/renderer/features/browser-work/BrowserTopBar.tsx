@@ -9,6 +9,7 @@ import {
   type WheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   ArrowRight,
@@ -107,6 +108,7 @@ export function BrowserTopBar({
   active?: boolean;
   headerContainer?: HTMLDivElement | null;
 }) {
+  const { t } = useTranslation();
   const activeTab = state.tabs.find((t) => t.active) ?? state.tabs[0] ?? null;
   const isBlankTab = !activeTab || activeTab.isBlank;
   const showAddressRow = !isBlankTab;
@@ -212,7 +214,7 @@ export function BrowserTopBar({
   );
 
   const recordingStepCount = state.recording?.active
-    ? buildRecordingStoryboardSlides(state.recording, activeTab?.title).length
+    ? buildRecordingStoryboardSlides(state.recording, activeTab?.title, t).length
     : 0;
 
   const openAnchoredPopover = (
@@ -493,7 +495,7 @@ export function BrowserTopBar({
               prevTab &&
                 (prevTab.active || tab.active || hoveredTabId === prevTab.id || hoveredTabId === tab.id),
             );
-            const displayTitle = tab.title || '新标签页';
+            const displayTitle = tab.title || t('browserWork.tabs.newTabTitle');
             const reserveCloseSlot = tab.active || showInactiveClose;
             return (
               <Fragment key={tab.id}>
@@ -552,10 +554,10 @@ export function BrowserTopBar({
                     </span>
                   </Tooltip>
                   {tab.active ? (
-                    <Tooltip content="关闭标签页" side="bottom">
+                    <Tooltip content={t('browserWork.tabs.closeTab')} side="bottom">
                       <button
                         type="button"
-                        aria-label="关闭标签页"
+                        aria-label={t('browserWork.tabs.closeTab')}
                         onMouseDown={(e) => {
                           if (e.button === 1) e.preventDefault();
                         }}
@@ -569,10 +571,10 @@ export function BrowserTopBar({
                       </button>
                     </Tooltip>
                   ) : showInactiveClose ? (
-                    <Tooltip content="关闭标签页" side="bottom">
+                    <Tooltip content={t('browserWork.tabs.closeTab')} side="bottom">
                       <button
                         type="button"
-                        aria-label="关闭标签页"
+                        aria-label={t('browserWork.tabs.closeTab')}
                         tabIndex={-1}
                         onMouseDown={(e) => {
                           if (e.button === 1) e.preventDefault();
@@ -596,11 +598,11 @@ export function BrowserTopBar({
           className="shrink-0 [-webkit-app-region:no-drag]"
           onMouseEnter={() => releaseTabWidthLock(true)}
         >
-          <Tooltip content="新建标签页" side="bottom">
+          <Tooltip content={t('browserWork.tabs.newTab')} side="bottom">
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="新建标签页"
+              aria-label={t('browserWork.tabs.newTab')}
               onClick={handleCreateTab}
               className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
             >
@@ -625,15 +627,17 @@ export function BrowserTopBar({
           const tooltipText = isPopoverOpen
             ? ''
             : isRecording
-              ? '查看录制步骤与控制'
+              ? t('browserWork.toolbar.recordingTooltip')
               : hasPlaybooks
-                ? `已保存 ${state.playbooks.length} 个剧本 · 点击运行或录制新剧本`
-                : '录制并管理可复用的代劳剧本';
+                ? t('browserWork.toolbar.playbooksSavedTooltip', { count: state.playbooks.length })
+                : t('browserWork.toolbar.playbooksEmptyTooltip');
           const ariaLabel = isRecording
-            ? `${state.recording.paused ? '录制已暂停' : '正在录制'}，共 ${recordingStepCount} 步`
+            ? state.recording.paused
+              ? t('browserWork.toolbar.recordingPausedAria', { count: recordingStepCount })
+              : t('browserWork.toolbar.recordingAria', { count: recordingStepCount })
             : hasPlaybooks
-              ? `代劳剧本（${state.playbooks.length}）`
-              : '代劳剧本';
+              ? t('browserWork.toolbar.playbooksAriaCount', { count: state.playbooks.length })
+              : t('browserWork.toolbar.playbooksAria');
           return (
             <Tooltip content={tooltipText} side="bottom">
               <Button
@@ -664,7 +668,11 @@ export function BrowserTopBar({
                         state.recording.paused ? 'bg-amber-500' : 'animate-pulse bg-red-500'
                       }`}
                     />
-                    <span>{state.recording.paused ? '已暂停' : '录制中'}</span>
+                    <span>
+                      {state.recording.paused
+                        ? t('browserWork.toolbar.recordingPausedLabel')
+                        : t('browserWork.toolbar.recordingLabel')}
+                    </span>
                     <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
                       {recordingStepCount}
                     </span>
@@ -676,7 +684,7 @@ export function BrowserTopBar({
                       strokeWidth={hasPlaybooks ? 1.9 : 1.8}
                       aria-hidden="true"
                     />
-                    <span>剧本</span>
+                    <span>{t('browserWork.toolbar.playbooksLabel')}</span>
                     {hasPlaybooks && (
                       <span className="rounded-full bg-black/[0.06] px-1.5 py-0.2 text-[10.5px] font-medium tabular-nums text-muted-foreground dark:bg-white/[0.12]">
                         {state.playbooks.length}
@@ -694,13 +702,15 @@ export function BrowserTopBar({
         />
         {state.activeOriginCredentials.length > 0 && (
           <Tooltip
-            content={state.popover === 'vault' && !state.popoverClosing ? '' : '密码自动填充'}
+            content={
+              state.popover === 'vault' && !state.popoverClosing ? '' : t('browserWork.toolbar.vault')
+            }
             side="bottom"
           >
             <HeaderActionButton
               ref={vaultBtnRef}
               compact
-              aria-label="密码自动填充"
+              aria-label={t('browserWork.toolbar.vault')}
               aria-haspopup="dialog"
               aria-expanded={state.popover === 'vault' && !state.popoverClosing}
               onClick={(e) => {
@@ -721,13 +731,17 @@ export function BrowserTopBar({
           </Tooltip>
         )}
         <Tooltip
-          content={state.popover === 'more-menu' && !state.popoverClosing ? '' : '更多浏览器选项'}
+          content={
+            state.popover === 'more-menu' && !state.popoverClosing
+              ? ''
+              : t('browserWork.toolbar.moreOptions')
+          }
           side="bottom"
         >
           <HeaderActionButton
             ref={moreBtnRef}
             compact
-            aria-label="更多浏览器选项"
+            aria-label={t('browserWork.toolbar.moreOptions')}
             aria-haspopup="menu"
             aria-expanded={state.popover === 'more-menu' && !state.popoverClosing}
             onClick={(e) => {
@@ -760,13 +774,13 @@ export function BrowserTopBar({
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {/* Nav pill with divider between → and ↻ */}
             <div className="flex h-8 shrink-0 items-center rounded-full border border-input/80 bg-background px-0.5 dark:bg-input/25">
-              <Tooltip content="后退" side="top">
+              <Tooltip content={t('browserWork.toolbar.back')} side="top">
                 <span className="inline-flex">
                   <Button
                     variant="ghost"
                     size="icon-xs"
                     disabled={!activeTab?.canGoBack}
-                    aria-label="后退"
+                    aria-label={t('browserWork.toolbar.back')}
                     onClick={() => void window.motusSeed.browserWorkNavAction('back', activeTab?.id)}
                     className="rounded-full text-muted-foreground hover:text-foreground"
                   >
@@ -774,13 +788,13 @@ export function BrowserTopBar({
                   </Button>
                 </span>
               </Tooltip>
-              <Tooltip content="前进" side="top">
+              <Tooltip content={t('browserWork.toolbar.forward')} side="top">
                 <span className="inline-flex">
                   <Button
                     variant="ghost"
                     size="icon-xs"
                     disabled={!activeTab?.canGoForward}
-                    aria-label="前进"
+                    aria-label={t('browserWork.toolbar.forward')}
                     onClick={() => void window.motusSeed.browserWorkNavAction('forward', activeTab?.id)}
                     className="rounded-full text-muted-foreground hover:text-foreground"
                   >
@@ -789,13 +803,24 @@ export function BrowserTopBar({
                 </span>
               </Tooltip>
               <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
-              <Tooltip content={activeTab?.isLoading ? '停止加载' : '刷新'} side="top">
+              <Tooltip
+                content={
+                  activeTab?.isLoading
+                    ? t('browserWork.toolbar.stopLoading')
+                    : t('browserWork.toolbar.reload')
+                }
+                side="top"
+              >
                 <span className="inline-flex">
                   <Button
                     variant="ghost"
                     size="icon-xs"
                     disabled={!activeTab || activeTab.isBlank}
-                    aria-label={activeTab?.isLoading ? '停止加载' : '刷新'}
+                    aria-label={
+                      activeTab?.isLoading
+                        ? t('browserWork.toolbar.stopLoading')
+                        : t('browserWork.toolbar.reload')
+                    }
                     onClick={() =>
                       void window.motusSeed.browserWorkNavAction(activeTab?.isLoading ? 'stop' : 'reload', activeTab?.id)
                     }
@@ -811,8 +836,8 @@ export function BrowserTopBar({
             <Tooltip
               content={
                 state.mode === 'annotating'
-                  ? '退出圈选模式 (Esc)'
-                  : '在页面上点选元素或拖拽框选区域并批注'
+                  ? t('browserWork.toolbar.exitAnnotateTooltip')
+                  : t('browserWork.toolbar.annotateTooltip')
               }
               side="top"
             >
@@ -835,7 +860,13 @@ export function BrowserTopBar({
                   }`}
                 >
                   <ScanSearch size={14} strokeWidth={1.85} />
-                  {!compactBar && <span>{state.mode === 'annotating' ? '退出圈选' : '询问小黑'}</span>}
+                  {!compactBar && (
+                    <span>
+                      {state.mode === 'annotating'
+                        ? t('browserWork.toolbar.exitAnnotate')
+                        : t('browserWork.toolbar.annotate')}
+                    </span>
+                  )}
                 </Button>
               </span>
             </Tooltip>
@@ -847,7 +878,7 @@ export function BrowserTopBar({
                 size="sm"
                 type="text"
                 value={urlFocused ? urlDraft : activeTab?.displayHost || ''}
-                placeholder="搜索或输入网址"
+                placeholder={t('browserWork.toolbar.addressPlaceholder')}
                 onFocus={() => {
                   if (blurCloseTimerRef.current) {
                     window.clearTimeout(blurCloseTimerRef.current);
@@ -881,11 +912,22 @@ export function BrowserTopBar({
                 }`}
               />
               {activeTab && !activeTab.isBlank && !urlFocused && (
-                <Tooltip content={isBookmarked ? '移除书签' : '收藏到书签'} side="top">
+                <Tooltip
+                  content={
+                    isBookmarked
+                      ? t('browserWork.toolbar.removeBookmark')
+                      : t('browserWork.toolbar.addBookmark')
+                  }
+                  side="top"
+                >
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={isBookmarked ? '移除书签' : '收藏到书签'}
+                    aria-label={
+                      isBookmarked
+                        ? t('browserWork.toolbar.removeBookmark')
+                        : t('browserWork.toolbar.addBookmark')
+                    }
                     onClick={handleToggleBookmark}
                     className={`absolute right-1.5 size-6 rounded-full transition-opacity hover:text-amber-500 ${
                       isBookmarked
@@ -951,7 +993,11 @@ export function BrowserTopBar({
                   );
                 })}
               <Tooltip
-                content={state.popover === 'extensions' && !state.popoverClosing ? '' : '扩展程序'}
+                content={
+                  state.popover === 'extensions' && !state.popoverClosing
+                    ? ''
+                    : t('browserWork.toolbar.extensions')
+                }
                 side="top"
               >
                 <Button
@@ -959,7 +1005,7 @@ export function BrowserTopBar({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="扩展程序"
+                  aria-label={t('browserWork.toolbar.extensions')}
                   aria-haspopup="dialog"
                   aria-expanded={state.popover === 'extensions' && !state.popoverClosing}
                   onClick={(e) => {
@@ -992,7 +1038,12 @@ export function BrowserTopBar({
           <div className="flex min-w-0 items-center gap-2 text-foreground">
             <KeyRound size={14} className="shrink-0 text-muted-foreground" />
             <span className="truncate">
-              要在本机加密保存 <strong>{state.pendingSavePrompt.label}</strong>（{state.pendingSavePrompt.username || '已输入账号'}）的登录密码吗？仅本机加密存储，绝不发给 AI。
+              {t('browserWork.toolbar.savePasswordPromptPrefix')}
+              <strong>{state.pendingSavePrompt.label}</strong>
+              {t('browserWork.toolbar.savePasswordPromptSuffix', {
+                account:
+                  state.pendingSavePrompt.username || t('browserWork.toolbar.enteredAccount'),
+              })}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1002,7 +1053,7 @@ export function BrowserTopBar({
               onClick={() => void window.motusSeed.browserWorkDecideSavePrompt(false)}
               className="rounded-full text-muted-foreground hover:text-foreground"
             >
-              暂不保存
+              {t('browserWork.toolbar.savePasswordDecline')}
             </Button>
             <Button
               variant="default"
@@ -1010,7 +1061,7 @@ export function BrowserTopBar({
               onClick={() => void window.motusSeed.browserWorkDecideSavePrompt(true)}
               className="rounded-full"
             >
-              安全记住
+              {t('browserWork.toolbar.savePasswordConfirm')}
             </Button>
           </div>
         </div>

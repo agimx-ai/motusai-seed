@@ -24,6 +24,7 @@ import {
   type DragEvent,
   type MouseEvent,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from '@motus-ai/seed-sdk';
 import { Tooltip } from '@motus-ai/seed-sdk/react';
 import type { BrowserExplorationPlaybookDraft } from '../../../shared/browser-exploration-playbook';
@@ -142,6 +143,9 @@ function BrowserComposerOverlayInner({
 }: {
   resolvedTheme: 'light' | 'dark';
 }) {
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const reducedMotion = useReducedMotion();
   const { bindings: shortcutBindings } = useKeyboardShortcuts(window.motusWindow?.platform ?? 'darwin');
   const [state, setState] = useState<BrowserWorkStateSnapshot | null>(null);
@@ -205,6 +209,12 @@ function BrowserComposerOverlayInner({
     () =>
       new ElectronBrowserChatTransport({
         getSessionId: () => sessionIdRef.current,
+        getLabels: () => ({
+          analyzingPage: tRef.current('browserWork.composer.analyzingPage'),
+          continuingTask: tRef.current('browserWork.composer.continuingTask'),
+          toolErrorFallback: tRef.current('browserWork.composer.toolErrorFallback'),
+          taskErrorFallback: tRef.current('browserWork.composer.taskErrorFallback'),
+        }),
         onSessionResolved: (resolvedId) => {
           sessionIdRef.current = resolvedId;
           setSessionId(resolvedId);
@@ -679,9 +689,9 @@ function BrowserComposerOverlayInner({
         setAttachmentNotice(warnings[0] || '');
       }
     } catch {
-      setAttachmentNotice('读取附件失败，请重试。');
+      setAttachmentNotice(t('browserWork.composer.attachmentReadError'));
     }
-  }, []);
+  }, [t]);
 
   const handleDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -717,14 +727,14 @@ function BrowserComposerOverlayInner({
     setInputText('');
     setWrappedMultiline(false);
     setAttachments([]);
-    setLiveStepLabel('正在分析页面…');
+    setLiveStepLabel(t('browserWork.composer.analyzingPage'));
     setComposerExpanded(false);
 
     const displayPrompt =
       trimmed ||
       (annotationsCount > 0
-        ? `已附加 ${annotationsCount} 条页面批注，请按批注要求处理当前网页。`
-        : `请结合我上传的 ${currentAttachments.length} 个文件在当前网页协助处理。`);
+        ? t('browserWork.composer.annotationsOnlyPrompt', { count: annotationsCount })
+        : t('browserWork.composer.attachmentsOnlyPrompt', { count: currentAttachments.length }));
 
     const outgoingAttachments = currentAttachments.map((item) => item.attachment);
     const fileParts = attachmentsToFileUIParts(outgoingAttachments);
@@ -813,8 +823,10 @@ function BrowserComposerOverlayInner({
   };
 
   const activeHeadline = isPaused
-    ? '已暂停，你可以先操作页面'
-    : liveStepLabel || state?.agentActivity?.stepLabel || '正在处理网页任务…';
+    ? t('browserWork.composer.pausedHeadline')
+    : liveStepLabel ||
+      state?.agentActivity?.stepLabel ||
+      t('browserWork.composer.processingTask');
 
   const latestMeta = latestAssistantMsg?.metadata;
 
@@ -875,7 +887,9 @@ function BrowserComposerOverlayInner({
             <div className="relative z-[2] flex shrink-0 items-start justify-between gap-3 border-b border-black/[0.06] bg-black/[0.025] px-4 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
               <div className="min-w-0 flex-1">
                 <p className="m-0 line-clamp-2 text-[12.5px] leading-relaxed text-muted-foreground">
-                  {latestPrompt.text ? `「${latestPrompt.text}」` : '小黑代劳'}
+                  {latestPrompt.text
+                    ? t('browserWork.composer.quotedPrompt', { text: latestPrompt.text })
+                    : t('browserWork.composer.brandTitle')}
                 </p>
                 {latestPrompt.attachedFileNames.length > 0 && (
                   <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -891,10 +905,10 @@ function BrowserComposerOverlayInner({
                   </div>
                 )}
               </div>
-              <Tooltip content="关闭 (Esc)" side="top">
+              <Tooltip content={t('browserWork.composer.closeEsc')} side="top">
                 <button
                   type="button"
-                  aria-label="关闭"
+                  aria-label={t('browserWork.common.close')}
                   onClick={handleDismissCard}
                   className="-mr-1 -mt-0.5 grid size-[26px] shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
                 >
@@ -924,7 +938,7 @@ function BrowserComposerOverlayInner({
                     {latestReplyText && <MessageResponse streaming={false}>{latestReplyText}</MessageResponse>}
                     {chatError && (
                       <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">
-                        {chatError.message || '执行遇到问题，请重试。'}
+                        {chatError.message || t('browserWork.composer.runErrorFallback')}
                       </div>
                     )}
                   </ConversationContent>
@@ -983,11 +997,17 @@ function BrowserComposerOverlayInner({
                   <span className="min-w-0 flex-1 truncate text-foreground/90">
                     {savedExplorationPlaybook ? (
                       <>
-                        已存为代劳剧本
-                        <span className="ml-1 font-medium">「{savedExplorationPlaybook.name}」</span>
+                        {t('browserWork.composer.savedAsPlaybook')}
+                        <span className="ml-1 font-medium">
+                          {t('browserWork.composer.quotedName', {
+                            name: savedExplorationPlaybook.name,
+                          })}
+                        </span>
                       </>
                     ) : (
-                      <>记住这次操作（{latestExplorationDraft.playbook.steps.length} 步），下次点一下就能直接跑</>
+                      t('browserWork.composer.rememberStepsPrompt', {
+                        count: latestExplorationDraft.playbook.steps.length,
+                      })
                     )}
                   </span>
                 </div>
@@ -1002,7 +1022,7 @@ function BrowserComposerOverlayInner({
                     className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-emerald-700 shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white dark:bg-white/[0.14] dark:text-emerald-300 dark:hover:bg-white/[0.20]"
                   >
                     <Play size={10} className="fill-current" />
-                    <span>再跑一次</span>
+                    <span>{t('browserWork.composer.runAgain')}</span>
                   </button>
                 ) : (
                   <button
@@ -1018,14 +1038,18 @@ function BrowserComposerOverlayInner({
                           yaml: latestExplorationDraft.yaml,
                         })
                         .catch((err) => {
-                          toast.error(err instanceof Error ? err.message : '打开保存剧本弹窗失败，请重试。');
+                          toast.error(
+                            err instanceof Error
+                              ? err.message
+                              : t('browserWork.composer.openSaveDraftFailed'),
+                          );
                         })
                         .finally(() => setOpeningDraftSave(false));
                     }}
                     className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] bg-foreground px-2.5 text-[11.5px] font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     {openingDraftSave && <Loader2 size={11} className="animate-spin" />}
-                    <span>存为常用剧本</span>
+                    <span>{t('browserWork.composer.saveAsPlaybook')}</span>
                   </button>
                 )}
               </div>
@@ -1039,20 +1063,29 @@ function BrowserComposerOverlayInner({
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Sparkles size={13.5} className="shrink-0 text-[#007aff] dark:text-[#0a84ff]" />
               <Tooltip
-                content={`「${healProposal.playbook_name}」检测到页面改版并已自动绕过，点击右侧按钮将新定位写回剧本`}
+                content={t('browserWork.composer.healBannerTooltip', {
+                  name: healProposal.playbook_name,
+                })}
                 side="top"
               >
                 <div className="min-w-0 flex-1 truncate text-foreground/90">
-                  <span className="font-medium">「{healProposal.playbook_name}」</span>
+                  <span className="font-medium">
+                    {t('browserWork.composer.quotedName', { name: healProposal.playbook_name })}
+                  </span>
                   <span className="text-muted-foreground">
                     {(() => {
                       const first = healProposal.changes[0];
                       const prevLabel = first?.previous_locator?.name || first?.previous_locator?.fallback_css;
                       const nextLabel = first?.updated_locator?.name || first?.updated_locator?.fallback_css;
                       if (prevLabel && nextLabel && prevLabel !== nextLabel) {
-                        return ` 定位已变（${prevLabel} → ${nextLabel}）`;
+                        return t('browserWork.composer.healLocatorChanged', {
+                          prev: prevLabel,
+                          next: nextLabel,
+                        });
                       }
-                      return ` 有 ${healProposal.changes.length} 处定位已自愈，可写回剧本`;
+                      return t('browserWork.composer.healChangesCount', {
+                        count: healProposal.changes.length,
+                      });
                     })()}
                   </span>
                 </div>
@@ -1065,7 +1098,7 @@ function BrowserComposerOverlayInner({
                 onClick={() => void window.motusSeed.browserWorkPlaybookHealDismiss()}
                 className="inline-flex h-6.5 cursor-pointer items-center rounded-md px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground disabled:opacity-50 dark:hover:bg-white/[0.10]"
               >
-                暂不
+                {t('browserWork.composer.healDismissShort')}
               </button>
               <button
                 type="button"
@@ -1079,7 +1112,7 @@ function BrowserComposerOverlayInner({
                 className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[7px] bg-white/90 px-2.5 text-[11.5px] font-medium text-[#007aff] shadow-[0_1px_1.5px_rgba(10,10,12,0.06)] transition-colors hover:bg-white disabled:opacity-50 dark:bg-white/[0.14] dark:text-[#0a84ff] dark:hover:bg-white/[0.20]"
               >
                 {applyingHeal && <Loader2 size={11} className="animate-spin" />}
-                <span>更新剧本</span>
+                <span>{t('browserWork.composer.healApplyShort')}</span>
               </button>
             </div>
           </div>
@@ -1123,19 +1156,19 @@ function BrowserComposerOverlayInner({
           <div className="relative z-[2] flex min-h-[46px] items-center gap-2.5 py-[7px] pr-[7px] pl-4">
             <span className="inline-flex size-[7px] shrink-0 rounded-full bg-amber-500" />
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-              {state.handover.message || '请完成登录或验证，完成后将自动继续'}
+              {state.handover.message || t('browserWork.composer.handoverDefaultMessage')}
             </span>
             <button
               type="button"
               onClick={() => void window.motusSeed.browserWorkResumeHandover()}
               className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-full bg-amber-500 px-3.5 text-[12px] font-medium text-zinc-950 transition-colors hover:bg-amber-400"
             >
-              我已完成，继续
+              {t('browserWork.composer.handoverResume')}
             </button>
-            <Tooltip content="停止并接管" side="top">
+            <Tooltip content={t('browserWork.composer.stopAndTakeover')} side="top">
               <button
                 type="button"
-                aria-label="停止并接管"
+                aria-label={t('browserWork.composer.stopAndTakeover')}
                 onClick={handleStop}
                 className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90"
               >
@@ -1180,26 +1213,37 @@ function BrowserComposerOverlayInner({
                 <span className="block min-w-0 truncate leading-[20px] text-foreground/90">{activeHeadline}</span>
               )}
             </div>
-            <Tooltip content={isPaused ? '继续执行' : '暂停执行'} side="top">
+            <Tooltip
+              content={
+                isPaused ? t('browserWork.composer.resumeRun') : t('browserWork.composer.pauseRun')
+              }
+              side="top"
+            >
               <button
                 type="button"
-                aria-label={isPaused ? '继续执行' : '暂停执行'}
+                aria-label={
+                  isPaused ? t('browserWork.composer.resumeRun') : t('browserWork.composer.pauseRun')
+                }
                 onClick={handleTogglePause}
                 className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-black/[0.055] px-3 text-[12px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.09] hover:text-foreground dark:bg-white/[0.10] dark:hover:bg-white/[0.16]"
               >
                 {isPaused ? <Play size={11} className="fill-current" /> : <Pause size={11} />}
-                <span>{isPaused ? '继续' : '暂停'}</span>
+                <span>
+                  {isPaused
+                    ? t('browserWork.composer.resumeShort')
+                    : t('browserWork.composer.pauseShort')}
+                </span>
               </button>
             </Tooltip>
-            <Tooltip content="停止并接管网页" side="top">
+            <Tooltip content={t('browserWork.composer.stopAndTakeoverPage')} side="top">
               <button
                 type="button"
-                aria-label="停止并接管网页"
+                aria-label={t('browserWork.composer.stopAndTakeoverPage')}
                 onClick={handleStop}
                 className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-[12px] font-medium text-background transition-opacity hover:opacity-90"
               >
                 <Square size={9.5} className="fill-current" />
-                <span>接管</span>
+                <span>{t('browserWork.composer.takeoverShort')}</span>
               </button>
             </Tooltip>
           </div>
@@ -1215,10 +1259,10 @@ function BrowserComposerOverlayInner({
                 isStackedComposer ? 'col-start-1 row-start-2' : 'col-start-1 row-start-1'
               }`}
             >
-              <Tooltip content="添加文件或图片" side="top">
+              <Tooltip content={t('browserWork.composer.attachTooltip')} side="top">
                 <button
                   type="button"
-                  aria-label="上传本地文件或图片"
+                  aria-label={t('browserWork.composer.attachAria')}
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.10]"
                 >
@@ -1233,12 +1277,12 @@ function BrowserComposerOverlayInner({
               value={inputText}
               placeholder={
                 showReplyCard
-                  ? '继续追问或交代下一步'
+                  ? t('browserWork.composer.placeholderFollowUp')
                   : annotations.length > 0
-                    ? '结合批注告诉小黑怎么处理'
+                    ? t('browserWork.composer.placeholderAnnotations')
                     : attachments.length > 0
-                      ? '告诉小黑怎么处理这些文件'
-                      : '告诉小黑要做什么'
+                      ? t('browserWork.composer.placeholderAttachments')
+                      : t('browserWork.composer.placeholderDefault')
               }
               onFocus={() => setInputFocused(true)}
               onBlur={() => setInputFocused(false)}
@@ -1273,11 +1317,14 @@ function BrowserComposerOverlayInner({
                 isStackedComposer ? 'col-start-3 row-start-2 justify-self-end' : 'col-start-3 row-start-1'
               }`}
             >
-              <Tooltip content={optionsPopoverOpen ? '' : '模型与操作权限'} side="top">
+              <Tooltip
+                content={optionsPopoverOpen ? '' : t('browserWork.composer.optionsTooltip')}
+                side="top"
+              >
                 <button
                   ref={optionsBtnRef}
                   type="button"
-                  aria-label="模型与操作权限"
+                  aria-label={t('browserWork.composer.optionsTooltip')}
                   aria-haspopup="menu"
                   aria-expanded={optionsPopoverOpen}
                   onClick={handleToggleOptionsPopover}
@@ -1297,12 +1344,23 @@ function BrowserComposerOverlayInner({
                 </button>
               </Tooltip>
 
-              <Tooltip content={isVoiceActive ? '停止语音输入' : '语音输入'} side="top">
+              <Tooltip
+                content={
+                  isVoiceActive
+                    ? t('browserWork.composer.voiceStop')
+                    : t('browserWork.composer.voiceStart')
+                }
+                side="top"
+              >
                 <button
                   type="button"
                   disabled={isVoiceTranscribing}
                   aria-pressed={isVoiceListening}
-                  aria-label={isVoiceActive ? '停止语音输入' : '语音输入'}
+                  aria-label={
+                    isVoiceActive
+                      ? t('browserWork.composer.voiceStop')
+                      : t('browserWork.composer.voiceStart')
+                  }
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     if (voice.state === 'idle') {
@@ -1330,11 +1388,11 @@ function BrowserComposerOverlayInner({
                 </button>
               </Tooltip>
 
-              <Tooltip content="发送给小黑" side="top">
+              <Tooltip content={t('browserWork.composer.send')} side="top">
                 <span className="inline-flex shrink-0">
                   <button
                     type="button"
-                    aria-label="发送给小黑"
+                    aria-label={t('browserWork.composer.send')}
                     disabled={
                       !inputText.trim() &&
                       !voice.interimText.trim() &&

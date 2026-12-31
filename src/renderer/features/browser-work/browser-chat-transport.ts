@@ -37,8 +37,23 @@ export type BrowserChatTransportApi = Pick<
   'browserWorkAgentRun' | 'browserWorkAgentPoll' | 'browserWorkAgentCancel' | 'browserWorkGetState'
 >;
 
+export type BrowserChatTransportLabels = {
+  analyzingPage: string;
+  continuingTask: string;
+  toolErrorFallback: string;
+  taskErrorFallback: string;
+};
+
+const DEFAULT_TRANSPORT_LABELS: BrowserChatTransportLabels = {
+  analyzingPage: 'Analyzing page…',
+  continuingTask: 'Continuing task…',
+  toolErrorFallback: 'Browser action failed',
+  taskErrorFallback: 'Task execution failed. Please try again.',
+};
+
 export type ElectronBrowserChatTransportOptions = {
   getSessionId: () => string;
+  getLabels?: () => BrowserChatTransportLabels;
   onSessionResolved?: (sessionId: string, title?: string) => void;
   onRunStatusChange?: (running: boolean, runId: string | null) => void;
   onStepsChange?: (steps: BrowserHumanStep[], latestLabel: string) => void;
@@ -111,6 +126,7 @@ export function browserSessionMessagesToUIMessages(
 export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMessage> {
   private readonly api: BrowserChatTransportApi;
   private readonly getSessionId: () => string;
+  private readonly getLabels: () => BrowserChatTransportLabels;
   private readonly onSessionResolved?: (sessionId: string, title?: string) => void;
   private readonly onRunStatusChange?: (running: boolean, runId: string | null) => void;
   private readonly onStepsChange?: (steps: BrowserHumanStep[], latestLabel: string) => void;
@@ -121,6 +137,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
   constructor(options: ElectronBrowserChatTransportOptions) {
     this.api = options.api ?? window.motusSeed;
     this.getSessionId = options.getSessionId;
+    this.getLabels = options.getLabels ?? (() => DEFAULT_TRANSPORT_LABELS);
     this.onSessionResolved = options.onSessionResolved;
     this.onRunStatusChange = options.onRunStatusChange;
     this.onStepsChange = options.onStepsChange;
@@ -173,7 +190,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
     this.activeRunId = submitted.run_id;
     this.onSessionResolved?.(submitted.session_id);
     this.onRunStatusChange?.(true, submitted.run_id);
-    this.onStepsChange?.([], '正在分析页面…');
+    this.onStepsChange?.([], this.getLabels().analyzingPage);
 
     return this.streamRun(submitted.run_id, options.abortSignal, undefined);
   }
@@ -192,7 +209,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
         this.onSessionResolved?.(state.composer.activeSessionId);
       }
       this.onRunStatusChange?.(true, runId);
-      const initialLabel = state.agentActivity?.stepLabel || '正在继续处理…';
+      const initialLabel = state.agentActivity?.stepLabel || this.getLabels().continuingTask;
       this.onStepsChange?.(
         appendHumanBrowserStep([], initialLabel, 'running'),
         initialLabel,
@@ -209,6 +226,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
     initialStartedAt: number | undefined,
   ): ReadableStream<UIMessageChunk> {
     const api = this.api;
+    const getLabels = this.getLabels;
     const onSessionResolved = this.onSessionResolved;
     const onRunStatusChange = this.onRunStatusChange;
     const onStepsChange = this.onStepsChange;
@@ -239,7 +257,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
         let humanPausedAt: number | null = null;
         let accumulatedHumanWaitMs = 0;
         let steps: BrowserHumanStep[] = [];
-        let latestStepLabel = '正在分析页面…';
+        let latestStepLabel = getLabels().analyzingPage;
         const seenToolCalls = new Set<string>();
 
         const safeEnqueue = (chunk: UIMessageChunk) => {
@@ -383,7 +401,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
                         ? userFacingErrorMessage(payload.output)
                         : typeof payload.error === 'string' && payload.error.trim()
                           ? userFacingErrorMessage(payload.error)
-                          : '网页操作执行失败';
+                          : getLabels().toolErrorFallback;
                     safeEnqueue({
                       type: 'tool-output-error',
                       toolCallId,
@@ -439,7 +457,7 @@ export class ElectronBrowserChatTransport implements ChatTransport<BrowserUIMess
                   const errText =
                     typeof payload.error === 'string' && payload.error.trim()
                       ? userFacingErrorMessage(payload.error)
-                      : '任务执行遇到问题，请重试。';
+                      : getLabels().taskErrorFallback;
                   safeEnqueue({ type: 'error', errorText: errText });
                   break;
                 }
